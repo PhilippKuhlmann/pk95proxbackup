@@ -196,7 +196,6 @@ async function waitForRestart(title, wantVersion, mustGoDown) {
   const d = openDialog(`<div class="dlg-head"><span class="dlg-ic">${icon("refresh")}</span><div class="grow"><div class="dlg-title">${esc(title)}</div>
     <p class="dlg-text">Die Seite lädt neu, sobald die Appliance wieder antwortet. Das dauert meist unter einer Minute.</p></div><span class="spinner"></span></div>`);
   d.dataset.busy = "1";
-  d.addEventListener("cancel", (e) => e.preventDefault());
   const t0 = Date.now();
   let down = false;
   while (Date.now() - t0 < 240000) {
@@ -228,15 +227,33 @@ const toastErr = (e) => toast(e.message || String(e), "error");
 const dlgHead = ({ ic, title, text = "", tone = "" }) => `<div class="dlg-head"><span class="dlg-ic${tone ? " " + tone : ""}">${icon(ic)}</span><div class="grow"><div class="dlg-title">${title}</div>${text ? `<p class="dlg-text">${text}</p>` : ""}</div></div>`;
 
 // openDialog shows a modal dialog; buttons with data-close close it.
+// openDialog shows a modal dialog. It closes only through its own buttons (Abbrechen,
+// Schließen …) or the X in the corner – not by a click beside it, Escape or Enter in a field,
+// so nothing typed gets lost by accident. While it is busy (saving) the X is hidden.
 function openDialog(html, cls = "") {
   const d = document.createElement("dialog");
   d.className = cls;
+  d.tabIndex = -1;
   d.innerHTML = html;
   qsa("[data-close]", d).forEach((b) => b.addEventListener("click", () => d.close()));
+  const x = document.createElement("button");
+  x.type = "button";
+  x.className = "dlg-x";
+  x.title = "Schließen";
+  x.setAttribute("aria-label", "Schließen");
+  x.innerHTML = icon("x");
+  x.onclick = () => { if (!d.dataset.busy) d.close(); };
+  d.appendChild(x); // last: the first field, not the X, gets the focus
   document.body.appendChild(d);
   d.addEventListener("close", () => setTimeout(() => d.remove(), 0));
-  d.addEventListener("click", (e) => { if (e.target === d && !d.dataset.busy) d.close(); });
+  d.addEventListener("cancel", (e) => e.preventDefault());
+  d.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") e.preventDefault();
+    if (e.key === "Enter" && e.target.matches("input, select")) e.preventDefault(); // no submit from a field
+  });
   d.showModal();
+  // a button the browser picked for the focus would answer to Enter: the dialog takes it instead
+  if (document.activeElement?.matches?.("button")) d.focus();
   return d;
 }
 
@@ -349,11 +366,10 @@ function confirmDialog({ title, text = "", button = "Löschen", tone = "red", ic
   return new Promise((resolve) => {
     const d = openDialog(`
       ${dlgHead({ ic: ic || (tone === "red" ? "trash" : "refresh"), tone: tone === "red" ? "red" : "", title: esc(title), text })}
-      <div class="dlg-foot" style="margin-top:20px"><button class="btn gray" data-r="0" type="button" autofocus>Abbrechen</button><button class="btn ${tone === "red" ? "red" : ""}" data-r="1" type="button">${esc(button)}</button></div>`);
+      <div class="dlg-foot" style="margin-top:20px"><button class="btn gray" data-r="0" type="button">Abbrechen</button><button class="btn ${tone === "red" ? "red" : ""}" data-r="1" type="button">${esc(button)}</button></div>`);
     let result = false;
     qsa("[data-r]", d).forEach((b) => b.onclick = () => { result = b.dataset.r === "1"; d.close(); });
     d.addEventListener("close", () => resolve(result));
-    qs('[data-r="0"]', d).focus();
   });
 }
 

@@ -334,7 +334,13 @@ dialog { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 0; 
 dialog.wide { width: min(780px, calc(100vw - 32px)); }
 dialog.xwide { width: min(1040px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgba(17, 24, 39, 0.6); }
-.dlg-head { display: flex; align-items: flex-start; gap: 16px; padding: 24px 24px 0; }
+.dlg-head { display: flex; align-items: flex-start; gap: 16px; padding: 24px 56px 0 24px; }
+dialog:focus { outline: none; }
+.dlg-x { position: absolute; top: 12px; right: 12px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r); background: none; color: var(--muted); cursor: pointer; }
+.dlg-x:hover { background: var(--hover); color: var(--ink); }
+.dlg-x:focus-visible { outline: 2px solid var(--c500); outline-offset: 1px; }
+.dlg-x svg { width: 18px; height: 18px; }
+dialog[data-busy] .dlg-x { display: none; }
 .dlg-ic { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; flex: none; background: var(--c100); color: var(--c600); }
 .dlg-ic.red { background: #fee2e2; color: #dc2626; }
 .dlg-title { font-weight: 700; font-size: 17px; color: var(--ink); }
@@ -419,6 +425,7 @@ dialog::backdrop { background: rgba(17, 24, 39, 0.6); }
   .resp td[data-l]::before { content: attr(data-l) ": "; color: var(--muted); font-size: 12px; }
   .resp td.act { margin-top: 6px; }
   .dlg-head, .dlg-body, .dlg-foot { padding-left: 16px; padding-right: 16px; }
+  .dlg-head { padding-right: 52px; }
 }
 @media (max-width: 480px) {
   .topbar { padding: 0 8px 0 4px; }
