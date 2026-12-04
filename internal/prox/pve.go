@@ -177,11 +177,12 @@ func (p *PVE) NodeStorages(ctx context.Context, node, content string) ([]NodeSto
 
 // AddPBSStorage adds a PBS datastore as storage to the cluster. encKey is the key file (JSON)
 // new backups are encrypted with, empty for none.
-func (p *PVE) AddPBSStorage(ctx context.Context, name, server string, port int, datastore, username, password, fingerprint, namespace, encKey string) error {
+// nodes limits the storage to these nodes of a cluster (none: all of them).
+func (p *PVE) AddPBSStorage(ctx context.Context, name, server string, port int, datastore, username, password, fingerprint, namespace, encKey string, nodes []string) error {
 	params := Params{
 		"storage": name, "type": "pbs", "server": server, "datastore": datastore, "username": username,
 		"password": password, "fingerprint": fingerprint, "content": "backup", "namespace": EmptyNil(namespace),
-		"encryption-key": EmptyNil(encKey),
+		"encryption-key": EmptyNil(encKey), "nodes": EmptyNil(strings.Join(nodes, ",")),
 	}
 	if port != 0 && port != 8007 {
 		params["port"] = port

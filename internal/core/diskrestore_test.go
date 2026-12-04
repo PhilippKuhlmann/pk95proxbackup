@@ -52,7 +52,7 @@ func TestDiskRestore(t *testing.T) {
 	fake.RestoreDuration = 200 * time.Millisecond
 	t.Cleanup(func() { fake.RestoreDuration = old })
 	c := newCore(t)
-	c.EnsureStorage = func(context.Context, *prox.PVE, core.PVECluster, core.PBSServer, string, string) (string, error) {
+	c.EnsureStorage = func(context.Context, *prox.PVE, core.PVECluster, core.PBSServer, string, string, string) (string, error) {
 		return "pbs-appliance", nil
 	}
 	ctx := context.Background()

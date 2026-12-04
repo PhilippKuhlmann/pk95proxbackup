@@ -17,7 +17,7 @@ func drCore(t *testing.T) *core.Core {
 	t.Cleanup(func() { fake.RestoreDuration = 20 * time.Second })
 	t.Cleanup(core.SetDRTimingForTest(15*time.Second, 200*time.Millisecond))
 	c := newCore(t)
-	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP string) (string, error) {
+	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string) (string, error) {
 		return "pbs-appliance", nil
 	}
 	return c

@@ -23,7 +23,7 @@ func directSet(t *testing.T, c *core.Core) core.Rotation {
 		t.Fatal(err)
 	}
 	for _, s := range []string{"usb-a", "usb-b"} {
-		if err := pve.AddPBSStorage(ctx, "pk95-"+s, "10.0.0.1", 8007, s, "pk95-pve@pbs!t", "secret", "", "", ""); err != nil {
+		if err := pve.AddPBSStorage(ctx, "pk95-"+s, "10.0.0.1", 8007, s, "pk95-pve@pbs!t", "secret", "", "", "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -226,7 +226,7 @@ func TestDirectUSBSwitchHandsOver(t *testing.T) {
 		}
 	}
 	pve, _, _ := c.PVE("cluster")
-	if err := pve.AddPBSStorage(ctx, "pk95-usb-a", "10.0.0.1", 8007, "usb-a", "pk95-pve@pbs!usb", "secret", "", "", ""); err != nil {
+	if err := pve.AddPBSStorage(ctx, "pk95-usb-a", "10.0.0.1", 8007, "usb-a", "pk95-pve@pbs!usb", "secret", "", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	rot.Mode, rot.Cluster, rot.Guests, rot.Time = "direct", "cluster", "100", "21:00"

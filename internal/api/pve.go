@@ -158,11 +158,12 @@ func (s *Server) pveStorages(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) addPVEStorage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		PBS       string `json:"pbs"`
-		Store     string `json:"store"`
-		Name      string `json:"name"` // "": the appliance picks one (pk95-<store>)
-		Namespace string `json:"namespace"`
-		Key       string `json:"key"` // "": not encrypted, "new" or the ID of a stored key
+		PBS       string   `json:"pbs"`
+		Store     string   `json:"store"`
+		Name      string   `json:"name"` // "": the appliance picks one (pk95-<store>)
+		Namespace string   `json:"namespace"`
+		Key       string   `json:"key"`   // "": not encrypted, "new" or the ID of a stored key
+		Nodes     []string `json:"nodes"` // only these nodes ("": the whole cluster)
 	}
 	if !decode(w, r, &req) {
 		return
@@ -174,7 +175,7 @@ func (s *Server) addPVEStorage(w http.ResponseWriter, r *http.Request) {
 	if fieldErrs(w, errs) {
 		return
 	}
-	name, newKey, errs, err := s.connectStore(r.Context(), r.PathValue("id"), req.PBS, req.Store, req.Name, req.Namespace, req.Key)
+	name, newKey, errs, err := s.connectStore(r.Context(), r.PathValue("id"), req.PBS, req.Store, req.Name, req.Namespace, req.Key, req.Nodes)
 	if fieldErrs(w, errs) {
 		return
 	}
@@ -192,7 +193,7 @@ func (s *Server) addPVEStorage(w http.ResponseWriter, r *http.Request) {
 // connectStore enters a datastore of a Backup Server as storage in a Proxmox VE, so backup
 // jobs can use it: name "" picks a free one, key "" leaves it unencrypted, "new" makes a key
 // (its ID comes back, to show it once). Field errors use the names of the storage form.
-func (s *Server) connectStore(ctx context.Context, clusterID, srvID, store, name, ns, keyChoice string) (string, string, map[string]string, error) {
+func (s *Server) connectStore(ctx context.Context, clusterID, srvID, store, name, ns, keyChoice string, nodes []string) (string, string, map[string]string, error) {
 	errs := map[string]string{}
 	pve, cl, err := s.C.PVE(clusterID)
 	if err != nil {
@@ -206,6 +207,11 @@ func (s *Server) connectStore(ctx context.Context, clusterID, srvID, store, name
 	}
 	if name != "" && !storageNameRe.MatchString(name) {
 		errs["name"] = "Name des Speichers in Proxmox VE: Buchstabe am Anfang, dann Buchstaben, Ziffern, - _ ."
+	}
+	for _, n := range nodes {
+		if !nodeNameRe.MatchString(n) {
+			errs["nodes"] = "Ungültiger Knoten „" + n + "“."
+		}
 	}
 	var key core.EncKey
 	if keyChoice != "" && keyChoice != "new" {
@@ -228,13 +234,16 @@ func (s *Server) connectStore(ctx context.Context, clusterID, srvID, store, name
 		}
 		created = true
 	}
-	if err := s.registerPBSStorage(ctx, pve, cl, pbs, srv, store, name, ns, key.Key); err != nil {
+	if err := s.registerPBSStorage(ctx, pve, cl, pbs, srv, store, name, ns, key.Key, nodes); err != nil {
 		if created {
 			_ = s.C.DeleteEncKey(key.Fingerprint)
 		}
 		return "", "", nil, err
 	}
 	body := srv.Name + " / " + store
+	if len(nodes) > 0 {
+		body += ", nur auf " + strings.Join(nodes, ", ")
+	}
 	if key.Key != "" {
 		body += " – verschlüsselt mit „" + key.Name + "“ (" + enckey.Short(key.Fingerprint) + ")"
 	}
@@ -245,6 +254,63 @@ func (s *Server) connectStore(ctx context.Context, clusterID, srvID, store, name
 		newKey = enckey.ID(key.Fingerprint)
 	}
 	return name, newKey, nil, nil
+}
+
+// connectedStore is a storage a datastore was entered as.
+type connectedStore struct {
+	Cluster     string   `json:"cluster"`
+	ClusterName string   `json:"cluster_name"`
+	Name        string   `json:"name"`
+	Nodes       []string `json:"nodes,omitempty"`
+}
+
+// connectTarget is a Proxmox VE to enter a datastore in: the whole cluster, or only some nodes
+// (a single host of it).
+type connectTarget struct {
+	Cluster string   `json:"cluster"`
+	Nodes   []string `json:"nodes,omitempty"`
+}
+
+var nodeNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$`)
+
+// connectStoreTo enters a datastore in several Proxmox VE. A new key is made with the first and
+// used for the others, so the datastore keeps one key. Problems come back per Proxmox VE.
+func (s *Server) connectStoreTo(ctx context.Context, targets []connectTarget, srvID, store, keyChoice string) ([]connectedStore, string, []string) {
+	var done []connectedStore
+	var problems []string
+	newKey := ""
+	seen := map[string]bool{}
+	for _, t := range targets {
+		id := t.Cluster
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		cl, err := s.C.Cluster(id)
+		label := cl.Name
+		if err != nil {
+			label = id
+		}
+		key := keyChoice
+		if newKey != "" {
+			key = newKey
+		}
+		name, created, errs, err := s.connectStore(ctx, id, srvID, store, "", "", key, t.Nodes)
+		if err == nil && len(errs) > 0 {
+			for _, e := range errs {
+				err = errors.New(e)
+			}
+		}
+		if err != nil {
+			problems = append(problems, label+": "+err.Error())
+			continue
+		}
+		if created != "" {
+			newKey = created
+		}
+		done = append(done, connectedStore{Cluster: id, ClusterName: cl.Name, Name: name, Nodes: t.Nodes})
+	}
+	return done, newKey, problems
 }
 
 var tokenNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]`)
@@ -263,7 +329,7 @@ func storageTokenName(clusterID, storage string) string {
 
 // registerPBSStorage adds a datastore of a Backup Server as storage to a cluster. Each storage
 // gets its own PBS token that may only use this datastore and read only its own namespace.
-func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, pbs *prox.PBS, srv core.PBSServer, store, name, ns, encKey string) error {
+func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, pbs *prox.PBS, srv core.PBSServer, store, name, ns, encKey string, nodes []string) error {
 	if srv.Address() == "" {
 		return fmt.Errorf("für %s ist keine Adresse für Proxmox VE hinterlegt (Verbindungen → Server bearbeiten)", srv.Name)
 	}
@@ -312,7 +378,7 @@ func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.
 	if port == 0 {
 		port = 8007
 	}
-	if err := pve.AddPBSStorage(ctx, name, srv.Address(), port, store, tokenID, secret, srv.Fingerprint, ns, encKey); err != nil {
+	if err := pve.AddPBSStorage(ctx, name, srv.Address(), port, store, tokenID, secret, srv.Fingerprint, ns, encKey, nodes); err != nil {
 		return fmt.Errorf("Speicher in Proxmox VE eintragen: %w", err)
 	}
 	return nil
@@ -323,8 +389,8 @@ func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.
 // key keyFP need a storage with that key: if none has it, the appliance adds one with the key
 // from its own store (any storage reads unencrypted backups).
 // A context marked with noStorageCreate may only use existing storages (see storageCtx).
-func (s *Server) ensurePVEStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP string) (string, error) {
-	return s.ensureStorage(ctx, pve, cl, srv, store, keyFP, ctx.Value(noStorageCreate{}) == nil)
+func (s *Server) ensurePVEStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string) (string, error) {
+	return s.ensureStorage(ctx, pve, cl, srv, store, keyFP, node, ctx.Value(noStorageCreate{}) == nil)
 }
 
 type noStorageCreate struct{}
@@ -347,20 +413,34 @@ func (e errStorageNeedsAdmin) Error() string { return e.msg }
 // ensureStorageFor is ensurePVEStorage for a request: only administrators may have a storage
 // added – that hands a PBS token and possibly an encryption key to the cluster, the same as
 // adding a storage by hand (admin).
-func (s *Server) ensureStorageFor(r *http.Request, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP string) (string, error) {
-	return s.ensurePVEStorage(storageCtx(r), pve, cl, srv, store, keyFP)
+func (s *Server) ensureStorageFor(r *http.Request, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string) (string, error) {
+	return s.ensurePVEStorage(storageCtx(r), pve, cl, srv, store, keyFP, node)
 }
 
-func (s *Server) ensureStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP string, mayCreate bool) (string, error) {
+// onNode reports whether a storage is available on a node (a storage without a node list is
+// on all of them; node "" asks for none in particular).
+func onNode(st prox.Storage, node string) bool {
+	return node == "" || st.Nodes == "" || slices.Contains(strings.Split(st.Nodes, ","), node)
+}
+
+// ensureStorage returns a storage of the cluster that reads the datastore on node (with the key
+// keyFP). When there is none it adds one – limited to node if the datastore is limited to other
+// nodes already, so restoring on a node does not open the datastore to the whole cluster.
+func (s *Server) ensureStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string, mayCreate bool) (string, error) {
 	storages, err := pve.Storages(ctx)
 	if err != nil {
 		return "", err
 	}
+	limited := false // the datastore has a storage, but only on other nodes
 	for _, st := range storages {
 		if st.Type != "pbs" || st.Datastore != store || (keyFP != "" && enckey.ID(st.EncryptionKey) != enckey.ID(keyFP)) {
 			continue
 		}
 		if m, ok := s.matchServer(st); !ok || m.ID != srv.ID {
+			continue
+		}
+		if !onNode(st, node) {
+			limited = true
 			continue
 		}
 		if err := s.readAccess(ctx, srv, store, st.Namespace, st.Username); err != nil {
@@ -373,7 +453,11 @@ func (s *Server) ensureStorage(ctx context.Context, pve *prox.PVE, cl core.PVECl
 		if keyFP != "" {
 			what += " mit dem Schlüssel " + enckey.Short(keyFP)
 		}
-		return "", errStorageNeedsAdmin{what + " gibt es in „" + cl.Name + "“ noch keinen Speicher. Den muss einmal ein Administrator eintragen (Verbindungen → Speicher hinzufügen, oder selbst wiederherstellen)."}
+		where := "„" + cl.Name + "“"
+		if limited {
+			where = "„" + cl.Name + "“ auf dem Knoten " + node
+		}
+		return "", errStorageNeedsAdmin{what + " gibt es in " + where + " noch keinen Speicher. Den muss einmal ein Administrator eintragen (Datastores → Mit Proxmox VE verbinden, oder selbst wiederherstellen)."}
 	}
 	var key core.EncKey
 	if keyFP != "" {
@@ -386,10 +470,17 @@ func (s *Server) ensureStorage(ctx context.Context, pve *prox.PVE, cl core.PVECl
 	}
 	pbs := s.C.PBSClient(srv)
 	name := freeStorageName(ctx, pve, store, keyFP)
-	if err := s.registerPBSStorage(ctx, pve, cl, pbs, srv, store, name, "", key.Key); err != nil {
+	var nodes []string
+	if limited {
+		nodes = []string{node}
+	}
+	if err := s.registerPBSStorage(ctx, pve, cl, pbs, srv, store, name, "", key.Key, nodes); err != nil {
 		return "", err
 	}
 	body := "Damit Proxmox VE aus " + srv.Name + " / " + store + " wiederherstellen kann, ist der Datastore jetzt als Speicher „" + name + "“ eingetragen."
+	if limited {
+		body += " Nur auf " + node + ", wie die übrigen Speicher dieses Datastores auf ihre Knoten beschränkt sind."
+	}
 	if keyFP != "" {
 		body += " Er hat den Schlüssel „" + key.Name + "“, mit dem diese Sicherungen verschlüsselt sind."
 	}
@@ -430,13 +521,13 @@ func (s *Server) directStorage(ctx context.Context, rot core.Rotation, store str
 	if err != nil {
 		return "", err
 	}
-	if name, err := s.ensureStorage(ctx, pve, cl, srv, store, "", false); err == nil {
+	if name, err := s.ensureStorage(ctx, pve, cl, srv, store, "", "", false); err == nil {
 		return name, nil
 	} else if !errors.As(err, new(errStorageNeedsAdmin)) {
 		return "", err
 	}
 	name := freeStorageName(ctx, pve, store, "")
-	if err := s.registerPBSStorage(ctx, pve, cl, s.C.PBSClient(srv), srv, store, name, "", ""); err != nil {
+	if err := s.registerPBSStorage(ctx, pve, cl, s.C.PBSClient(srv), srv, store, name, "", "", nil); err != nil {
 		return "", err
 	}
 	s.C.Event("info", cl.Name, "Speicher "+name+" für die USB-Sicherung eingetragen",
@@ -875,17 +966,6 @@ func (s *Server) resolveVolume(w http.ResponseWriter, r *http.Request) (*backupV
 		writeErr(w, http.StatusBadRequest, "Sicherung nicht angegeben.")
 		return nil, false
 	}
-	var storage string
-	if typ == "host" {
-		// A host backup is read through the storage that wrote it (its namespace and key).
-		storage, err = s.hostStorage(r.Context(), pve, srv, q.Get("store"), q.Get("storage"))
-	} else {
-		storage, err = s.ensureStorageFor(r, pve, cl, srv, q.Get("store"), s.snapshotKey(r.Context(), srv, q.Get("store"), typ, id, t))
-	}
-	if err != nil {
-		fail(w, storageErr(err, q.Get("store"), cl.Name))
-		return nil, false
-	}
 	node := q.Get("node")
 	if node == "" {
 		nodes, err := pve.Nodes(r.Context())
@@ -903,6 +983,17 @@ func (s *Server) resolveVolume(w http.ResponseWriter, r *http.Request) (*backupV
 			writeErr(w, http.StatusBadGateway, "Kein Knoten von „"+cl.Name+"“ ist online.")
 			return nil, false
 		}
+	}
+	var storage string
+	if typ == "host" {
+		// A host backup is read through the storage that wrote it (its namespace and key).
+		storage, err = s.hostStorage(r.Context(), pve, srv, q.Get("store"), q.Get("storage"))
+	} else {
+		storage, err = s.ensureStorageFor(r, pve, cl, srv, q.Get("store"), s.snapshotKey(r.Context(), srv, q.Get("store"), typ, id, t), node)
+	}
+	if err != nil {
+		fail(w, storageErr(err, q.Get("store"), cl.Name))
+		return nil, false
 	}
 	return &backupVolume{pve: pve, cluster: cl, node: node, storage: storage, typ: typ, id: id, time: t,
 		volume: fmt.Sprintf("%s:backup/%s/%s/%s", storage, typ, id, time.Unix(t, 0).UTC().Format("2006-01-02T15:04:05Z"))}, true
@@ -1075,7 +1166,7 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	pveStore, err := s.ensureStorageFor(r, pve, cl, srv, req.Store, s.snapshotKey(ctx, srv, req.Store, req.Type, req.ID, req.Time))
+	pveStore, err := s.ensureStorageFor(r, pve, cl, srv, req.Store, s.snapshotKey(ctx, srv, req.Store, req.Type, req.ID, req.Time), req.Node)
 	if err != nil {
 		fail(w, storageErr(err, req.Store, cl.Name))
 		return

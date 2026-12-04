@@ -24,7 +24,7 @@ func TestRestoreTestRun(t *testing.T) {
 	const fp = "aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"
 	fake.Current.Local.SetSnapshotKey("backup", fp)
 	var keysAsked []string
-	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP string) (string, error) {
+	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string) (string, error) {
 		keysAsked = append(keysAsked, keyFP)
 		return "pbs-appliance", nil
 	}
@@ -96,7 +96,7 @@ func TestRestoreTestSkipsWithoutSpace(t *testing.T) {
 	fake.RestoreDuration = time.Second
 	t.Cleanup(func() { fake.RestoreDuration = 20 * time.Second })
 	c := newCore(t)
-	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP string) (string, error) {
+	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string) (string, error) {
 		return "pbs-appliance", nil
 	}
 	// The target storage has 2 GiB free: VM 101 (64 GiB disk) must be skipped, not restored.
@@ -129,7 +129,7 @@ func TestRunCopyNeverNil(t *testing.T) {
 // Without a storage for the key of the backups, each result says so and nothing is restored.
 func TestRestoreTestMissingKey(t *testing.T) {
 	c := newCore(t)
-	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP string) (string, error) {
+	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string) (string, error) {
 		return "", errors.New("Schlüssel fehlt")
 	}
 	plan := core.RestoreTestPlan{ID: "p2", Name: "Ohne Schlüssel", Cluster: "cluster", Node: "pve1", Storage: "local-lvm",

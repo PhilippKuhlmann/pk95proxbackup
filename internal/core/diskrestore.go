@@ -200,7 +200,7 @@ func (c *Core) StartDiskRestore(ctx context.Context, req DiskRestoreRequest) (Di
 	if c.EnsureStorage == nil {
 		return DiskRestoreJob{}, nil, errors.New("Speicher für die Sicherung nicht verfügbar")
 	}
-	volStorage, err := c.EnsureStorage(ctx, pve, cl, srv, req.Store, snap.Fingerprint)
+	volStorage, err := c.EnsureStorage(ctx, pve, cl, srv, req.Store, snap.Fingerprint, target.Node)
 	if err != nil {
 		return DiskRestoreJob{}, nil, fmt.Errorf("Datastore %s in Proxmox VE: %w", req.Store, err)
 	}

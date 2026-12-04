@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -350,7 +351,7 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			keyFP = fp
 		}
-		p.storages = append(p.storages, prox.Storage{Storage: f.Get("storage"), Type: f.Get("type"), Content: f.Get("content"), Server: f.Get("server"), Port: port,
+		p.storages = append(p.storages, prox.Storage{Storage: f.Get("storage"), Type: f.Get("type"), Content: f.Get("content"), Server: f.Get("server"), Port: port, Nodes: f.Get("nodes"),
 			Datastore: f.Get("datastore"), Username: f.Get("username"), Fingerprint: f.Get("fingerprint"), Namespace: f.Get("namespace"), EncryptionKey: keyFP})
 		data(w, nil)
 	case len(seg) == 2 && seg[0] == "storage" && m == "PUT":
@@ -392,6 +393,9 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, s := range p.storages {
 			if c := f.Get("content"); c != "" && !strings.Contains(s.Content, c) {
 				continue
+			}
+			if s.Nodes != "" && !slices.Contains(strings.Split(s.Nodes, ","), seg[1]) {
+				continue // limited to other nodes
 			}
 			on := 1 - min(s.Disable, 1)
 			out = append(out, prox.NodeStorage{Storage: s.Storage, Type: s.Type, Content: s.Content, Active: on, Enabled: on, Total: 900 * gib, Used: 300 * gib, Avail: 600 * gib})

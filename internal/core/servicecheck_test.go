@@ -18,7 +18,7 @@ func TestRestoreTestServices(t *testing.T) {
 	core.ServiceWait = time.Second
 	t.Cleanup(func() { fake.RestoreDuration = 20 * time.Second; core.ServiceWait = 90 * time.Second })
 	c := newCore(t)
-	c.EnsureStorage = func(context.Context, *prox.PVE, core.PVECluster, core.PBSServer, string, string) (string, error) {
+	c.EnsureStorage = func(context.Context, *prox.PVE, core.PVECluster, core.PBSServer, string, string, string) (string, error) {
 		return "pbs-appliance", nil
 	}
 	plan := core.RestoreTestPlan{ID: "p1", Name: "Dienste", Cluster: "cluster", Node: "pve1", Storage: "local-lvm",

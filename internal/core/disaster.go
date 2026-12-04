@@ -295,7 +295,7 @@ func (c *Core) runDR(ctx context.Context, run *DRRun, pve *prox.PVE, cl PVEClust
 			continue
 		}
 		set(func(g *DRGuest) { g.Backup = snap.Time })
-		storage, err := c.storageForKey(bg, storages, pve, cl, srv, run.Store, snap.Fingerprint)
+		storage, err := c.storageForKey(bg, storages, pve, cl, srv, run.Store, snap.Fingerprint, run.Node)
 		if err != nil {
 			set(func(g *DRGuest) { g.Status, g.Info = "error", err.Error() })
 			continue

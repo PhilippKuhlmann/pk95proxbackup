@@ -38,7 +38,7 @@ func TestRestoreTestKeepsGuests(t *testing.T) {
 	fake.RestoreDuration = time.Second
 	t.Cleanup(func() { fake.RestoreDuration = 20 * time.Second })
 	c := newCore(t)
-	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP string) (string, error) {
+	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string) (string, error) {
 		return "pbs-appliance", nil
 	}
 	ctx := context.Background()
@@ -155,7 +155,7 @@ func TestDeleteKept(t *testing.T) {
 	fake.RestoreDuration = time.Second
 	t.Cleanup(func() { fake.RestoreDuration = 20 * time.Second })
 	c := newCore(t)
-	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP string) (string, error) {
+	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string) (string, error) {
 		return "pbs-appliance", nil
 	}
 	ctx := context.Background()

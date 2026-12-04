@@ -1503,7 +1503,7 @@ PAGES["/datastores"] = async (el, token) => {
     const l = linksOf(srv, d);
     const missing = state.clusters.filter((c) => !l.some((x) => x.cluster === c.id));
     const btn = missing.length && can("admin") ? `<button type="button" class="linkbtn" data-connect="${esc(d.name)}">${icon("link", "sm")} ${l.length ? "Mit weiterem Proxmox VE verbinden" : "Mit Proxmox VE verbinden"}</button>` : "";
-    if (l.length) return `<div class="t-sub">In Proxmox VE: ${l.map((x) => `<b>${esc(x.storage)}</b>${state.clusters.length > 1 ? " (" + esc(x.cluster_name) + ")" : ""}${x.disable ? " – abgeschaltet" : ""}`).join(", ")}${btn ? " · " + btn : ""}</div>`;
+    if (l.length) return `<div class="t-sub">In Proxmox VE: ${l.map((x) => `<b>${esc(x.storage)}</b>${state.clusters.length > 1 ? " (" + esc(x.cluster_name) + ")" : ""}${esc(nodesText(x.nodes))}${x.disable ? " – abgeschaltet" : ""}`).join(", ")}${btn ? " · " + btn : ""}</div>`;
     return `<div class="t-sub"><span class="warnc">Noch nicht in Proxmox VE</span> – Sicherungsjobs können ihn nicht nutzen.${btn ? " " + btn : ""}</div>`;
   };
   const section = ({ srv, list, s3, err }) => {
@@ -1584,7 +1584,7 @@ PAGES["/datastores"] = async (el, token) => {
     for (const { c, list } of stores) {
       for (const st of list) {
         if (st.type !== "pbs" || !st.pbs_server) continue;
-        (links[st.pbs_server + "|" + st.datastore] ||= []).push({ cluster: c.id, cluster_name: c.name, storage: st.storage, disable: !!st.disable });
+        (links[st.pbs_server + "|" + st.datastore] ||= []).push({ cluster: c.id, cluster_name: c.name, storage: st.storage, disable: !!st.disable, nodes: st.nodes ? st.nodes.split(",") : [] });
       }
     }
     el.innerHTML = pageHead("Datastores", `Speicherorte der Sicherungen ${state.servers.length > 1 ? "auf allen Backup-Servern" : `auf <b>${esc(state.servers[0].name)}</b>`}. Aufbewahrung, Prüfung und Speicherfreigabe laufen nach Zeitplan auf dem jeweiligen Backup-Server.`) +
@@ -1874,8 +1874,31 @@ function s3Wizard(srv, s3, stores, done) {
 const keyOptions = (keys) => [...keys.map((k) => [k.id, `${k.name} (${k.short.slice(0, 11)})`]), ["new", "Neuer Schlüssel"], ["", "Nicht verschlüsseln"]];
 const KEY_HINT = "Proxmox VE verschlüsselt die Sicherungen, bevor sie den Knoten verlassen. Die Appliance verwahrt den Schlüssel.";
 
-// connectStoreDialog enters a datastore in a Proxmox VE as backup storage: name, token and
-// rights come from the appliance, only the Proxmox VE and the encryption are asked.
+// pveTargets: one choice per Proxmox VE – the whole cluster, one of its nodes (a single host),
+// or not at all. fillPVETargets adds the nodes, pickedPVE reads the choices back.
+const pveTargets = (clusters) => clusters.map((c) => ({ name: "pve_" + c.id, label: c.name, type: "select", value: "all", wide: true, options: [["all", "Eintragen"], ["", "Nicht eintragen"]] }));
+async function fillPVETargets(d, clusters) {
+  await Promise.all(clusters.map(async (c) => {
+    const sel = qs(`[name="pve_${CSS.escape(c.id)}"]`, d);
+    let nodes = [];
+    try { nodes = ((await GET(`/api/pve/${c.id}/storages`)).nodes || []).map((n) => n.node).sort(); } catch (e) { return; }
+    if (!sel || nodes.length < 2) return;
+    const cur = sel.value;
+    sel.innerHTML = [["all", `Ganzer Cluster (${nodes.length} Knoten)`], ...nodes.map((n) => ["node:" + n, `Nur Knoten ${n}`]), ["", "Nicht eintragen"]]
+      .map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("");
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }));
+}
+const pickedPVE = (v) => state.clusters.filter((c) => v["pve_" + c.id]).map((c) => {
+  const x = v["pve_" + c.id];
+  return x.startsWith("node:") ? { cluster: c.id, nodes: [x.slice(5)] } : { cluster: c.id };
+});
+const withoutPVE = (v) => Object.fromEntries(Object.entries(v).filter(([k]) => !k.startsWith("pve_")));
+const nodesText = (nodes) => nodes && nodes.length ? ` (nur ${nodes.join(", ")})` : "";
+const storedText = (list) => list.map((x) => (state.clusters.length > 1 ? `${x.name} in ${x.cluster_name}` : x.name) + nodesText(x.nodes)).join(", ");
+
+// connectStoreDialog enters a datastore in one or more Proxmox VE as backup storage: name, token
+// and rights come from the appliance, only the Proxmox VE and the encryption are asked.
 async function connectStoreDialog(srv, store, links, done) {
   let keys = [];
   try { keys = (await GET("/api/enckeys?usage=0")).keys; } catch (e) { /* none stored */ }
@@ -1885,9 +1908,9 @@ async function connectStoreDialog(srv, store, links, done) {
     title: `${store} mit Proxmox VE verbinden`, ic: "link", button: "Verbinden",
     text: `Danach kann Proxmox VE auf <b>${esc(srv.name)} / ${esc(store)}</b> sichern: Der Datastore steht bei den Sicherungsjobs als Ziel zur Auswahl. Die Appliance legt dafür auf dem Backup-Server einen eigenen Zugang an, der nur diesen Datastore benutzen darf.`,
     fields: [
-      free.length > 1 ? { name: "cluster", label: "Proxmox VE", type: "select", options: free.map((c) => [c.id, c.name]), wide: true }
-        : { type: "html", wide: true, html: `<input type="hidden" name="cluster" value="${esc(free[0].id)}"><span class="fl">Proxmox VE</span><div><b>${esc(free[0].name)}</b></div>` },
-      { name: "key", label: "Verschlüsselung", type: "select", value: keys[0]?.id || "new", options: keyOptions(keys), wide: true, hint: KEY_HINT },
+      { type: "html", wide: true, html: `<span class="fl">Eintragen in</span><div class="hint">Je Proxmox VE: ganzer Cluster, nur ein Knoten (ein einzelner Host) oder gar nicht.</div>` },
+      ...pveTargets(free),
+      { name: "key", label: "Verschlüsselung", type: "select", value: keys[0]?.id || "new", options: keyOptions(keys), wide: true, hint: KEY_HINT + (free.length > 1 ? " Ein Schlüssel für alle gewählten Proxmox VE." : "") },
       { name: "own", label: "Name und Namespace selbst festlegen", type: "checkbox", wide: true, hint: `Sonst heißt der Speicher in Proxmox VE „pk95-${store}“.` },
       { name: "name", label: "Name in Proxmox VE", placeholder: `pk95-${store}`, mono: true },
       { name: "namespace", label: "Namespace (optional)", placeholder: "leer = Wurzel", mono: true },
@@ -1896,12 +1919,27 @@ async function connectStoreDialog(srv, store, links, done) {
       const own = qs('[name="own"]', d);
       const show = () => ["name", "namespace"].forEach((k) => { qs(`[data-field="${k}"]`, d).hidden = !own.checked; });
       own.onchange = show; show();
+      fillPVETargets(d, free);
     },
     submit: async (v) => {
-      const r = await POST(`/api/pve/${v.cluster}/storages`, { pbs: srv.id, store, key: v.key, name: v.own ? v.name : "", namespace: v.own ? v.namespace : "" });
-      toast(`Verbunden: ${r.name} in ${(state.clusters.find((c) => c.id === v.cluster) || {}).name || "Proxmox VE"}.`);
+      const targets = pickedPVE(v);
+      if (!targets.length) throw new Error("Mindestens ein Proxmox VE wählen.");
+      // one after the other: a new key is made with the first and used for the others
+      let key = v.key, newKey = "";
+      const okList = [], problems = [];
+      for (const t of targets) {
+        const cl = state.clusters.find((c) => c.id === t.cluster) || { name: t.cluster };
+        try {
+          const r = await POST(`/api/pve/${t.cluster}/storages`, { pbs: srv.id, store, key, nodes: t.nodes || [], name: v.own ? v.name : "", namespace: v.own ? v.namespace : "" });
+          okList.push({ name: r.name, cluster_name: cl.name, nodes: t.nodes });
+          if (r.new_key) key = newKey = r.new_key;
+        } catch (e) { problems.push(`${cl.name}: ${e.message}`); }
+      }
+      if (!okList.length) throw new Error(problems.join("; "));
+      toast(`Verbunden: ${storedText(okList)}.`);
+      if (problems.length) toastErr(new Error(`Nicht eingetragen – ${problems.join("; ")}`));
       done();
-      if (r.new_key) setTimeout(() => keyDialog(r.new_key, done, true), 0);
+      if (newKey) setTimeout(() => keyDialog(newKey, done, true), 0);
     },
   });
 }
@@ -1924,10 +1962,9 @@ function datastoreCreate(srv, done) {
       { name: "verify_schedule", label: "Prüfen um", value: "sat 04:00", mono: true, hint: "Leer = nicht automatisch prüfen" },
       ...retentionFields({ "keep-last": 3, "keep-daily": 14, "keep-weekly": 8, "keep-monthly": 12 }),
       ...(state.clusters.length && can("admin") ? [
-        { type: "html", wide: true, html: `<div class="section-title">Proxmox VE</div>` },
-        { name: "connect", label: "Gleich in Proxmox VE eintragen", type: "checkbox", value: true, wide: true, hint: "Danach steht der Datastore bei den Sicherungsjobs als Ziel zur Auswahl." },
-        ...(state.clusters.length > 1 ? [{ name: "connect_to", label: "Proxmox VE", type: "select", options: state.clusters.map((c) => [c.id, c.name]) }] : []),
-        { name: "key", label: "Verschlüsselung", type: "select", options: [["new", "Neuer Schlüssel"], ["", "Nicht verschlüsseln"]], hint: KEY_HINT, wide: true },
+        { type: "html", wide: true, html: `<div class="section-title">Gleich in Proxmox VE eintragen</div><div class="hint">Danach steht der Datastore dort bei den Sicherungsjobs als Ziel zur Auswahl.</div>` },
+        ...pveTargets(state.clusters),
+        { name: "key", label: "Verschlüsselung", type: "select", options: [["new", "Neuer Schlüssel"], ["", "Nicht verschlüsseln"]], hint: KEY_HINT + (state.clusters.length > 1 ? " Ein Schlüssel für alle gewählten Proxmox VE." : ""), wide: true },
       ] : []),
     ],
     button: "Anlegen",
@@ -1941,10 +1978,11 @@ function datastoreCreate(srv, done) {
       };
       qsa('[name="kind"]', d).forEach((r) => r.onchange = show);
       show();
-      const con = qs('[name="connect"]', d);
-      if (con) {
-        const showCon = () => ["connect_to", "key"].forEach((k) => { const f = qs(`[data-field="${k}"]`, d); if (f) f.hidden = !con.checked; });
-        con.onchange = showCon; showCon();
+      const cons = qsa('select[name^="pve_"]', d);
+      if (cons.length) {
+        const showCon = () => { qs('[data-field="key"]', d).hidden = !cons.some((c) => c.value); };
+        cons.forEach((c) => c.addEventListener("change", showCon)); showCon();
+        fillPVETargets(d, state.clusters);
         GET("/api/enckeys?usage=0").then((r) => {
           const sel = qs('[name="key"]', d);
           sel.innerHTML = keyOptions(r.keys).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
@@ -1960,9 +1998,9 @@ function datastoreCreate(srv, done) {
     },
     submit: async (v) => {
       if (v.kind === "disk" && v.disk && !(await confirmDialog({ title: `Platte ${v.disk} formatieren?`, text: "Alle Daten auf der Platte gehen verloren.", button: "Formatieren" }))) return false;
-      const r = await POST(`/api/pbs/${srv.id}/datastores`, { ...v, connect: v.connect ? (v.connect_to || state.clusters[0].id) : "" });
-      if (r.connect_error) toastErr(new Error(`Datastore ${v.name} angelegt, aber nicht in Proxmox VE eingetragen: ${r.connect_error}`));
-      else toast(r.storage ? `Datastore ${v.name} angelegt und als ${r.storage} in Proxmox VE eingetragen.` : `Datastore ${v.name} angelegt.`);
+      const r = await POST(`/api/pbs/${srv.id}/datastores`, { ...withoutPVE(v), connect: pickedPVE(v) });
+      toast(r.storages ? `Datastore ${v.name} angelegt und eingetragen: ${storedText(r.storages)}.` : `Datastore ${v.name} angelegt.`);
+      if (r.connect_errors) toastErr(new Error(`Nicht eingetragen – ${r.connect_errors.join("; ")}`));
       done();
       if (r.new_key) setTimeout(() => keyDialog(r.new_key, done, true), 0);
     },

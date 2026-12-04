@@ -445,7 +445,7 @@ func (c *Core) runRestoreTest(ctx context.Context, plan RestoreTestPlan, run *Re
 			break
 		}
 		// Encrypted backups need a storage with their key; each key is looked up once.
-		storage, err := c.storageForKey(ctx, storages, pve, cl, srv, plan.Store, s.Fingerprint)
+		storage, err := c.storageForKey(ctx, storages, pve, cl, srv, plan.Store, s.Fingerprint, plan.Node)
 		if err != nil {
 			c.rtUpdate(run, func() { run.Results[i].Status, run.Results[i].Info = "error", err.Error() })
 			continue
@@ -461,12 +461,13 @@ type storageResult struct {
 	err  error
 }
 
-// storageForKey returns the PVE storage for backups encrypted with keyFP, remembering the answer.
-func (c *Core) storageForKey(ctx context.Context, cache map[string]storageResult, pve *prox.PVE, cl PVECluster, srv PBSServer, store, keyFP string) (string, error) {
+// storageForKey returns the PVE storage on node for backups encrypted with keyFP, remembering
+// the answer (one node per run).
+func (c *Core) storageForKey(ctx context.Context, cache map[string]storageResult, pve *prox.PVE, cl PVECluster, srv PBSServer, store, keyFP, node string) (string, error) {
 	if r, ok := cache[keyFP]; ok {
 		return r.name, r.err
 	}
-	name, err := c.EnsureStorage(ctx, pve, cl, srv, store, keyFP)
+	name, err := c.EnsureStorage(ctx, pve, cl, srv, store, keyFP, node)
 	if err != nil {
 		err = fmt.Errorf("Datastore %s in Proxmox VE: %w", store, err)
 	}
