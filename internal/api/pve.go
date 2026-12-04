@@ -160,69 +160,91 @@ func (s *Server) addPVEStorage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PBS       string `json:"pbs"`
 		Store     string `json:"store"`
-		Name      string `json:"name"`
+		Name      string `json:"name"` // "": the appliance picks one (pk95-<store>)
 		Namespace string `json:"namespace"`
 		Key       string `json:"key"` // "": not encrypted, "new" or the ID of a stored key
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	pve, cl, err := s.C.PVE(r.PathValue("id"))
+	errs := map[string]string{}
+	if req.Store == "" {
+		errs["store"] = "Datastore wählen."
+	}
+	if fieldErrs(w, errs) {
+		return
+	}
+	name, newKey, errs, err := s.connectStore(r.Context(), r.PathValue("id"), req.PBS, req.Store, req.Name, req.Namespace, req.Key)
+	if fieldErrs(w, errs) {
+		return
+	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	pbs, srv, err := s.C.PBS(req.PBS)
+	resp := map[string]any{"ok": true, "name": name}
+	if newKey != "" {
+		resp["new_key"] = newKey
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// connectStore enters a datastore of a Backup Server as storage in a Proxmox VE, so backup
+// jobs can use it: name "" picks a free one, key "" leaves it unencrypted, "new" makes a key
+// (its ID comes back, to show it once). Field errors use the names of the storage form.
+func (s *Server) connectStore(ctx context.Context, clusterID, srvID, store, name, ns, keyChoice string) (string, string, map[string]string, error) {
 	errs := map[string]string{}
+	pve, cl, err := s.C.PVE(clusterID)
+	if err != nil {
+		return "", "", nil, err
+	}
+	pbs, srv, err := s.C.PBS(srvID)
 	if err != nil {
 		errs["pbs"] = "Backup-Server wählen."
-	}
-	if req.Store == "" {
-		errs["store"] = "Datastore wählen."
-	}
-	if !storageNameRe.MatchString(req.Name) {
-		errs["name"] = "Name des Speichers in Proxmox VE: Buchstabe am Anfang, dann Buchstaben, Ziffern, - _ ."
-	}
-	if err == nil && srv.Address() == "" {
+	} else if srv.Address() == "" {
 		errs["pbs"] = "Für diesen Server ist keine Adresse für Proxmox VE hinterlegt (Verbindungen → Server bearbeiten)."
 	}
+	if name != "" && !storageNameRe.MatchString(name) {
+		errs["name"] = "Name des Speichers in Proxmox VE: Buchstabe am Anfang, dann Buchstaben, Ziffern, - _ ."
+	}
 	var key core.EncKey
-	if req.Key != "" && req.Key != "new" {
-		k, found := s.C.EncKey(req.Key)
+	if keyChoice != "" && keyChoice != "new" {
+		k, found := s.C.EncKey(keyChoice)
 		if !found {
 			errs["key"] = "Schlüssel nicht gefunden."
 		}
 		key = k
 	}
-	if fieldErrs(w, errs) {
-		return
+	if len(errs) > 0 {
+		return "", "", errs, nil
+	}
+	if name == "" {
+		name = freeStorageName(ctx, pve, store, "")
 	}
 	created := false
-	if req.Key == "new" {
-		if key, _, err = s.C.AddEncKey(cl.Name+" / "+req.Name, ""); err != nil {
-			fail(w, err)
-			return
+	if keyChoice == "new" {
+		if key, _, err = s.C.AddEncKey(cl.Name+" / "+name, ""); err != nil {
+			return "", "", nil, err
 		}
 		created = true
 	}
-	if err := s.registerPBSStorage(r.Context(), pve, cl, pbs, srv, req.Store, req.Name, req.Namespace, key.Key); err != nil {
+	if err := s.registerPBSStorage(ctx, pve, cl, pbs, srv, store, name, ns, key.Key); err != nil {
 		if created {
 			_ = s.C.DeleteEncKey(key.Fingerprint)
 		}
-		fail(w, err)
-		return
+		return "", "", nil, err
 	}
-	body := srv.Name + " / " + req.Store
+	body := srv.Name + " / " + store
 	if key.Key != "" {
 		body += " – verschlüsselt mit „" + key.Name + "“ (" + enckey.Short(key.Fingerprint) + ")"
 	}
-	s.C.Event("info", cl.Name, "Backup-Speicher "+req.Name+" eingetragen", body)
+	s.C.Event("info", cl.Name, "Backup-Speicher "+name+" eingetragen", body)
 	s.C.RequestRefresh()
-	resp := map[string]any{"ok": true}
+	newKey := ""
 	if created {
-		resp["new_key"] = enckey.ID(key.Fingerprint)
+		newKey = enckey.ID(key.Fingerprint)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	return name, newKey, nil, nil
 }
 
 var tokenNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]`)

@@ -461,6 +461,10 @@ func (s *Server) createDatastore(w http.ResponseWriter, r *http.Request) {
 		S3      string `json:"s3"`     // kind s3: endpoint id …
 		Bucket  string `json:"bucket"` // … bucket …
 		Reuse   bool   `json:"reuse"`  // … take over the datastore of a former server
+		// Connect enters the new datastore in this Proxmox VE right away ("": not), encrypted
+		// as Key says (see connectStore).
+		Connect string `json:"connect"`
+		Key     string `json:"key"`
 		retention
 	}
 	if !decode(w, r, &req) {
@@ -562,7 +566,21 @@ func (s *Server) createDatastore(w http.ResponseWriter, r *http.Request) {
 	}
 	s.C.Event("info", srv.Name, "Datastore "+req.Name+" angelegt", what)
 	s.C.RequestRefresh()
-	ok(w)
+	resp := map[string]any{"ok": true}
+	if req.Connect != "" {
+		name, newKey, errs, err := s.connectStore(ctx, req.Connect, srv.ID, req.Name, "", "", req.Key)
+		switch {
+		case err != nil:
+			resp["connect_error"] = err.Error()
+		case len(errs) > 0:
+			for _, e := range errs {
+				resp["connect_error"] = e
+			}
+		default:
+			resp["storage"], resp["new_key"] = name, newKey
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) updateDatastore(w http.ResponseWriter, r *http.Request) {
