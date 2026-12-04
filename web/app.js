@@ -169,7 +169,7 @@ async function api(method, path, body, headers = {}) {
   return data;
 }
 const GET = (p) => api("GET", p);
-const POST = (p, b) => api("POST", p, b ?? {});
+const POST = (p, b, h) => api("POST", p, b ?? {}, h);
 const PUT = (p, b) => api("PUT", p, b ?? {});
 const DEL = (p, h) => api("DELETE", p, undefined, h);
 // confirmHeader is the header a delete route wants after askPassword.
@@ -528,6 +528,7 @@ const NAV = [
   { head: "Sichern" },
   { path: "/sicherungen", label: "VMs & Container", icon: "archive" },
   { path: "/wiederherstellen", label: "Wiederherstellen", icon: "restore" },
+  { path: "/notfall", label: "Notfall-Wiederherstellung", icon: "power" },
   { path: "/restoretests", label: "Restore-Tests", icon: "shield" },
   { path: "/jobs", label: "Sicherungsjobs", icon: "calendar" },
   { path: "/zeitplan", label: "Zeitplan", icon: "chart" },
@@ -4294,6 +4295,214 @@ function rtPlanForm(p, done, preset = {}) {
     },
   });
 }
+
+// ---------- Notfall-Wiederherstellung ----------
+// After a total loss: many guests back at once, stage by stage (see core/disaster.go).
+const DR_GUEST = { waiting: ["Wartet", ""], restoring: ["Stellt wieder her", "blue"], starting: ["Startet", "blue"], ok: ["Zurück", "green"],
+  warning: ["Hinweis", "amber"], error: ["Fehler", "rose"], skipped: ["Übersprungen", "amber"] };
+const drPill = (st) => { const [l, t] = DR_GUEST[st] || [st, ""]; const busy = st === "restoring" || st === "starting"; return pill(l, t, busy, busy); };
+const DR_STAGES = [[1, "1 – zuerst"], [2, "2"], [3, "3"], [4, "4"], [5, "5 – zuletzt"]];
+const drBasis = { measured: "gemessen", derived: "geschätzt", assumed: "angenommen" };
+
+// drRunTable shows the guests of a recovery with their progress.
+function drRunTable(x, live) {
+  const now = Date.now() / 1000;
+  return `<div class="table-wrap"><table class="resp"><thead><tr><th>Stufe</th><th>Server</th><th>Status</th><th>Dauer</th><th>Ergebnis</th><th></th></tr></thead><tbody>
+    ${x.guests.map((g) => {
+      const took = g.started ? (g.finished || now) - g.started : 0;
+      return `<tr><td data-l="Stufe" class="small">${g.stage}</td>
+      <td data-l="Server"><div class="t-main"><span class="tag mono">${guestKind(g.type)}</span> ${esc(g.id)} ${esc(g.name || "")}</div>${g.backup ? `<div class="t-sub">Sicherung vom ${fmtTime(g.backup, true)}</div>` : ""}</td>
+      <td data-l="Status">${drPill(g.status)}${g.phase && g.phase.toLowerCase() !== (DR_GUEST[g.status] || [""])[0].toLowerCase() ? `<div class="t-sub">${esc(g.phase)} …</div>` : ""}</td>
+      <td data-l="Dauer" class="small nowrap">${took ? rtoText(took) : "—"}${g.est ? `<div class="t-sub">geschätzt ca. ${rtoText(g.est)}</div>` : ""}</td>
+      <td data-l="Ergebnis" class="small"><span class="${g.status === "error" ? "bad" : ""}">${esc(g.info || "")}</span></td>
+      <td class="act">${g.upid ? `<button class="btn gray sm" type="button" data-log="${esc(g.upid)}" data-title="${esc(g.id + " " + (g.name || ""))}">${icon("list")} Protokoll</button>` : ""}</td></tr>`;
+    }).join("")}
+  </tbody></table></div>`;
+}
+
+PAGES["/notfall"] = async (el, token) => {
+  await loadConn();
+  const admin = can("admin");
+  let sources = [], guests = [], picked = new Map(), loadErr = "", state0 = null;
+  let opts = { src: "", cluster: state.clusters[0]?.id || "", node: "", storage: "", bridge: "", live: false, replace: false };
+  el.innerHTML = pageHead("Notfall-Wiederherstellung", "Nach einem Totalausfall mehrere oder alle Server in einem Rutsch zurückholen – in der richtigen Reihenfolge: zuerst Domänencontroller, DNS und Firewall, dann Datenbanken, dann der Rest. Jeder Server kommt unter seiner ID mit seinen MAC-Adressen zurück, startet und muss laufen, bevor der nächste folgt.") + `<div data-body><div class="panel flex"><span class="spinner"></span> Lade …</div></div>`;
+  const body = qs("[data-body]", el);
+  const srcOf = (k) => sources.find((s) => s.server + "|" + s.store === k);
+  const chosen = () => guests.filter((g) => picked.get(g.id)?.on);
+
+  const history = (runs) => runs.filter((x) => x.status !== "running").length ? `<div class="panel flush"><div class="panel-head"><div class="panel-title">Verlauf</div></div><div class="rows">
+    ${runs.filter((x) => x.status !== "running").map((x) => { const n = (st) => x.guests.filter((g) => g.status === st).length;
+      return `<div class="row" style="cursor:pointer;align-items:center" data-show="${esc(x.id)}"><span class="when">${fmtTime(x.begin, true)}</span>${rtPill(x.status)}
+        <div class="grow"><div class="title"><b>${x.guests.length} Server</b> <span class="muted small">aus ${esc(x.server_name)} / ${esc(x.store)} nach ${esc(x.cluster_name)} / ${esc(x.node)} · ${x.end ? "Dauer " + fmtDur(x.begin, x.end) : ""} · ${esc(x.by)}</span></div>
+        <div class="flex" style="margin-top:4px">${n("ok") ? pill(n("ok") + " zurück", "green") : ""}${n("warning") ? pill(n("warning") + " Hinweis", "amber") : ""}${n("error") ? pill(n("error") + " Fehler", "rose") : ""}${n("skipped") ? pill(n("skipped") + " übersprungen", "amber") : ""}</div></div>${icon("chevron-down")}</div>`; }).join("")}
+    </div></div>` : "";
+
+  const bindLogs = (root, x) => qsa("[data-log]", root).forEach((b) => b.onclick = () => showTask("pve:" + x.cluster, b.dataset.log, "Wiederherstellung " + b.dataset.title));
+
+  // progress of the running recovery
+  const drawActive = (a) => {
+    const left = a.guests.filter((g) => g.status === "waiting").reduce((s, g) => s + (g.est || 0), 0);
+    const cur = a.guests.find((g) => g.status === "restoring" || g.status === "starting");
+    const curLeft = cur && cur.est ? Math.max(0, cur.est - (Date.now() / 1000 - cur.started)) : 0;
+    const done = a.guests.filter((g) => !["waiting", "restoring", "starting"].includes(g.status)).length;
+    body.innerHTML = `<div class="panel"><div class="panel-head"><div><div class="panel-title">Läuft: ${done} von ${a.guests.length} Servern fertig</div>
+        <div class="muted small">Aus ${esc(a.server_name)} / ${esc(a.store)} nach ${esc(a.cluster_name)} / ${esc(a.node)} · gestartet ${fmtTime(a.begin)} von ${esc(a.by)}${left + curLeft ? ` · noch ca. ${rtoText(left + curLeft)}` : ""}</div></div>
+        ${admin ? (a.stopping ? `<span class="muted small">Hält nach dem aktuellen Server an …</span>` : `<button class="btn red sm" type="button" data-stop>${icon("stop")} Anhalten</button>`) : ""}</div>
+      ${drRunTable(a, true)}</div>`;
+    bindLogs(body, a);
+    const st = qs("[data-stop]", body);
+    if (st) st.onclick = async () => {
+      if (await confirmDialog({ title: "Notfall-Wiederherstellung anhalten?", text: "Der Server, der gerade zurückkommt, wird noch fertig. Die übrigen werden übersprungen.", button: "Anhalten" }))
+        run(st, async () => { await POST("/api/disaster/cancel"); await load(); }, "Hält nach dem aktuellen Server an.");
+    };
+  };
+
+  const guestRows = () => guests.length ? guests.map((g) => { const p = picked.get(g.id); return `<tr class="${p.on ? "" : "dim"}">
+      <td><input type="checkbox" data-on="${g.id}" ${p.on ? "checked" : ""} aria-label="${esc(g.id + " " + g.name)} wiederherstellen"></td>
+      <td data-l="Server"><div class="t-main"><span class="tag mono">${guestKind(g.type)}</span> ${g.id} ${esc(g.name || "")}</div>${g.encrypted ? `<div class="t-sub">verschlüsselt</div>` : ""}</td>
+      <td data-l="Sicherung vom" class="small nowrap">${fmtTime(g.backup, true)}<div class="t-sub">${fmtAgo(g.backup)} · ${fmtBytes(g.size)}</div></td>
+      <td data-l="Dauer" class="small nowrap">${g.est ? "ca. " + rtoText(g.est) : "—"}${g.basis ? `<div class="t-sub">${drBasis[g.basis] || ""}</div>` : ""}</td>
+      <td data-l="Im Ziel" class="small">${g.present ? `<span class="${g.present === "running" ? "warnc" : ""}">vorhanden, ${g.present === "running" ? "läuft" : "aus"}</span>${g.node ? `<div class="t-sub">${esc(g.node)}</div>` : ""}` : '<span class="muted">fehlt</span>'}</td>
+      <td data-l="Stufe"><select data-stage="${g.id}" aria-label="Stufe ${g.id}" style="min-width:120px">${DR_STAGES.map(([v, l]) => `<option value="${v}" ${p.stage === v ? "selected" : ""}>${l}</option>`).join("")}</select></td>
+      <td data-l="Starten"><label class="check"><input type="checkbox" data-start="${g.id}" ${p.start ? "checked" : ""}><span>starten</span></label></td></tr>`; }).join("")
+    : `<tr><td colspan="7" class="muted">${esc(loadErr || "In dieser Quelle liegen keine Sicherungen von VMs oder Containern.")}</td></tr>`;
+
+  const summary = () => {
+    const list = chosen();
+    if (!list.length) return `<span class="muted">Noch kein Server gewählt.</span>`;
+    const total = list.reduce((s, g) => s + (g.est || 0), 0);
+    const stages = DR_STAGES.map(([v]) => [v, list.filter((g) => picked.get(g.id).stage === v)]).filter(([, l]) => l.length);
+    return `<b>${list.length} ${list.length === 1 ? "Server" : "Server"}</b>${total ? `, nacheinander ca. <b>${rtoText(total)}</b>` : ""}<div class="t-sub">${stages.map(([v, l]) => `Stufe ${v}: ${l.map((g) => esc(g.id + " " + (g.name || ""))).join(", ")}`).join(" → ")}</div>`;
+  };
+
+  const drawForm = (runs) => {
+    const srcOptions = sources.map((s) => `<option value="${esc(s.server + "|" + s.store)}" ${s.server + "|" + s.store === opts.src ? "selected" : ""} ${s.present ? "" : "disabled"}>${esc(s.server_name)} / ${esc(s.label)}${s.kind === "usb" ? (s.present ? " (USB)" : " (USB, nicht angesteckt)") : s.kind === "share" ? " (NAS)" : ""}</option>`).join("");
+    body.innerHTML = `<div class="panel"><div class="form-grid cols-3">
+        <div class="field"><label class="fl" for="dr-src">Woher – Sicherungen aus</label><select id="dr-src" data-o="src">${srcOptions}</select><span class="hint">Am schnellsten ein Datastore am Backup-Server; auch USB-Platten und Cloud-Speicher.</span></div>
+        <div class="field"><label class="fl" for="dr-cl">Wohin – Proxmox VE</label><select id="dr-cl" data-o="cluster">${state.clusters.map((c) => `<option value="${esc(c.id)}" ${c.id === opts.cluster ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
+        <div class="field"><label class="fl" for="dr-node">Knoten</label><select id="dr-node" data-o="node"><option>Lade …</option></select></div>
+        <div class="field"><label class="fl" for="dr-st">Speicher für die Disks</label><select id="dr-st" data-o="storage"><option>Lade …</option></select></div>
+        <div class="field"><label class="fl" for="dr-br">Fehlende Netzwerk-Bridges</label><select id="dr-br" data-o="bridge"><option>Lade …</option></select><span class="hint">Ein neuer Host heißt seine Bridges oft anders – Karten ohne passende Bridge kommen hierhin.</span></div>
+        <div class="field"><span class="fl">Optionen</span>
+          <label class="check"><input type="checkbox" data-o="live" ${opts.live ? "checked" : ""}><span class="ct"><span>Live-Restore für VMs</span><small>Die VM startet sofort, die Daten kommen im Hintergrund nach – schneller wieder da, anfangs langsamer.</small></span></label>
+          <label class="check"><input type="checkbox" data-o="replace" ${opts.replace ? "checked" : ""}><span class="ct"><span>Vorhandene ersetzen</span><small>Ausgeschaltete Gäste mit derselben ID werden überschrieben (mit Passwort).</small></span></label></div>
+      </div></div>
+      <div class="panel flush"><div class="panel-head"><div><div class="panel-title">Server und Reihenfolge</div><div class="muted small">Stufe 1 kommt zuerst; die nächste Stufe beginnt erst, wenn die Server davor laufen. Den Vorschlag macht der Name (DC, DNS, Firewall → 1, Datenbanken → 2).</div></div>
+        <div class="flex"><button class="btn gray sm" type="button" data-all>Alle fehlenden</button><button class="btn gray sm" type="button" data-none>Keine</button></div></div>
+        <div class="table-wrap"><table class="resp"><thead><tr><th></th><th>Server</th><th>Sicherung vom</th><th>Dauer</th><th>Im Ziel</th><th>Stufe</th><th>Starten</th></tr></thead><tbody data-rows>${guestRows()}</tbody></table></div>
+        <div class="panel-foot flex" style="padding:16px 24px;border-top:1px solid var(--line)"><div class="grow small" data-sum>${summary()}</div>
+          ${admin ? `<button class="btn red" type="button" data-start-dr ${chosen().length ? "" : "disabled"}>${icon("restore")} Notfall-Wiederherstellung starten</button>` : `<span class="muted small">Starten dürfen nur Administratoren.</span>`}</div></div>
+      ${history(runs)}`;
+    wireForm(runs);
+  };
+
+  const refreshRows = () => {
+    qs("[data-rows]", body).innerHTML = guestRows();
+    qs("[data-sum]", body).innerHTML = summary();
+    const b = qs("[data-start-dr]", body);
+    if (b) b.disabled = !chosen().length;
+    wireRows();
+  };
+  const wireRows = () => {
+    qsa("[data-on]", body).forEach((c) => c.onchange = () => { picked.get(+c.dataset.on).on = c.checked; refreshRows(); });
+    qsa("[data-stage]", body).forEach((s) => s.onchange = () => { picked.get(+s.dataset.stage).stage = +s.value; refreshRows(); });
+    qsa("[data-start]", body).forEach((c) => c.onchange = () => { picked.get(+c.dataset.start).start = c.checked; });
+  };
+
+  const loadGuests = async () => {
+    const s = srcOf(opts.src);
+    guests = []; loadErr = "";
+    if (s && opts.cluster) {
+      try { guests = (await GET(`/api/disaster/guests?pbs=${enc(s.server)}&store=${enc(s.store)}&cluster=${enc(opts.cluster)}`)).guests; }
+      catch (e) { loadErr = e.message; }
+    }
+    picked = new Map(guests.map((g) => [g.id, { on: !g.present, stage: g.stage, start: true }]));
+    if (token === pageToken && qs("[data-rows]", body)) refreshRows();
+  };
+
+  const fillTarget = async () => {
+    const nodeSel = qs('[data-o="node"]', body), stSel = qs('[data-o="storage"]', body), brSel = qs('[data-o="bridge"]', body);
+    try {
+      const r = await GET(`/api/pve/${enc(opts.cluster)}/storages`);
+      const nodes = (r.nodes || []).map((n) => n.node);
+      if (!nodes.includes(opts.node)) opts.node = nodes[0] || "";
+      nodeSel.innerHTML = nodes.map((n) => `<option ${n === opts.node ? "selected" : ""}>${esc(n)}</option>`).join("") || `<option value="">Kein Knoten erreichbar</option>`;
+    } catch (e) { nodeSel.innerHTML = `<option value="">${esc(e.message)}</option>`; return; }
+    try {
+      const st = (await GET(`/api/pve/${enc(opts.cluster)}/nodes/${enc(opts.node)}/storages?content=images`)).storages;
+      if (!st.some((x) => x.storage === opts.storage)) opts.storage = st[0]?.storage || "";
+      stSel.innerHTML = st.map((x) => `<option value="${esc(x.storage)}" ${x.storage === opts.storage ? "selected" : ""}>${esc(x.storage)} (${fmtBytes(x.avail)} frei)</option>`).join("") || `<option value="">Kein Speicher für Disks</option>`;
+    } catch (e) { stSel.innerHTML = `<option value="">${esc(e.message)}</option>`; }
+    try {
+      const br = (await GET(`/api/pve/${enc(opts.cluster)}/nodes/${enc(opts.node)}/bridges`)).bridges;
+      if (opts.bridge && !br.includes(opts.bridge)) opts.bridge = "";
+      if (opts.bridge === "" && br.length && !opts.bridgeSet) opts.bridge = br[0];
+      brSel.innerHTML = `<option value="" ${opts.bridge === "" ? "selected" : ""}>Nicht ändern</option>` + br.map((b) => `<option ${b === opts.bridge ? "selected" : ""}>${esc(b)}</option>`).join("");
+    } catch (e) { brSel.innerHTML = `<option value="">Nicht ändern</option>`; }
+  };
+
+  const wireForm = (runs) => {
+    qsa("[data-o]", body).forEach((f) => f.onchange = async () => {
+      const k = f.dataset.o;
+      opts[k] = f.type === "checkbox" ? f.checked : f.value;
+      if (k === "bridge") opts.bridgeSet = true;
+      if (k === "cluster" || k === "node") await fillTarget();
+      if (k === "src" || k === "cluster") await loadGuests();
+    });
+    qs("[data-all]", body).onclick = () => { guests.forEach((g) => { picked.get(g.id).on = !g.present; }); refreshRows(); };
+    qs("[data-none]", body).onclick = () => { guests.forEach((g) => { picked.get(g.id).on = false; }); refreshRows(); };
+    wireRows();
+    qsa("[data-show]", body).forEach((row) => row.onclick = () => {
+      const x = runs.find((y) => y.id === row.dataset.show);
+      const d = openDialog(`${dlgHead({ ic: "restore", title: `Notfall-Wiederherstellung · ${fmtTime(x.begin, true)}`, text: `Aus ${esc(x.server_name)} / ${esc(x.store)} nach ${esc(x.cluster_name)} / ${esc(x.node)}${x.end ? " · Dauer " + fmtDur(x.begin, x.end) : ""} · von ${esc(x.by)}` })}
+        <div class="dlg-body">${drRunTable(x, false)}</div><div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Schließen</button></div>`, "xwide");
+      bindLogs(d, x);
+    });
+    const go1 = qs("[data-start-dr]", body);
+    if (go1) go1.onclick = async () => {
+      const list = chosen(), s = srcOf(opts.src);
+      if (!list.length || !s) return;
+      const taken = list.filter((g) => g.present);
+      const total = list.reduce((a, g) => a + (g.est || 0), 0);
+      const text = `${list.length} Server aus ${esc(s.server_name)} / ${esc(s.label)} nach ${esc(opts.node)} / ${esc(opts.storage)}.${total ? ` Dauer nacheinander ca. ${rtoText(total)}` : ""}${taken.length ? ` ${taken.map((g) => esc(g.id + " " + (g.name || ""))).join(", ")} ${taken.length === 1 ? "wird" : "werden"} dabei überschrieben.` : ""}`;
+      let headers;
+      if (opts.replace && taken.length) {
+        const tok = await askPassword({ title: "Notfall-Wiederherstellung starten?", text, button: "Starten" });
+        if (!tok) return;
+        headers = confirmHeader(tok);
+      } else if (!(await confirmDialog({ title: "Notfall-Wiederherstellung starten?", text, button: "Starten", ic: "restore" }))) return;
+      run(go1, async () => {
+        const guestsReq = list.map((g) => ({ type: g.type, id: String(g.id), name: g.name, stage: picked.get(g.id).stage, start: picked.get(g.id).start, est: g.est }));
+        try {
+          await POST("/api/disaster", { cluster: opts.cluster, node: opts.node, storage: opts.storage, server: s.server, store: s.store, bridge: opts.bridge, live: opts.live, replace: opts.replace, guests: guestsReq }, headers);
+        } catch (e) {
+          if (e.fields) throw new Error(Object.values(e.fields).join(" "));
+          throw e;
+        }
+        await load();
+      }, "Notfall-Wiederherstellung gestartet.");
+    };
+  };
+
+  const load = async () => {
+    const r = await GET("/api/disaster");
+    if (token !== pageToken) return;
+    state0 = r;
+    if (r.active) return drawActive(r.active);
+    if (!sources.length) {
+      sources = (await GET("/api/restore/sources")).sources || [];
+      const first = sources.find((x) => x.present && x.kind === "datastore") || sources.find((x) => x.present);
+      opts.src = first ? first.server + "|" + first.store : "";
+    }
+    if (qs("[data-rows]", body) && !r.active) return; // the form is open: leave the choices alone
+    drawForm(r.runs || []);
+    await Promise.all([fillTarget(), loadGuests()]);
+  };
+  await load();
+  every(3000, token, async () => {
+    if (state0?.active || !qs("[data-rows]", body)) await load();
+  });
+};
 
 // ---------- Sicherungsjobs ----------
 // mailStrip says who mails about the backup jobs of a Proxmox VE and switches it.

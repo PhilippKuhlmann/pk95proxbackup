@@ -43,7 +43,7 @@ var eventRules = []struct {
 		return strings.Contains(t, "Anmeldung") || strings.HasPrefix(t, "Konto") || strings.HasPrefix(t, "Passwort") ||
 			strings.HasPrefix(t, "Rolle") || strings.HasPrefix(t, "Schlüssel") || strings.HasPrefix(t, "Wiederherstellungs-Passwort")
 	}},
-	{"tasks", func(s, t string) bool { return strings.HasSuffix(t, " fehlgeschlagen") }},
+	{"tasks", func(s, t string) bool { return s == drSource || strings.HasSuffix(t, " fehlgeschlagen") }},
 }
 
 var massDeleteRe = regexp.MustCompile(`^\d+ Sicherungen auf .+ gelöscht$`)

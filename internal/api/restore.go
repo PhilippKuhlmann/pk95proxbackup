@@ -134,7 +134,7 @@ type sourceGuest struct {
 	Exists      bool   `json:"exists"` // still exists in Proxmox VE
 }
 
-// restoreSource lists the guests backed up on one datastore.
+// restoreSourceGuests lists the guests backed up on one datastore.
 func (s *Server) restoreSourceGuests(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	pbs, _, err := s.C.PBS(q.Get("pbs"))
@@ -144,10 +144,20 @@ func (s *Server) restoreSourceGuests(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	groups, err := pbs.Groups(ctx, q.Get("store"))
+	out, err := s.sourceGuests(ctx, pbs, q.Get("store"))
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"guests": out})
+}
+
+// sourceGuests lists the guests backed up on a datastore, named and placed by the connected
+// Proxmox VE systems (or by their backups, when none knows them any more).
+func (s *Server) sourceGuests(ctx context.Context, pbs *prox.PBS, store string) ([]sourceGuest, error) {
+	groups, err := pbs.Groups(ctx, store)
+	if err != nil {
+		return nil, err
 	}
 	// The guests of all clusters, to name them and to know where to restore to.
 	clusters, _ := s.C.Clusters()
@@ -190,9 +200,9 @@ func (s *Server) restoreSourceGuests(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, sg)
 	}
-	s.nameFromBackups(ctx, pbs, q.Get("store"), out)
+	s.nameFromBackups(ctx, pbs, store, out)
 	sort.Slice(out, func(i, j int) bool { return out[i].VMID < out[j].VMID })
-	writeJSON(w, http.StatusOK, map[string]any{"guests": out})
+	return out, nil
 }
 
 var (

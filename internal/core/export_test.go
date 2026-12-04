@@ -139,3 +139,10 @@ func (c *Core) CheckRTOForTest(g []GuestCoverage, now time.Time) { c.checkRTO(g,
 
 // RTOTextForTest exposes rtoText.
 var RTOTextForTest = rtoText
+
+// SetDRTimingForTest shortens how long a disaster recovery waits for started guests.
+func SetDRTimingForTest(boot, poll time.Duration) func() {
+	ob, op := DRBootWait, drPoll
+	DRBootWait, drPoll = boot, poll
+	return func() { DRBootWait, drPoll = ob, op }
+}

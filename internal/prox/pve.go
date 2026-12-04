@@ -283,8 +283,11 @@ type RestoreOptions struct {
 	Start bool // start the guest afterwards
 	Force bool // overwrite an existing guest with the same VMID
 	Live  bool // VMs from PBS: start at once and restore in the background
-	// Unique gives containers new MAC addresses (VMs always get them unless Force).
+	// Unique gives containers new MAC addresses (VMs always get them unless Force or KeepMAC).
 	Unique bool
+	// KeepMAC: a VM keeps the MAC addresses of its backup (it comes back in place of the
+	// original, not as a copy next to it).
+	KeepMAC bool
 }
 
 // Restore restores a backup volume (storage:backup/vm/100/<time>) as a guest.
@@ -300,7 +303,7 @@ func (p *PVE) Restore(ctx context.Context, node, typ string, vmid int, archive, 
 		err = p.Do(ctx, http.MethodPost, "/nodes/"+url.PathEscape(node)+"/lxc", params, &upid)
 	} else {
 		params := Params{"vmid": vmid, "archive": archive, "storage": storage, "start": boolNil(o.Start || o.Live), "force": boolNil(o.Force), "live-restore": boolNil(o.Live)}
-		if !o.Force {
+		if !o.Force && !o.KeepMAC {
 			params["unique"] = true // new MAC addresses for a copy next to the original
 		}
 		err = p.Do(ctx, http.MethodPost, "/nodes/"+url.PathEscape(node)+"/qemu", params, &upid)

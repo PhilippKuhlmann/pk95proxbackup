@@ -261,6 +261,10 @@ func (s *Server) routes() {
 	a("POST /api/restoretests/{id}/run", s.runRestoreTest)
 	a("POST /api/restoretests/{id}/kept/delete", s.deleteKept)
 	a("GET /api/restore/sources", s.restoreSources)
+	a("GET /api/disaster", s.listDisaster)
+	a("GET /api/disaster/guests", s.disasterGuests)
+	a("POST /api/disaster", s.startDisaster)
+	a("POST /api/disaster/cancel", s.cancelDisaster)
 	a("GET /api/restore/source", s.restoreSourceGuests)
 	a("GET /api/restore/download", s.restoreDownload)
 
