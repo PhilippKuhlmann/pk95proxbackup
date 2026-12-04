@@ -43,14 +43,28 @@ func TestAutoProtect(t *testing.T) {
 		t.Fatal(err)
 	}
 	prot := protectedOf(t, c, "backup")
-	// month-end backups of vm 100 and ct 110 for 3 months, plus vm 250 / ct 251 from last month
-	if n := len(prot); n < 6 || n > 8 {
-		t.Fatalf("protected %d: %v", n, prot)
+	// Month-end backups of vm 100 and ct 110 for 3 months, plus vm 250 / ct 251 from last month.
+	// Early in a month the daily backups of the other guests reach back to the last month end
+	// too, so their count depends on the date: each protected one must be the last of its month.
+	month := func(t int64) string { return time.Unix(t, 0).Format("2006-01") }
+	perGuest := map[string]int{}
+	all := mustSnaps(t, c, "backup")
+	for _, p := range prot {
+		perGuest[p.Type+"/"+p.ID]++
+		for _, s := range all {
+			if s.Type == p.Type && s.ID == p.ID && s.Time > p.Time && month(s.Time) == month(p.Time) {
+				t.Fatalf("%s/%s %d protected, but %d is later in the same month", p.Type, p.ID, p.Time, s.Time)
+			}
+		}
+	}
+	if perGuest["vm/100"] != 3 || perGuest["ct/110"] != 3 || len(prot) > 11 {
+		t.Fatalf("protected %d (%v): %v", len(prot), perGuest, prot)
 	}
 	if len(protectedOf(t, c, "usb-a")) != 0 {
 		t.Fatal("removable datastore touched")
 	}
-	if info := c.AutoProtectInfo(); info.Protected != len(prot) || info.Error != "" {
+	// the count covers every fixed datastore (others may hold month ends too, depending on the date)
+	if info := c.AutoProtectInfo(); info.Protected < len(prot) || info.Error != "" {
 		t.Fatalf("info %+v", info)
 	}
 	pbs, _, _ := c.PBS("local")

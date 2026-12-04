@@ -289,6 +289,13 @@ func (p *PBS) BackupOnto(st, owner, typ, id string, t time.Time, size int64) err
 
 func (p *PBS) AddSnapshot(st, typ, id string, t, size int64) {
 	s := p.stores[st]
+	// a snapshot is unique by type, ID and time (as in PBS): early in a month a daily backup
+	// and the seeded month-end backup of VM 100 fall on the same minute
+	for _, x := range s.snaps {
+		if x.Type == typ && x.ID == id && x.Time == t {
+			return
+		}
+	}
 	s.snaps = append(s.snaps, prox.Snapshot{Type: typ, ID: id, Time: t, Size: size, Owner: "pk95-pve@pbs!pve-cluster", Verification: &struct {
 		State string `json:"state"`
 	}{State: "ok"}})
