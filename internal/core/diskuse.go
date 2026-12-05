@@ -42,7 +42,7 @@ func (c *Core) FindSelfVM(ctx context.Context) (*SelfVM, error) {
 	}
 	clusters, _ := c.Clusters()
 	if len(clusters) == 0 {
-		return nil, errors.New("zuerst unter Verbindungen den Proxmox VE eintragen, auf dem diese VM läuft")
+		return nil, errors.New("zuerst unter „Proxmox VE“ die Verbindung zu dem System eintragen, auf dem diese VM läuft")
 	}
 	// The SMBIOS UUID is part of the VM configuration and is copied with a clone: every VM
 	// carrying it is collected, and the result must be unique (the network card's MAC address

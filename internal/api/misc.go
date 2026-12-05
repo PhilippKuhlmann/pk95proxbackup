@@ -31,8 +31,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ov = s.C.CachedOverview(r.Context())
 	}
-	evs, _ := s.C.St.Events(r.Context(), "", 0, 8)
-	out := map[string]any{"overview": ov, "events": evs}
+	out := map[string]any{"overview": ov}
 	// The newest finished restore test, for the status line of the dashboard.
 	for _, run := range s.C.RestoreTestRuns() {
 		if run.Status == "running" {
@@ -559,7 +558,7 @@ func (s *Server) readShare(w http.ResponseWriter, r *http.Request, id string) (s
 	if err != nil {
 		errs["server_id"] = "Backup-Server wählen."
 	} else if !srv.Local && !srv.SSHEnabled {
-		errs["server_id"] = "Für diesen Server ist kein SSH-Zugang eingerichtet (Verbindungen → Server bearbeiten)."
+		errs["server_id"] = "Für diesen Server ist kein SSH-Zugang eingerichtet (Backup-Server → Bearbeiten)."
 	}
 	if id == "" {
 		var x shares.Share

@@ -525,26 +525,29 @@ let pageToken = 0;
 
 const NAV = [
   { path: "/", label: "Übersicht", icon: "home" },
-  { head: "Sichern" },
-  { path: "/sicherungen", label: "VMs & Container", icon: "archive" },
+  { head: "Sichern und Wiederherstellen" },
+  { path: "/jobs", label: "Sicherungsjobs", icon: "calendar" },
+  { path: "/restoretests", label: "Restore-Tests", icon: "shield" },
   { path: "/wiederherstellen", label: "Wiederherstellen", icon: "restore" },
   { path: "/notfall", label: "Notfall-Wiederherstellung", icon: "power" },
-  { path: "/restoretests", label: "Restore-Tests", icon: "shield" },
-  { path: "/jobs", label: "Sicherungsjobs", icon: "calendar" },
+  { path: "/sicherungen", label: "VMs & Container", icon: "archive" },
   { path: "/zeitplan", label: "Zeitplan", icon: "chart" },
   { path: "/hosts", label: "Proxmox-VE-Hosts", icon: "server" },
-  { path: "/aufgaben", label: "Aufgaben", icon: "list" },
   { head: "Speicher" },
   { path: "/datastores", label: "Datastores", icon: "database" },
   { path: "/wechselplatten", label: "Wechselplatten", icon: "disk" },
-  { path: "/festplatten", label: "Festplatten", icon: "heart" },
   { path: "/freigaben", label: "NFS & SMB", icon: "folder" },
   { path: "/kopierjobs", label: "Kopierjobs", icon: "sync" },
   { head: "Schutz", admin: true },
   { path: "/verschluesselung", label: "Verschlüsselung", icon: "key", admin: true },
   { path: "/loeschschutz", label: "Löschschutz", icon: "lock", admin: true },
+  { head: "Verbindungen" },
+  { path: "/proxmox-ve", label: "Proxmox VE", icon: "cpu" },
+  { path: "/backup-server", label: "Backup-Server", icon: "box" },
+  { head: "Überwachung" },
+  { path: "/festplatten", label: "Festplatten", icon: "heart" },
+  { path: "/aufgaben", label: "Aufgaben", icon: "list" },
   { head: "Verwaltung" },
-  { path: "/verbindungen", label: "Verbindungen", icon: "link" },
   { path: "/benachrichtigungen", label: "Benachrichtigungen", icon: "bell", admin: true },
   { path: "/ereignisse", label: "Ereignisse", icon: "clock" },
   { path: "/notfallhandbuch", label: "Notfallhandbuch", icon: "info", admin: true },
@@ -1011,7 +1014,7 @@ function setupPage() {
   qs("input", form).focus();
   form.onsubmit = async (e) => {
     e.preventDefault();
-    try { const r = await POST("/api/setup", formValues(form)); state.user = r.user; state.role = "admin"; state.setup = false; app.innerHTML = ""; history.replaceState({}, "", "/verbindungen"); render(); }
+    try { const r = await POST("/api/setup", formValues(form)); state.user = r.user; state.role = "admin"; state.setup = false; app.innerHTML = ""; history.replaceState({}, "", "/proxmox-ve"); render(); }
     catch (err) { showErrors(form, err); }
   };
 }
@@ -1102,8 +1105,8 @@ PAGES["/"] = async (el, token) => {
     }
     if (!servers.length || !clusters.length) {
       callouts += `<div class="panel"><div class="panel-head"><div class="panel-title">Erste Schritte</div></div><ol class="steps">
-        <li><span><b>Proxmox VE verbinden</b> – API-Token anlegen und unter <a href="/verbindungen" data-go>Verbindungen</a> eintragen. ${clusters.length ? pill("erledigt", "green") : ""}</span></li>
-        <li><span><b>Backup-Server</b> – der PBS dieser Appliance wird automatisch eingetragen; einen vorhandenen PBS fügst du ebenfalls unter Verbindungen hinzu. ${servers.length ? pill("erledigt", "green") : ""}</span></li>
+        <li><span><b>Proxmox VE verbinden</b> – API-Token anlegen und unter <a href="/proxmox-ve" data-go>Proxmox VE</a> eintragen. ${clusters.length ? pill("erledigt", "green") : ""}</span></li>
+        <li><span><b>Backup-Server</b> – der PBS dieser Appliance wird automatisch eingetragen; einen vorhandenen PBS fügst du unter <a href="/backup-server" data-go>Backup-Server</a> hinzu. ${servers.length ? pill("erledigt", "green") : ""}</span></li>
         <li><span><b>Datastore anlegen</b> – auf einer zweiten virtuellen Platte, einer NFS/SMB-Freigabe oder einer USB-Platte.</span></li>
         <li><span><b>In Proxmox VE eintragen</b> und einen <a href="/jobs" data-go>Sicherungsjob</a> anlegen.</span></li>
         <li><span><b>Wechselplatten</b> einrichten, damit eine Kopie außer Haus liegt.</span></li></ol></div>`;
@@ -1117,8 +1120,8 @@ PAGES["/"] = async (el, token) => {
     const rt = r.restore_test;
     const issues = [];
     const issue = (tone, text, href) => issues.push({ tone, text, href });
-    for (const s of servers.filter((s) => !s.online)) issue("error", `${s.name} ist nicht erreichbar`, "/verbindungen");
-    for (const c of clusters.filter((c) => !c.online)) issue("error", `${c.name} ist nicht erreichbar`, "/verbindungen");
+    for (const s of servers.filter((s) => !s.online)) issue("error", `${s.name} ist nicht erreichbar`, "/backup-server");
+    for (const c of clusters.filter((c) => !c.online)) issue("error", `${c.name} ist nicht erreichbar`, "/proxmox-ve");
     for (const s of shares.filter((s) => !s.mounted)) issue("error", `Freigabe ${s.name} ist nicht eingehängt`, "/freigaben");
     if (failed.length) issue("error", `${failed.length} ${failed.length === 1 ? "Aufgabe ist" : "Aufgaben sind"} in den letzten 24 Stunden fehlgeschlagen`, "/aufgaben");
     if (rt && rt.status === "error") issue("error", "Der letzte Restore-Test ist fehlgeschlagen", "/restoretests");
@@ -1127,8 +1130,8 @@ PAGES["/"] = async (el, token) => {
     for (const x of rots) for (const d of x.disks.filter((d) => d.orphan))
       issue("warning", `Wechselplatte „${d.label}“ wurde abgezogen, ohne ausgehängt zu werden`, "/wechselplatten");
     for (const h of r.server_health || []) {
-      if (h.restart_needed) issue("warning", `${h.name}: Dienste laufen noch mit ${h.running}, installiert ist ${h.installed} – neu laden`, "/verbindungen");
-      else if (h.reboot_needed) issue("warning", `${h.name}: Neustart nötig (neuer Kernel ${h.newest_kernel})`, "/verbindungen");
+      if (h.restart_needed) issue("warning", `${h.name}: Dienste laufen noch mit ${h.running}, installiert ist ${h.installed} – neu laden`, "/backup-server");
+      else if (h.reboot_needed) issue("warning", `${h.name}: Neustart nötig (neuer Kernel ${h.newest_kernel})`, "/backup-server");
     }
     for (const x of rots) for (const d of x.disks.filter((d) => d.damaged && !d.phase))
       issue("error", d.repair_failed ? `Wechselplatte „${d.label}“ speichert nicht zuverlässig – Gehäuse oder Platte tauschen` : `Wechselplatte „${d.label}“ ist beschädigt – neu aufsetzen`, "/wechselplatten");
@@ -1175,49 +1178,49 @@ PAGES["/"] = async (el, token) => {
           ${fact("Letzter Restore-Test", rt ? esc(fmtAgo(rt.end)) : "—", rt ? `${rt.ok} von ${rt.total} in Ordnung` : `<a href="/restoretests" data-go>einrichten</a>`)}
         </dl>
       </section>`;
-    const tile = (cls, href, ic, value, label, sub) => `<a class="tile ${cls}" href="${href}" data-go><span class="ti">${icon(ic)}</span><span class="tx"><span class="tv">${value}</span><span class="tl">${esc(label)}</span>${sub ? `<span class="ts">${esc(sub)}</span>` : ""}</span></a>`;
-    const usedAll = stores.reduce((a, d) => a + (d.used || 0), 0);
-    const diskState = { ready: ["Kann abgezogen werden", "green"], running: ["Kopiert …", "blue"], error: ["Fehler", "error"], idle: ["Angesteckt", "blue"], absent: ["Nicht angesteckt", ""] };
+    // Every tile has three lines (value, label, note), so the values line up; its colour is its state.
+    const tile = (cls, href, ic, value, label, sub) => `<a class="tile ${cls}" href="${href}" data-go><span class="ti">${icon(ic)}</span><span class="tx"><span class="tv">${value}</span><span class="tl">${esc(label)}</span><span class="ts">${sub ? esc(sub) : "&nbsp;"}</span></span></a>`;
+    // Datastores: the fullest fixed one (USB disks that are not plugged in do not count), and the forecast.
+    const fill = stores.filter((d) => d.total && d["mount-status"] !== "notmounted").reduce((a, d) => Math.max(a, d.used / d.total), 0);
+    const spaceWorst = (r.space || []).reduce((a, x) => x.state === "critical" ? "red" : a === "red" ? a : "amber", "");
+    const storeTone = fill >= 0.9 || spaceWorst === "red" ? "red" : fill >= 0.8 || spaceWorst ? "amber" : stores.length ? "green" : "amber";
+    // USB: each set should have one of its disks plugged in.
+    const rotTone = !rots.length ? "" : rots.some((x) => x.disks.some((d) => d.state === "error" || d.damaged)) ? "red"
+      : rots.some((x) => !x.disks.some((d) => d.present)) ? "amber" : "green";
+    const diskState = { ready: ["kann abgezogen werden", "green"], running: ["kopiert …", "blue"], error: ["Fehler", "error"], idle: ["angesteckt", "green"] };
+    // rotLine: only the disk that is plugged in (a set may have many), or that none is.
+    const rotLine = (x) => {
+      const inNow = x.disks.filter((d) => d.present);
+      if (!x.disks.length) return `<div class="small muted">${esc(x.hint)}</div>`;
+      if (!inNow.length) return `<div class="rot-now"><span class="sdot warning"></span><span>Keine Platte angesteckt <span class="muted">– nächste Platte anstecken</span></span></div>`;
+      return inNow.map((d) => { const [l, t] = diskState[d.state] || diskState.idle; return `<div class="rot-now"><span class="sdot ${t}${d.state === "running" ? " pulse" : ""}"></span><span><b>${esc(d.label)}</b> <span class="muted">${esc(l)}</span></span></div>`; }).join("");
+    };
 
     el.innerHTML = `<div class="dash">` + pageHead("Übersicht", `Stand ${fmtTime(ov.built)} · aktualisiert sich alle 30 Sekunden`, `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
       callouts + hero +
       `<div class="tiles six">
-        ${tile(servers.some((s) => !s.online) ? "red" : "green", "/verbindungen", "server", `${servers.filter((s) => s.online).length}<small>/${servers.length}</small>`, "Backup-Server online")}
-        ${tile("", "/datastores", "database", stores.length, "Datastores", usedAll ? fmtBytes(usedAll) + " belegt" : "")}
+        ${tile(!servers.length ? "amber" : servers.some((s) => !s.online) ? "red" : "green", "/backup-server", "server", `${servers.filter((s) => s.online).length}<small>/${servers.length}</small>`, "Backup-Server online", servers.some((s) => !s.online) ? "nicht alle erreichbar" : "alle erreichbar")}
+        ${tile(storeTone, "/datastores", "database", stores.length, "Datastores", fill ? `höchstens ${Math.round(fill * 100)} % belegt` : "")}
         ${tile(notBacked ? "amber" : "green", "/sicherungen", "archive", `${guests - notBacked}<small>/${guests}</small>`, "VMs & CTs im Job", notBacked ? `${notBacked} ohne Job` : "alle erfasst")}
-        ${tile("", "/aufgaben", "check", backups24.length, "Sicherungsläufe", "letzte 24 Std.")}
+        ${tile(backups24.length ? "green" : "amber", "/aufgaben", "check", backups24.length, "Sicherungsläufe", "letzte 24 Std.")}
         ${tile(failed.length ? "red" : "green", "/aufgaben", "warn", failed.length, "Fehler", "letzte 24 Std.")}
-        ${tile(disksIn ? "blue" : "", "/wechselplatten", "disk", disksIn, "USB-Platten", "angesteckt")}
+        ${tile(rotTone, "/wechselplatten", "disk", disksIn, "USB-Platten", rots.length ? "angesteckt" : "kein Satz eingerichtet")}
       </div>
       <div class="dash-cols">
         <div class="dash-col">
           ${jobRows(jr.jobs || [])}
-          <div class="panel flush"><div class="panel-head"><div class="panel-title">Datastores</div><a class="btn gray sm" href="/datastores" data-go>Alle</a></div>
-            ${stores.length ? `<div class="table-wrap"><table class="resp dash-table"><thead><tr><th>Datastore</th><th>Belegung</th><th class="num">Frei</th></tr></thead><tbody>
-            ${stores.map((d) => `<tr><td data-l="Datastore"><div class="t-main">${esc(d.store)} ${d["mount-status"] === "notmounted" ? pill("ausgehängt") : d["mount-status"] === "mounted" ? pill("USB", "blue") : ""}</div><div class="t-sub">${esc(d.server)}</div></td>
-              <td data-l="Belegung" class="bar-cell">${d.total ? usageBar(d.used, d.total) : `<span class="muted small">${d.error ? esc(d.error) : "nicht eingehängt"}</span>`}</td>
-              <td class="num" data-l="Frei">${d.total ? fmtBytes(d.avail) : "—"}</td></tr>`).join("")}</tbody></table></div>` : `<div class="flush-pad">${empty("Noch kein Datastore", "", `<a class="btn sm" href="/datastores" data-go>Datastore anlegen</a>`, "database")}</div>`}
-          </div>
-          <div class="panel flush"><div class="panel-head"><div class="panel-title">Letzte Aufgaben</div><a class="btn gray sm" href="/aufgaben" data-go>Alle</a></div>
-            <div class="rows">${tasks.slice(0, 8).map((t) => `<button class="row task-row" type="button" data-task="${esc(t.source)}|${esc(t.upid)}"><div class="grow"><div class="title">${esc(taskLabel(t.type))} <span class="muted">${esc(t.id || "")}</span></div><div class="t-sub">${esc(t.server)}${t.node ? " · " + esc(t.node) : ""} · ${esc(fmtTime(t.starttime))}</div></div>${taskPill(t)}</button>`).join("") || `<div class="row muted">Keine Aufgaben.</div>`}</div>
-          </div>
         </div>
         <div class="dash-col">
           <div class="panel flush"><div class="panel-head"><div class="panel-title">Wechselplatten</div><a class="btn gray sm" href="/wechselplatten" data-go>Verwalten</a></div>
             ${rots.length ? rots.map((x) => `<div class="rot-sum"><div class="rot-sum-head"><div><b>${esc(x.name)}</b> <span class="muted small">${x.rhythm === "weekly" ? "wöchentlich" : "täglich"}</span></div><div class="small muted">Letzte Kopie <b class="ink-2">${esc(fmtAgo(x.last_copy))}</b></div></div>
-              <ul class="disk-list">${x.disks.map((d) => { const [l, t] = diskState[d.state] || diskState.absent; return `<li><span class="sdot ${t}${d.state === "running" ? " pulse" : ""}"></span><span class="grow">${esc(d.label)}${d.today ? ` <span class="today-tag">heute dran</span>` : ""}</span><span class="small muted">${esc(l)}</span></li>`; }).join("")}</ul>
-              <div class="small muted">${esc(x.hint)}</div></div>`).join("") :
+              ${rotLine(x)}</div>`).join("") :
               `<div class="flush-pad">${empty("Kein Wechselplatten-Satz", "Zwei oder mehr USB-Platten, die täglich oder wöchentlich getauscht werden: eine liegt immer außer Haus.", `<a class="btn sm" href="/wechselplatten" data-go>Einrichten</a>`, "disk")}</div>`}
-          </div>
-          <div class="panel flush"><div class="panel-head"><div class="panel-title">Ereignisse</div><a class="btn gray sm" href="/ereignisse" data-go>Alle</a></div>
-            <div class="rows">${(r.events || []).map(eventItem).join("") || `<div class="row muted">Noch keine Ereignisse.</div>`}</div>
           </div>
         </div>
       </div></div>`;
     qsa("[data-maint-open]", el).forEach((b) => b.onclick = maintDialog);
     qsa("[data-plans-open]", el).forEach((b) => b.onclick = maintPlansDialog);
     qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => draw(true));
-    qsa("[data-task]", el).forEach((row) => row.onclick = () => { const [s, u] = row.dataset.task.split("|"); showTask(s, u, "Aufgabe"); });
   };
   el.innerHTML = pageHead("Übersicht", "Lade …");
   await draw(false);
@@ -1226,11 +1229,6 @@ PAGES["/"] = async (el, token) => {
 
 const SEV = { info: ["Info", "blue"], warning: ["Warnung", "amber"], critical: ["Kritisch", "rose"] };
 
-// eventItem is the short form of an event for the dashboard: status dot, title, source and age.
-function eventItem(ev) {
-  const st = ev.details && ev.details.status ? ev.details.status : { critical: "error", warning: "warning" }[ev.severity] || "ok";
-  return `<a class="row ev-item" href="/ereignisse" data-go title="${esc(ev.body || "")}"><span class="sdot ${st}"></span><div class="grow"><div class="title">${esc(ev.title)}</div><div class="t-sub">${esc(ev.source)} · ${esc(fmtAgo(ev.ts))}</div></div></a>`;
-}
 const STATUS = { ok: ["Erfolgreich", "green"], warning: ["Warnung", "amber"], error: ["Fehler", "rose"] };
 
 // eventRow renders an event; with details (guests, facts, log) they open on click.
@@ -1266,16 +1264,23 @@ function softwareCell(h, id) {
     <div class="flex" style="margin-top:4px;gap:6px">${h.restart_needed ? `<button class="btn sm" type="button" data-reload="${id}">${icon("refresh")} Dienste neu laden</button>` : ""}<button class="link-btn small" type="button" data-swcheck="${id}" title="Geprüft ${esc(fmtAgo(h.checked))}">prüfen</button>${h.updates || h.reboot_needed ? `<a class="link-btn small" href="/einstellungen/aktualisierung" data-go>${h.updates ? "einspielen" : "neu starten"}</a>` : ""}</div>`;
 }
 
-// ---------- Verbindungen ----------
-PAGES["/verbindungen"] = async (el, token) => {
+// ---------- Proxmox VE und Backup-Server ----------
+// Two pages of connections: the Proxmox VE systems (clusters or single hosts) and the Backup
+// Servers. "/verbindungen" (the page both were on before) leads to Proxmox VE.
+const CONN_PAGES = {
+  pve: { path: "/proxmox-ve", title: "Proxmox VE", sub: "Cluster und einzelne Hosts, auf denen die Appliance Sicherungsjobs anlegt, sichert und wiederherstellt. Zugang über einen API-Token." },
+  pbs: { path: "/backup-server", title: "Backup-Server", sub: "Proxmox Backup Server mit den Datastores der Sicherungen – der dieser Appliance und vorhandene. Zugang über einen API-Token, für Freigaben zusätzlich SSH." },
+};
+const connPage = (kind) => async (el, token) => {
+  const page = CONN_PAGES[kind];
   const draw = async () => {
     const [ovr] = await Promise.all([GET("/api/overview"), loadConn()]);
     if (token !== pageToken) return;
     const st = Object.fromEntries((ovr.overview.servers || []).map((s) => [s.id, s]));
     const cst = Object.fromEntries((ovr.overview.clusters || []).map((s) => [s.id, s]));
     const sh = Object.fromEntries((ovr.server_health || []).map((h) => [h.server_id, h]));
-    el.innerHTML = pageHead("Verbindungen", "Proxmox VE und Proxmox Backup Server, die diese Appliance verwaltet. Zugang jeweils über einen API-Token.") +
-      `<div class="panel flush"><div class="panel-head"><div class="panel-title">Backup-Server</div><div class="actions"><button class="btn" type="button" data-add-pbs>${icon("plus")} Backup-Server hinzufügen</button></div></div>
+    const pbsPanel = `
+      <div class="panel flush"><div class="panel-head"><div class="panel-title">Verbundene Server</div><div class="actions"><button class="btn" type="button" data-add-pbs>${icon("plus")} Backup-Server hinzufügen</button></div></div>
         <p class="panel-intro">Der PBS dieser Appliance trägt sich selbst ein. Einen vorhandenen PBS bindest du mit einem API-Token ein; für Freigaben (NFS/SMB) auf ihm braucht die Appliance zusätzlich SSH.</p>
         ${state.servers.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Adresse</th><th>Status</th><th>Software</th><th>Kommandozeile</th><th></th></tr></thead><tbody>
         ${state.servers.map((s) => { const x = st[s.id] || {}; return `<tr>
@@ -1286,8 +1291,9 @@ PAGES["/verbindungen"] = async (el, token) => {
           <td data-l="Kommandozeile">${s.local ? '<span class="small">lokal</span>' : s.ssh_enabled ? '<span class="small">SSH ' + esc(s.ssh_user || "root") + "@" + esc(s.ssh_host || s.host) + "</span>" : '<span class="small muted">nur API</span>'}</td>
           <td class="act"><div class="row-actions">${!s.local && s.ssh_enabled ? `<button class="btn gray sm" type="button" data-ssh="${s.id}">SSH testen</button>` : ""}<button class="ib" type="button" title="Bearbeiten" aria-label="Bearbeiten" data-edit-pbs="${s.id}">${icon("pencil")}</button>${s.local ? "" : `<button class="ib red" type="button" title="Entfernen" aria-label="Entfernen" data-del-pbs="${s.id}">${icon("trash")}</button>`}</div></td></tr>`; }).join("")}
         </tbody></table></div>` : `<div class="flush-pad">${empty("Noch kein Backup-Server", state.localPBS ? "Der lokale PBS wird gerade eingebunden …" : "Auf dieser Maschine ist kein Proxmox Backup Server installiert. Einen vorhandenen PBS hinzufügen.", "", "server")}</div>`}
-      </div>
-      <div class="panel flush"><div class="panel-head"><div class="panel-title">Proxmox VE</div><div class="actions"><button class="btn" type="button" data-add-pve>${icon("plus")} Proxmox VE hinzufügen</button></div></div>
+      </div>`;
+    const pvePanel = `
+      <div class="panel flush"><div class="panel-head"><div class="panel-title">Verbundene Systeme</div><div class="actions"><button class="btn" type="button" data-add-pve>${icon("plus")} Proxmox VE hinzufügen</button></div></div>
         <p class="panel-intro">Ein Knoten genügt, auch bei einem Cluster. Darüber legt die Appliance Sicherungsjobs an, startet Sicherungen und stellt wieder her.</p>
         ${state.clusters.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Adresse</th><th>Status</th><th>Gäste</th><th></th></tr></thead><tbody>
         ${state.clusters.map((c) => { const x = cst[c.id] || {}; return `<tr>
@@ -1298,21 +1304,23 @@ PAGES["/verbindungen"] = async (el, token) => {
           <td class="act"><div class="row-actions"><button class="btn gray sm" type="button" data-storages="${c.id}">${icon("database")} Backup-Speicher</button><button class="ib" type="button" title="Bearbeiten" aria-label="Bearbeiten" data-edit-pve="${c.id}">${icon("pencil")}</button><button class="ib red" type="button" title="Entfernen" aria-label="Entfernen" data-del-pve="${c.id}">${icon("trash")}</button></div></td></tr>`; }).join("")}
         </tbody></table></div>` : `<div class="flush-pad">${empty("Noch kein Proxmox VE verbunden", "Unten steht, wie du den API-Token anlegst.", "", "server")}</div>`}
         ${state.clusters.filter((c) => (cst[c.id]?.missing || []).length).map((c) => `<div class="flush-pad">${permCallout(c, cst[c.id].missing)}</div>`).join("")}
-      </div>
-      <div class="grid">
-        <div class="panel"><div class="panel-head"><div class="panel-title">Token für Proxmox VE</div></div>
+      </div>`;
+    el.innerHTML = pageHead(page.title, page.sub) + (kind === "pve"
+      ? pvePanel + `<div class="panel">
+<div class="panel-head"><div class="panel-title">Token für Proxmox VE</div></div>
           <p class="panel-intro">In der Shell eines Proxmox-VE-Knotens (Weboberfläche → Knoten → Shell):</p>
           ${codeBlock("pveum user token add root@pam pk95 --privsep 0")}
-          <p class="muted small mt">Zeigt Token-ID (<code>root@pam!pk95</code>) und Secret. Das Secret erscheint nur einmal.</p></div>
-        <div class="panel"><div class="panel-head"><div class="panel-title">Token für einen vorhandenen PBS</div></div>
+          <p class="muted small mt">Zeigt Token-ID (<code>root@pam!pk95</code>) und Secret. Das Secret erscheint nur einmal.</p></div>`
+      : pbsPanel + `<div class="panel">
+<div class="panel-head"><div class="panel-title">Token für einen vorhandenen PBS</div></div>
           <p class="panel-intro">In der Shell des Backup-Servers:</p>
           ${codeBlock("proxmox-backup-manager user generate-token root@pam pk95\nproxmox-backup-manager acl update / Admin --auth-id 'root@pam!pk95'")}
           <p class="muted small mt">Für Freigaben am externen PBS zusätzlich den SSH-Schlüssel der Appliance eintragen:</p>
-          ${codeBlock(`mkdir -p /root/.ssh && echo '${state.sshKey}' >> /root/.ssh/authorized_keys`)}</div>
-      </div>`;
+          ${codeBlock(`mkdir -p /root/.ssh && echo '${state.sshKey}' >> /root/.ssh/authorized_keys`)}</div>`);
     bindCopy(el);
-    qs("[data-add-pbs]", el).onclick = () => pbsForm(null, draw);
-    qs("[data-add-pve]", el).onclick = () => pveForm(null, draw);
+    const addPBS = qs("[data-add-pbs]", el), addPVE = qs("[data-add-pve]", el);
+    if (addPBS) addPBS.onclick = () => pbsForm(null, draw);
+    if (addPVE) addPVE.onclick = () => pveForm(null, draw);
     qsa("[data-edit-pbs]", el).forEach((b) => b.onclick = () => pbsForm(state.servers.find((s) => s.id === b.dataset.editPbs), draw));
     qsa("[data-edit-pve]", el).forEach((b) => b.onclick = () => pveForm(state.clusters.find((s) => s.id === b.dataset.editPve), draw));
     qsa("[data-swcheck]", el).forEach((b) => b.onclick = () => run(b, async () => { await POST(`/api/pbs/${b.dataset.swcheck}/health`); await draw(); }, "Geprüft."));
@@ -1337,9 +1345,12 @@ PAGES["/verbindungen"] = async (el, token) => {
     });
     qsa("[data-storages]", el).forEach((b) => b.onclick = () => pveStoragesDialog(state.clusters.find((c) => c.id === b.dataset.storages)));
   };
-  el.innerHTML = pageHead("Verbindungen", "Lade …");
+  el.innerHTML = pageHead(page.title, "Lade …");
   await draw();
 };
+PAGES["/proxmox-ve"] = connPage("pve");
+PAGES["/backup-server"] = connPage("pbs");
+PAGES["/verbindungen"] = () => { history.replaceState({}, "", "/proxmox-ve"); render(); }; // old address: draw anew, menu included
 
 // permCallout explains a PVE token without the needed rights, with the command that fixes it.
 function permCallout(c, missing) {
@@ -1485,7 +1496,7 @@ async function pveStoragesDialog(cl) {
 
 // ---------- server picker ----------
 function noServer(el, title) {
-  el.innerHTML = pageHead(title) + empty("Kein Backup-Server verbunden", "Unter Verbindungen den PBS dieser Appliance prüfen oder einen vorhandenen PBS hinzufügen.", `<a class="btn" href="/verbindungen" data-go>Verbindungen</a>`, "server");
+  el.innerHTML = pageHead(title) + empty("Kein Backup-Server verbunden", "Unter Backup-Server den PBS dieser Appliance prüfen oder einen vorhandenen PBS hinzufügen.", `<a class="btn" href="/backup-server" data-go>Backup-Server</a>`, "server");
 }
 
 // ---------- Datastores ----------
@@ -1696,7 +1707,7 @@ function spaceDialog(srv, store) {
     qs("[data-sub]", dlg).innerHTML = `${esc(srv.name)}${s.measured ? ` · gemessen ${esc(fmtAgo(s.measured))}${s.duration ? ` in ${s.duration < 90 ? s.duration + " s" : Math.round(s.duration / 60) + " min"}` : ""}` : ""}`;
     const body = qs("[data-body]", dlg);
     const running = s.running ? `<div class="row flex"><span class="spinner"></span> Zählt die Daten aller Sicherungen – bei großen Datastores einige Minuten.</div>` : "";
-    if (!s.shell) { body.innerHTML = callout("yellow", "Braucht den SSH-Zugang", `Die Appliance zählt dafür auf dem Backup-Server nach, welche Daten zu welchem Gast gehören. Unter <a href="/verbindungen" data-go>Verbindungen</a> SSH für ${esc(srv.name)} einrichten.`); return; }
+    if (!s.shell) { body.innerHTML = callout("yellow", "Braucht den SSH-Zugang", `Die Appliance zählt dafür auf dem Backup-Server nach, welche Daten zu welchem Gast gehören. Unter <a href="/backup-server" data-go>Backup-Server</a> SSH für ${esc(srv.name)} einrichten.`); return; }
     if (!s.guests.length) {
       body.innerHTML = running || (s.error ? callout("red", "Messung fehlgeschlagen", esc(s.error)) : empty("Noch nicht gemessen", "Die Appliance misst einmal am Tag. „Jetzt messen“ zählt sofort nach.", "", "chart"));
       return;
@@ -2571,7 +2582,7 @@ PAGES["/wechselplatten"] = async (el, token) => {
         <li><span>Der Backup-Server hängt sie ein, die Appliance startet die Kopie (sofort oder zur eingestellten Uhrzeit).</span></li>
         <li><span>Danach wird auf der Platte nach den Aufbewahrungsregeln aufgeräumt und sie wird ausgehängt.</span></li>
         <li><span>„Fertig – abziehen“ erscheint, optional kommt eine Benachrichtigung. Platte abziehen und außer Haus bringen.</span></li></ol></div>
-       <div class="panel"><div class="panel-head"><div class="panel-title">Platte an dieser VM</div></div><p class="muted" style="font-size:14px">Steckt die Platte am Proxmox-Host, reicht die Appliance den <b>USB-Anschluss</b> an diese VM durch (nicht das Gerät). So erscheint jede Platte, die später in diesem Anschluss steckt, automatisch – ideal zum Wechseln. Voraussetzung: Proxmox VE ist unter Verbindungen eingetragen.</p>
+       <div class="panel"><div class="panel-head"><div class="panel-title">Platte an dieser VM</div></div><p class="muted" style="font-size:14px">Steckt die Platte am Proxmox-Host, reicht die Appliance den <b>USB-Anschluss</b> an diese VM durch (nicht das Gerät). So erscheint jede Platte, die später in diesem Anschluss steckt, automatisch – ideal zum Wechseln. Voraussetzung: Proxmox VE ist unter „Proxmox VE“ eingetragen.</p>
         <div class="mt"><button class="btn gray" type="button" data-usb2>${icon("usb")} USB-Anschluss durchreichen</button></div></div></div>`;
     drawRunning();
     // Space per disk: estimated by the appliance, fetched once in a few minutes per set.
@@ -2997,7 +3008,7 @@ function bindArchives(el, list, draw) {
   qsa("[data-artest]", el).forEach((b) => b.onclick = async () => {
     const a = list.find((x) => x.id === b.dataset.artest);
     await loadConn();
-    if (!state.clusters.length) { toast("Für Restore-Tests zuerst Proxmox VE unter Verbindungen eintragen.", "error"); return; }
+    if (!state.clusters.length) { toast("Für Restore-Tests zuerst unter „Proxmox VE“ eine Verbindung eintragen.", "error"); return; }
     rtPlanForm(null, () => go("/restoretests"), { name: "Test " + a.name, pbs: a.server_id, store: a.store, weekdays: [], enabled: false });
   });
   qsa("[data-acheck]", el).forEach((b) => b.onclick = async () => {
@@ -3055,7 +3066,7 @@ function importForm(done) {
       const scan = async () => {
         box.innerHTML = "";
         if (!sel.value) return;
-        if (!canScan) { box.innerHTML = callout("", "Ordner von Hand angeben", "Für die automatische Suche braucht die Appliance SSH-Zugang zu diesem Backup-Server (unter Verbindungen). Ohne ihn bitte den Ordner unten eintragen."); return; }
+        if (!canScan) { box.innerHTML = callout("", "Ordner von Hand angeben", "Für die automatische Suche braucht die Appliance SSH-Zugang zu diesem Backup-Server (unter „Backup-Server“). Ohne ihn bitte den Ordner unten eintragen."); return; }
         box.innerHTML = `<span class="muted small"><span class="spinner"></span> Platte wird durchsucht (nur lesend) …</span>`;
         try {
           const r = await GET(`/api/pbs/${qs('[name="server_id"]', d).value}/foreign/scan?uuid=${enc(sel.value)}`);
@@ -3385,7 +3396,7 @@ PAGES["/sicherungen"] = async (el, token) => {
         <td data-l="Tempo">${speedCell(g.speed)}</td>
         <td class="act"><div class="row-actions"><button class="btn sm" type="button" data-backup="${g.cluster}|${g.vmid}">${icon("download")} Jetzt sichern</button>
           <button class="btn gray sm" type="button" data-restore="${g.cluster}|${g.vmid}" ${g.backups.length ? "" : "disabled"}>${icon("restore")} Wiederherstellen</button></div></td></tr>`; }).join("")}
-      </tbody></table></div></div>` : empty(data.guests.length ? "Nichts gefunden" : "Keine VMs oder Container", data.guests.length ? "" : "Zuerst unter Verbindungen Proxmox VE eintragen.", "", "archive"));
+      </tbody></table></div></div>` : empty(data.guests.length ? "Nichts gefunden" : "Keine VMs oder Container", data.guests.length ? "" : "Zuerst unter „Proxmox VE“ eine Verbindung eintragen.", "", "archive"));
     bindCopy(el);
     const find = (v) => { const [c, id] = v.split("|"); return data.guests.find((g) => g.cluster === c && String(g.vmid) === id); };
     qsa("[data-backup]", el).forEach((b) => b.onclick = () => backupNow(find(b.dataset.backup)));
@@ -3424,7 +3435,7 @@ async function backupNow(g) {
   formDialog({
     title: `${g.vmid} ${g.name} jetzt sichern`, ic: "download", button: "Sicherung starten",
     fields: [
-      { name: "storage", label: "Ziel", type: "select", options: pbsFirst.length ? pbsFirst.map((s) => [s.storage, `${s.storage} (${s.type === "pbs" ? "Backup-Server" : s.type})`]) : [["", "Kein Backup-Speicher – unter Verbindungen eintragen"]] },
+      { name: "storage", label: "Ziel", type: "select", options: pbsFirst.length ? pbsFirst.map((s) => [s.storage, `${s.storage} (${s.type === "pbs" ? "Backup-Server" : s.type})`]) : [["", "Kein Backup-Speicher – unter Datastores mit Proxmox VE verbinden"]] },
       { name: "mode", label: "Modus", type: "select", value: "snapshot", options: [["snapshot", "Snapshot (läuft weiter)"], ["suspend", "Anhalten"], ["stop", "Herunterfahren"]] },
       { name: "notes", label: "Notiz", placeholder: "z. B. vor dem Update", wide: true },
     ],
@@ -4912,7 +4923,7 @@ function timelineDialog(it, saved) {
 PAGES["/jobs"] = async (el, token) => {
   await loadConn();
   if (!state.clusters.length) {
-    el.innerHTML = pageHead("Sicherungsjobs") + empty("Kein Proxmox VE verbunden", "Sicherungsjobs laufen in Proxmox VE. Zuerst unter Verbindungen eintragen.", `<a class="btn" href="/verbindungen" data-go>Verbindungen</a>`, "calendar");
+    el.innerHTML = pageHead("Sicherungsjobs") + empty("Kein Proxmox VE verbunden", "Sicherungsjobs laufen in Proxmox VE. Zuerst eine Verbindung eintragen.", `<a class="btn" href="/proxmox-ve" data-go>Proxmox VE</a>`, "calendar");
     return;
   }
   const draw = async () => {
@@ -5045,7 +5056,7 @@ PAGES["/hosts"] = async (el, token) => {
   const p = new URLSearchParams(location.search);
   if (p.get("node")) return hostDetail(el, token, p.get("cluster"), p.get("node"));
   const head = pageHead("Proxmox-VE-Hosts", "Proxmox VE sichert seine Knoten nicht selbst. Die Appliance sichert jede Nacht /etc samt /etc/pve, /root und alles für den Neuaufbau (Netzwerk, Platten, Pools, Pakete) auf den Backup-Server – von dort wandert es mit auf die Wechselplatten.");
-  if (!state.clusters.length) { el.innerHTML = head + empty("Kein Proxmox VE verbunden", "Zuerst unter Verbindungen eintragen.", `<a class="btn" href="/verbindungen" data-go>Verbindungen</a>`, "server"); return; }
+  if (!state.clusters.length) { el.innerHTML = head + empty("Kein Proxmox VE verbunden", "Zuerst eine Verbindung eintragen.", `<a class="btn" href="/proxmox-ve" data-go>Proxmox VE</a>`, "server"); return; }
   el.innerHTML = head + `<div class="panel"><div class="row flex"><span class="spinner"></span> Lade …</div></div>`;
   let data = null;
   const draw = async () => {
@@ -5091,7 +5102,7 @@ function hostPanel(v, key) {
       admin ? `<button class="btn" type="button" data-hsetup="${esc(v.cluster)}">${icon("plus")} Einrichten</button>` : "", "server")}</div>`;
   }
   const notes = [];
-  if (t && !t.server_id) notes.push(callout("yellow", "Ziel unbekannt", `Der Speicher „${esc(t.storage)}“ zeigt auf ${esc(t.server)}, den die Appliance nicht kennt. Die Sicherung läuft trotzdem; Stände und Aufräumen gibt es hier erst, wenn der Backup-Server unter Verbindungen eingetragen ist.`));
+  if (t && !t.server_id) notes.push(callout("yellow", "Ziel unbekannt", `Der Speicher „${esc(t.storage)}“ zeigt auf ${esc(t.server)}, den die Appliance nicht kennt. Die Sicherung läuft trotzdem; Stände und Aufräumen gibt es hier erst, wenn der Backup-Server unter „Backup-Server“ eingetragen ist.`));
   if (t && !t.encrypted && c.enabled) notes.push(callout("yellow", "Unverschlüsselt", `/etc/pve/priv enthält Kennwörter und Schlüssel von Proxmox VE. Sie liegen damit lesbar auf dem Backup-Server und den Wechselplatten. Für „${esc(t.storage)}“ unter <a href="/verschluesselung" data-go>Verschlüsselung</a> einen Schlüssel einschalten – die nächste Host-Sicherung nutzt ihn.`));
   const sshFail = v.nodes.filter((n) => /SSH|Hostschlüssel|authenticate/i.test(n.state.last_error || ""));
   if (sshFail.length) notes.push(callout("red", `SSH-Zugang zu ${sshFail.map((n) => n.node).join(", ")} fehlt`, `Auf ${sshFail.length === 1 ? "dem Knoten" : "jedem dieser Knoten"} in der Shell ausführen, danach „SSH prüfen“:${codeBlock(sshAddCmd(key))}`));
@@ -5160,7 +5171,7 @@ async function hostDetail(el, token, clusterID, node) {
     (n.state.last_error ? callout("red", "Letzte Sicherung fehlgeschlagen", esc(n.state.last_error)) : "") +
     `<div class="grid grid-restore">
       <div class="panel flush"><div class="panel-head"><div class="panel-title">Stände</div></div>
-        ${!t || !t.server_id ? `<div class="flush-pad">${empty("Stände hier nicht sichtbar", "Der Backup-Server des Ziels ist nicht unter Verbindungen eingetragen.", "", "database")}</div>` :
+        ${!t || !t.server_id ? `<div class="flush-pad">${empty("Stände hier nicht sichtbar", "Der Backup-Server des Ziels ist nicht unter „Backup-Server“ eingetragen.", "", "database")}</div>` :
         `<div class="rows" style="max-height:62vh;overflow:auto">${n.snapshots.map((s, i) => `
           <label class="row" style="cursor:pointer;align-items:center"><input type="radio" name="snap" value="${s.time}" ${i === 0 ? "checked" : ""} style="accent-color:var(--c600)">
             <div class="grow"><div class="title"><b>${fmtTime(s.time, true)}</b> ${i === 0 ? pill("neueste", "blue") : ""}</div><div class="t-sub">${fmtAgo(s.time)} · ${fmtBytes(s.size)}</div></div>
@@ -5521,7 +5532,7 @@ NOTIFY_PAGES.monatsbericht = async (box) => {
 NOTIFY_PAGES.sicherungsjobs = async (box) => {
   await loadConn();
   if (!state.clusters.length) {
-    box.innerHTML = `<div class="settings-narrow">${empty("Kein Proxmox VE verbunden", "Die Mails zu Sicherungsjobs kommen aus Proxmox VE. Zuerst unter Verbindungen eintragen.", `<a class="btn" href="/verbindungen" data-go>Verbindungen</a>`, "calendar")}</div>`;
+    box.innerHTML = `<div class="settings-narrow">${empty("Kein Proxmox VE verbunden", "Die Mails zu Sicherungsjobs kommen aus Proxmox VE. Zuerst eine Verbindung eintragen.", `<a class="btn" href="/proxmox-ve" data-go>Proxmox VE</a>`, "calendar")}</div>`;
     return;
   }
   const draw = async () => {
@@ -5850,7 +5861,7 @@ SET_PAGES.verschluesselung = async (box) => {
       ${unsaved.length ? callout("yellow", `${unsaved.length === 1 ? "Ein Schlüssel ist" : unsaved.length + " Schlüssel sind"} noch nicht außer Haus gesichert`,
         "Die Appliance verwahrt die Schlüssel und nimmt sie in ihre eigene Sicherung auf. Für den Fall, dass alles weg ist, gehört zusätzlich eine Kopie in den Tresor: ausdrucken oder im Passwort-Manager ablegen.", "", "mb12") : ""}
       ${r.storages.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Speicher in Proxmox VE</th><th>Ziel</th><th>Verschlüsselung</th><th></th></tr></thead><tbody>${stRows}</tbody></table></div>`
-        : `<div class="empty">${icon("database")}<b>Kein PBS-Speicher in Proxmox VE</b><p>Unter Verbindungen → Proxmox VE → Backup-Speicher eintragen.</p></div>`}
+        : `<div class="empty">${icon("database")}<b>Kein PBS-Speicher in Proxmox VE</b><p>Unter Datastores „Mit Proxmox VE verbinden“ wählen.</p></div>`}
       ${plain.length && !missing.length ? `<p class="hint mt">Beim Einschalten überträgt die nächste Sicherung jedes Gasts noch einmal alles (verschlüsselte Daten lassen sich nicht mit den bisherigen zusammenlegen) und braucht entsprechend Platz. Die alten, unverschlüsselten Stände verschwinden nach und nach über die Aufbewahrung.</p>` : ""}
     </div>
     <div class="panel"><div class="panel-head"><div class="panel-title">Schlüssel</div><div class="btn-row"><button class="btn gray sm" type="button" data-import>${icon("download")} Importieren</button><button class="btn sm" type="button" data-new>${icon("plus")} Neuer Schlüssel</button></div></div>

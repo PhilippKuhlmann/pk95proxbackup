@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,13 +66,32 @@ func (c *Core) saveVerifyResult(r VerifyResult) {
 
 // RecentDamage lists damaged-backup findings of the last days, newest first.
 func (c *Core) RecentDamage(within time.Duration) []VerifyResult {
-	out := []VerifyResult{}
+	var found []VerifyResult
 	for _, r := range c.VerifyResults() {
 		if r.State == "damaged" && time.Since(time.Unix(r.End, 0)) <= within {
-			out = append(out, r)
+			found = append(found, r)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].End > out[j].End })
+	// One entry per datastore: two verifications that found the same broken backup (a
+	// scheduled one and one after a copy, say) are one problem, not two.
+	sort.Slice(found, func(i, j int) bool { return found[i].End > found[j].End })
+	out := []VerifyResult{}
+	at := map[string]int{}
+	for _, r := range found {
+		k := r.ServerID + "|" + r.Store
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(out)
+			r.Damaged = slices.Clone(r.Damaged)
+			out = append(out, r)
+			continue
+		}
+		for _, d := range r.Damaged {
+			if !slices.Contains(out[i].Damaged, d) {
+				out[i].Damaged = append(out[i].Damaged, d)
+			}
+		}
+	}
 	return out
 }
 

@@ -437,7 +437,7 @@ func (c *Core) SetAutoUpdate(id string, a AutoUpdate) (map[string]string, error)
 		errs["weekdays"] = "Mindestens einen Tag wählen."
 	}
 	if a.Enabled && !srv.Local && !srv.SSHEnabled {
-		errs["enabled"] = "Dafür braucht die Appliance den SSH-Zugang zu diesem Server (unter Verbindungen)."
+		errs["enabled"] = "Dafür braucht die Appliance den SSH-Zugang zu diesem Server (unter „Backup-Server“)."
 	}
 	if len(errs) > 0 {
 		return errs, nil

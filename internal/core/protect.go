@@ -171,7 +171,7 @@ func (c *Core) StorageGuards(ctx context.Context) ([]StorageGuard, []string) {
 			}
 			srv, ok := c.MatchServer(st)
 			if !ok {
-				g.State, g.Problem = "unknown", "Der Backup-Server dieses Speichers ist nicht unter Verbindungen eingetragen."
+				g.State, g.Problem = "unknown", "Der Backup-Server dieses Speichers ist nicht unter „Backup-Server“ eingetragen."
 				out = append(out, g)
 				continue
 			}

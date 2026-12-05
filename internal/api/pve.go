@@ -203,7 +203,7 @@ func (s *Server) connectStore(ctx context.Context, clusterID, srvID, store, name
 	if err != nil {
 		errs["pbs"] = "Backup-Server wählen."
 	} else if srv.Address() == "" {
-		errs["pbs"] = "Für diesen Server ist keine Adresse für Proxmox VE hinterlegt (Verbindungen → Server bearbeiten)."
+		errs["pbs"] = "Für diesen Server ist keine Adresse für Proxmox VE hinterlegt (Backup-Server → Bearbeiten)."
 	}
 	if name != "" && !storageNameRe.MatchString(name) {
 		errs["name"] = "Name des Speichers in Proxmox VE: Buchstabe am Anfang, dann Buchstaben, Ziffern, - _ ."
@@ -331,7 +331,7 @@ func storageTokenName(clusterID, storage string) string {
 // gets its own PBS token that may only use this datastore and read only its own namespace.
 func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, pbs *prox.PBS, srv core.PBSServer, store, name, ns, encKey string, nodes []string) error {
 	if srv.Address() == "" {
-		return fmt.Errorf("für %s ist keine Adresse für Proxmox VE hinterlegt (Verbindungen → Server bearbeiten)", srv.Name)
+		return fmt.Errorf("für %s ist keine Adresse für Proxmox VE hinterlegt (Backup-Server → Bearbeiten)", srv.Name)
 	}
 	// The token is created before the storage: make sure the name is free first, or a
 	// failing add would still have replaced the token of the storage of that name.

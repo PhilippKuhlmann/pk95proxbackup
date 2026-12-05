@@ -173,7 +173,7 @@ func (c *Core) checkServerHealth(ctx context.Context, id string, announce bool) 
 	// Report a new need for a restart or reboot once.
 	if e.RestartNeeded && !old.RestartNeeded && announce {
 		c.EventDetails("warning", srv.Name, "Dienste laufen noch mit der alten Version",
-			"Installiert ist Proxmox Backup Server "+e.Installed+", die Dienste laufen aber noch mit "+e.Running+". Unter Verbindungen „Dienste neu laden“ wählen.",
+			"Installiert ist Proxmox Backup Server "+e.Installed+", die Dienste laufen aber noch mit "+e.Running+". Unter „Backup-Server“ „Dienste neu laden“ wählen.",
 			&notify.Details{Status: "warning", Link: "/verbindungen"})
 	}
 	if e.RebootNeeded && !old.RebootNeeded && announce {

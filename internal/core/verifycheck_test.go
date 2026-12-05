@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"pk95proxbackup/internal/core"
 )
 
 // The demo has two failed verifications: on "backup" only a snapshot the retention removed
@@ -62,5 +64,39 @@ func TestFailedVerificationsFirstLook(t *testing.T) {
 	}
 	if len(c.VerifyResults()) != 2 {
 		t.Fatalf("not read: %+v", c.VerifyResults())
+	}
+}
+
+// Two verifications of a datastore that found the same broken backup are one entry; another
+// broken backup of the same datastore joins it.
+func TestRecentDamageOnePerStore(t *testing.T) {
+	c := newCore(t)
+	now := time.Now().Unix()
+	dmg := func(id string) []core.DamagedBackup { return []core.DamagedBackup{{Type: "vm", ID: id, Time: 1000}} }
+	results := map[string]core.VerifyResult{
+		"UPID:a": {UPID: "UPID:a", ServerID: "buero", Store: "offsite", End: now - 3600, State: "damaged", Damaged: dmg("101")},
+		"UPID:b": {UPID: "UPID:b", ServerID: "buero", Store: "offsite", End: now - 60, State: "damaged", Damaged: dmg("101")},
+		"UPID:c": {UPID: "UPID:c", ServerID: "buero", Store: "offsite", End: now - 7200, State: "damaged", Damaged: dmg("102")},
+		"UPID:d": {UPID: "UPID:d", ServerID: "local", Store: "backup", End: now - 60, State: "damaged", Damaged: dmg("100")},
+		"UPID:e": {UPID: "UPID:e", ServerID: "local", Store: "backup", End: now - 60, State: "harmless"},
+	}
+	if err := c.St.SetSetting("verify-results", results); err != nil {
+		t.Fatal(err)
+	}
+	got := c.RecentDamage(24 * time.Hour)
+	if len(got) != 2 {
+		t.Fatalf("entries: %+v", got)
+	}
+	for _, r := range got {
+		switch r.Store {
+		case "offsite":
+			if len(r.Damaged) != 2 || r.End != now-60 {
+				t.Fatalf("offsite: %+v", r)
+			}
+		case "backup":
+			if len(r.Damaged) != 1 {
+				t.Fatalf("backup: %+v", r)
+			}
+		}
 	}
 }

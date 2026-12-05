@@ -226,9 +226,9 @@ func remoteHint(msg, target, source, host string) string {
 	case strings.Contains(m, "refused"):
 		return "Unter " + host + " antwortet kein Backup-Server (Verbindung abgelehnt). Adresse und Port prüfen."
 	case strings.Contains(m, "fingerprint") || strings.Contains(m, "certificate") || strings.Contains(m, "tls") || strings.Contains(m, "ssl"):
-		return "Unter " + host + " antwortet ein anderer Server als " + source + " (Zertifikat passt nicht). Adresse prüfen – oder bei " + source + " unter Verbindungen den Fingerabdruck aktualisieren."
+		return "Unter " + host + " antwortet ein anderer Server als " + source + " (Zertifikat passt nicht). Adresse prüfen – oder bei " + source + " unter „Backup-Server“ den Fingerabdruck aktualisieren."
 	case strings.Contains(m, "401") || strings.Contains(m, "authentication") || strings.Contains(m, "permission"):
-		return source + " lehnt die Anmeldung ab. Verbindung zu " + source + " unter Verbindungen neu speichern."
+		return source + " lehnt die Anmeldung ab. Verbindung zu " + source + " unter „Backup-Server“ neu speichern."
 	case strings.Contains(m, "resolve") || strings.Contains(m, "lookup") || strings.Contains(m, "name or service"):
 		return "Der Name " + host + " lässt sich auf " + target + " nicht auflösen. IP-Adresse eintragen oder DNS prüfen."
 	}
