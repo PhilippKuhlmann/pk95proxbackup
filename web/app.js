@@ -1123,9 +1123,9 @@ PAGES["/"] = async (el, token) => {
     for (const s of servers.filter((s) => !s.online)) issue("error", `${s.name} ist nicht erreichbar`, "/backup-server");
     for (const c of clusters.filter((c) => !c.online)) issue("error", `${c.name} ist nicht erreichbar`, "/proxmox-ve");
     for (const s of shares.filter((s) => !s.mounted)) issue("error", `Freigabe ${s.name} ist nicht eingehängt`, "/freigaben");
-    if (failed.length) issue("error", `${failed.length} ${failed.length === 1 ? "Aufgabe ist" : "Aufgaben sind"} in den letzten 24 Stunden fehlgeschlagen`, "/aufgaben");
+    if (failed.length) issue("error", `${failed.length} ${failed.length === 1 ? "Aufgabe ist" : "Aufgaben sind"} in den letzten 24 Stunden fehlgeschlagen`, "/aufgaben?filter=fehler");
     if (rt && rt.status === "error") issue("error", "Der letzte Restore-Test ist fehlgeschlagen", "/restoretests");
-    if (notBacked) issue("warning", `${notBacked} ${notBacked === 1 ? "VM bzw. Container ist" : "VMs und Container sind"} in keinem Sicherungsjob`, "/sicherungen");
+    if (notBacked) issue("warning", `${notBacked} ${notBacked === 1 ? "VM bzw. Container ist" : "VMs und Container sind"} in keinem Sicherungsjob`, "/sicherungen?ohnejob=1");
     for (const x of rots.filter((x) => x.overdue && !x.disks.some((d) => d.state === "ready"))) issue("warning", `${x.name}: USB-Kopie überfällig (zuletzt ${fmtAgo(x.last_copy)})`, "/wechselplatten");
     for (const x of rots) for (const d of x.disks.filter((d) => d.orphan))
       issue("warning", `Wechselplatte „${d.label}“ wurde abgezogen, ohne ausgehängt zu werden`, "/wechselplatten");
@@ -1201,9 +1201,9 @@ PAGES["/"] = async (el, token) => {
       `<div class="tiles six">
         ${tile(!servers.length ? "amber" : servers.some((s) => !s.online) ? "red" : "green", "/backup-server", "server", `${servers.filter((s) => s.online).length}<small>/${servers.length}</small>`, "Backup-Server online", servers.some((s) => !s.online) ? "nicht alle erreichbar" : "alle erreichbar")}
         ${tile(storeTone, "/datastores", "database", stores.length, "Datastores", fill ? `höchstens ${Math.round(fill * 100)} % belegt` : "")}
-        ${tile(notBacked ? "amber" : "green", "/sicherungen", "archive", `${guests - notBacked}<small>/${guests}</small>`, "VMs & CTs im Job", notBacked ? `${notBacked} ohne Job` : "alle erfasst")}
-        ${tile(backups24.length ? "green" : "amber", "/aufgaben", "check", backups24.length, "Sicherungsläufe", "letzte 24 Std.")}
-        ${tile(failed.length ? "red" : "green", "/aufgaben", "warn", failed.length, "Fehler", "letzte 24 Std.")}
+        ${tile(notBacked ? "amber" : "green", notBacked ? "/sicherungen?ohnejob=1" : "/sicherungen", "archive", `${guests - notBacked}<small>/${guests}</small>`, "VMs & CTs im Job", notBacked ? `${notBacked} ohne Job` : "alle erfasst")}
+        ${tile(backups24.length ? "green" : "amber", "/aufgaben?filter=sicherungen", "check", backups24.length, "Sicherungsläufe", "letzte 24 Std.")}
+        ${tile(failed.length ? "red" : "green", failed.length ? "/aufgaben?filter=fehler" : "/aufgaben", "warn", failed.length, "Fehler", "letzte 24 Std.")}
         ${tile(rotTone, "/wechselplatten", "disk", disksIn, "USB-Platten", rots.length ? "angesteckt" : "kein Satz eingerichtet")}
       </div>
       <div class="dash-cols">
@@ -3313,7 +3313,7 @@ function chainCell(l, label) {
 PAGES["/sicherungen"] = async (el, token) => {
   await loadConn();
   const q0 = new URLSearchParams(location.search);
-  let filter = "", onlyIssues = q0.get("luecken") === "1";
+  let filter = "", onlyIssues = q0.get("luecken") === "1", onlyNoJob = q0.get("ohnejob") === "1";
   const showChecked = q0.get("auffaellig") === "1";
   let data = null, anomalies = [], rtoSet = { default: 0, guests: {} };
   // restoreHref opens the guest on the restore page (or the datastore when no Proxmox VE knows it).
@@ -3371,6 +3371,7 @@ PAGES["/sicherungen"] = async (el, token) => {
     if (token !== pageToken || !data) return;
     const list = data.guests.filter((g) => {
       if (filter && !`${g.vmid} ${g.name} ${g.node} ${g.cluster_name}`.toLowerCase().includes(filter)) return false;
+      if (onlyNoJob && g.in_job) return false;
       if (onlyIssues) return g.chain.state !== "ok";
       return true;
     });
@@ -3383,7 +3384,8 @@ PAGES["/sicherungen"] = async (el, token) => {
       ${over ? `<span class="warnc"><span class="chain-dot amber"></span>${over} über der Ziel-Zeit</span>` : withRto.some((g) => g.rto.target) ? `<span><span class="chain-dot green"></span> alle in der Ziel-Zeit</span>` : ""}
       <span class="muted small">${assumed ? `${assumed} ${assumed === 1 ? "Gast" : "Gäste"} ohne Messwert, angenommen 100 MB/s – ein Restore-Test misst die echte Zeit.` : "Aus den Restore-Tests und der Datenmenge je Gast."}</span>
       ${can("admin") ? `<button class="btn gray sm" type="button" data-rto-default>${icon("clock")} Ziel-Zeit${rtoSet.default ? ": " + minText(rtoSet.default) : ""}</button>` : ""}</div>` : "";
-    qs("[data-list]", el).innerHTML = anomalyPanel() + (data.errors || []).map((e) => {
+    // a filter shows just its guests: the unusual backups stay out of the way then
+    qs("[data-list]", el).innerHTML = (onlyIssues || onlyNoJob ? "" : anomalyPanel()) + (data.errors || []).map((e) => {
       const c = state.clusters.find((x) => e.startsWith(x.name + ": "));
       return c && e.includes("fehlen Rechte") ? `<div style="margin:12px">${permCallout(c, (e.match(/\(([^)]*)\)/) || ["", ""])[1].split(", ").filter(Boolean))}</div>` : callout("red", "Nicht alles erreichbar", esc(e));
     }).join("") + summary + rtoSummary + (list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Gast</th><th>Sicherung</th><th>Außer Haus</th><th>USB-Platte</th><th>Restore-Test</th><th>Tempo</th><th></th></tr></thead><tbody>
@@ -3413,10 +3415,11 @@ PAGES["/sicherungen"] = async (el, token) => {
     });
   };
   el.innerHTML = pageHead("VMs & Container", "Alle Gäste der verbundenen Proxmox-VE-Systeme mit ihren Sicherungen auf den Backup-Servern.",
-    `<input type="search" data-q placeholder="Suchen: Name, ID, Knoten …" style="width:240px"><label class="check"><input type="checkbox" data-issues ${onlyIssues ? "checked" : ""}><span>nur Lücken</span></label><button class="btn gray" type="button" data-proof>${icon("shield")} Nachweis</button>`) + `<div data-list><div class="panel flex"><span class="spinner"></span> Lade …</div></div>`;
+    `<input type="search" data-q placeholder="Suchen: Name, ID, Knoten …" style="width:240px"><label class="check"><input type="checkbox" data-issues ${onlyIssues ? "checked" : ""}><span>nur Lücken</span></label><label class="check"><input type="checkbox" data-nojob ${onlyNoJob ? "checked" : ""}><span>nur ohne Job</span></label><button class="btn gray" type="button" data-proof>${icon("shield")} Nachweis</button>`) + `<div data-list><div class="panel flex"><span class="spinner"></span> Lade …</div></div>`;
   qs("[data-proof]", el).onclick = () => proofDialog();
   qs("[data-q]", el).oninput = (e) => { filter = e.target.value.trim().toLowerCase(); draw(); };
   qs("[data-issues]", el).onchange = (e) => { onlyIssues = e.target.checked; draw(); };
+  qs("[data-nojob]", el).onchange = (e) => { onlyNoJob = e.target.checked; draw(); };
   const load = async () => {
     const [g, an, rt] = await Promise.all([GET("/api/guests"), GET("/api/anomalies").catch(() => ({ anomalies: [] })), GET("/api/rto").catch(() => rtoSet)]);
     data = g;
@@ -5258,8 +5261,11 @@ PAGES["/notfallhandbuch"] = async (el, token) => {
 };
 
 // ---------- Aufgaben ----------
+// The filter is part of the address (?filter=fehler), so a link from the overview opens it filtered.
+const TASK_FILTERS = { all: "", running: "laufend", backup: "sicherungen", errors: "fehler" };
 PAGES["/aufgaben"] = async (el, token) => {
-  let kind = "all";
+  const want = new URLSearchParams(location.search).get("filter") || "";
+  let kind = Object.keys(TASK_FILTERS).find((k) => TASK_FILTERS[k] === want) || "all";
   const draw = async (fresh) => {
     const r = await GET("/api/overview" + (fresh ? "?fresh=1" : ""));
     if (token !== pageToken) return;
@@ -5278,7 +5284,12 @@ PAGES["/aufgaben"] = async (el, token) => {
   el.innerHTML = pageHead("Aufgaben", "Die letzten Aufgaben aller Backup-Server sowie Sicherungen und Wiederherstellungen aus Proxmox VE. Klick zeigt das Protokoll.",
     `<div class="seg" role="group" aria-label="Filter">${[["all", "Alle"], ["running", "Laufend"], ["backup", "Sicherungen"], ["errors", "Fehler"]].map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join("")}</div>
      <button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) + `<div data-list><div class="panel flex"><span class="spinner"></span> Lade …</div></div>`;
-  qsa("[data-kind]", el).forEach((b) => b.onclick = () => { kind = b.dataset.kind; qsa("[data-kind]", el).forEach((x) => x.setAttribute("aria-pressed", x === b)); draw(false); });
+  qsa("[data-kind]", el).forEach((b) => b.onclick = () => {
+    kind = b.dataset.kind;
+    qsa("[data-kind]", el).forEach((x) => x.setAttribute("aria-pressed", x === b));
+    history.replaceState({}, "", "/aufgaben" + (TASK_FILTERS[kind] ? "?filter=" + TASK_FILTERS[kind] : ""));
+    draw(false);
+  });
   qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => draw(true));
   await draw(false);
   every(15000, token, () => draw(true));
