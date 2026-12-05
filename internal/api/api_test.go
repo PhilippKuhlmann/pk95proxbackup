@@ -572,6 +572,61 @@ func TestNotifyChannels(t *testing.T) {
 	}
 }
 
+// Each mail address of the settings can have its own choice; others are dropped, and the choice
+// of the e-mail channel stays as the start for new addresses.
+func TestNotifyPerAddress(t *testing.T) {
+	cl := login(t)
+	if code, out := cl.do("PUT", "/api/settings", map[string]any{"notify": map[string]any{"min_severity": "info", "mail_to": "chef@firma.de, technik@firma.de"}}, true); code != 200 {
+		t.Fatalf("settings: %d %v", code, out)
+	}
+	if code, out := cl.do("PUT", "/api/settings/channels", map[string]any{"channels": map[string]any{"mail": map[string]any{"levels": map[string]string{"report": "off"}}}}, true); code != 200 {
+		t.Fatalf("mail default: %d %v", code, out)
+	}
+	body := map[string]any{"channels": map[string]any{
+		"mail:chef@firma.de":    map[string]any{"levels": map[string]string{"updates": "off"}},
+		"mail:technik@firma.de": map[string]any{"levels": map[string]string{"backups": "off"}},
+		"mail:fremd@boese.de":   map[string]any{"levels": map[string]string{"backups": "off"}},
+	}}
+	if code, out := cl.do("PUT", "/api/settings/channels", body, true); code != 200 {
+		t.Fatalf("channels: %d %v", code, out)
+	}
+	_, out := cl.do("GET", "/api/settings", nil, false)
+	ch, _ := out["notify"].(map[string]any)["channels"].(map[string]any)
+	if fmt.Sprint(ch["mail:chef@firma.de"]) != "map[levels:map[updates:off]]" || fmt.Sprint(ch["mail:technik@firma.de"]) != "map[levels:map[backups:off]]" {
+		t.Fatalf("per address: %v", ch)
+	}
+	if ch["mail:fremd@boese.de"] != nil || fmt.Sprint(ch["mail"]) != "map[levels:map[report:off]]" {
+		t.Fatalf("unknown address kept or default lost: %v", ch)
+	}
+	// the default level is set with the recipients and kept when the channels are saved
+	if code, out := cl.do("PUT", "/api/settings/channels", map[string]any{"channels": ch, "min_severity": "critical"}, true); code != 200 {
+		t.Fatalf("default level: %d %v", code, out)
+	}
+	if code, out := cl.do("PUT", "/api/settings", map[string]any{"notify": map[string]any{"mail_to": "chef@firma.de, technik@firma.de"}}, true); code != 200 {
+		t.Fatalf("channels form: %d %v", code, out)
+	}
+	_, out = cl.do("GET", "/api/settings", nil, false)
+	if out["notify"].(map[string]any)["min_severity"] != "critical" {
+		t.Fatalf("default level lost: %v", out["notify"])
+	}
+	// the recipients are set here too: duplicates merged, nonsense refused, the channels form keeps them
+	if code, _ := cl.do("PUT", "/api/settings/channels", map[string]any{"channels": ch, "mail_to": "a@firma.de, kein-mail"}, true); code != 422 {
+		t.Fatalf("bad address: %d", code)
+	}
+	if code, out := cl.do("PUT", "/api/settings/channels", map[string]any{"channels": ch, "mail_to": "chef@firma.de, Chef@Firma.de, neu@firma.de"}, true); code != 200 {
+		t.Fatalf("recipients: %d %v", code, out)
+	}
+	if code, out := cl.do("PUT", "/api/settings", map[string]any{"notify": map[string]any{"min_severity": ""}}, true); code != 200 {
+		t.Fatalf("channels form: %d %v", code, out)
+	}
+	_, out = cl.do("GET", "/api/settings", nil, false)
+	n := out["notify"].(map[string]any)
+	ch, _ = n["channels"].(map[string]any)
+	if n["mail_to"] != "chef@firma.de, neu@firma.de" || ch["mail:technik@firma.de"] != nil || ch["mail:chef@firma.de"] == nil {
+		t.Fatalf("recipients after saving: %v / %v", n["mail_to"], ch)
+	}
+}
+
 // Proxmox VE keeps host USB ports to root@pam: with the API token the answer carries the
 // command for the shell; with the root password the appliance signs in once and sets it.
 func TestUSBPassthroughNeedsRoot(t *testing.T) {

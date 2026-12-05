@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -222,5 +223,36 @@ func TestMonthlyPDFForCustomer(t *testing.T) {
 	}
 	if strings.Contains(m, "Details ansehen") {
 		t.Fatal("customer mail links to the appliance")
+	}
+}
+
+// A message goes only to the mail addresses that want its kind.
+func TestMailOnlyToWantingAddresses(t *testing.T) {
+	sink := newSMTPSink(t)
+	ns := notify.Defaults()
+	ns.MinSeverity = "info"
+	ns.MailEnabled, ns.SMTPHost, ns.SMTPPort, ns.SMTPSec, ns.MailFrom, ns.MailTo = true, "127.0.0.1", sink.port, "none", "backup@example.org", "chef@firma.de, technik@firma.de"
+	ns.Channels = map[string]notify.ChannelPrefs{
+		notify.MailKey("chef@firma.de"):    {Levels: map[string]string{"updates": "off"}},
+		notify.MailKey("technik@firma.de"): {Levels: map[string]string{"backups": "off"}},
+	}
+	ctx := context.Background()
+	if err := notify.Send(ctx, ns, notify.Message{Category: "backups", Severity: "info", Title: "Sicherung"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := notify.Send(ctx, ns, notify.Message{Category: "updates", Severity: "warning", Title: "Update"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := notify.Send(ctx, ns, notify.Message{Category: "disks", Severity: "info", Title: "Platte"}); err != nil {
+		t.Fatal(err)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	var got []string
+	for _, m := range sink.mails {
+		got = append(got, strings.Join(m.to, "+"))
+	}
+	if strings.Join(got, " ") != "chef@firma.de technik@firma.de chef@firma.de+technik@firma.de" {
+		t.Fatalf("recipients: %v", got)
 	}
 }

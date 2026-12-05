@@ -93,9 +93,12 @@ var rank = map[string]int{"info": 0, "warning": 1, "error": 2, "critical": 2}
 // Send delivers the message to all enabled channels and joins their errors.
 func Send(ctx context.Context, s Settings, m Message) error {
 	var errs []error
-	if s.MailEnabled && s.ChannelWants(ChannelMail, m) {
-		if err := sendMail(s, m); err != nil {
-			errs = append(errs, fmt.Errorf("E-Mail: %w", err))
+	if s.MailEnabled {
+		// each address gets the kinds of messages chosen for it
+		if to := s.MailRecipients(m); len(to) > 0 || len(MailAddresses(s.MailTo)) == 0 {
+			if err := sendMail(s, m, to); err != nil {
+				errs = append(errs, fmt.Errorf("E-Mail: %w", err))
+			}
 		}
 	}
 	if s.HookEnabled && s.ChannelWants(ChannelHook, m) {
@@ -111,17 +114,11 @@ func Send(ctx context.Context, s Settings, m Message) error {
 	return errors.Join(errs...)
 }
 
-func sendMail(s Settings, m Message) error {
-	if s.SMTPHost == "" || s.MailTo == "" || s.MailFrom == "" {
+func sendMail(s Settings, m Message, to []string) error {
+	if s.SMTPHost == "" || len(to) == 0 || s.MailFrom == "" {
 		return errors.New("Server, Absender und Empfänger angeben")
 	}
 	addr := net.JoinHostPort(s.SMTPHost, strconv.Itoa(s.SMTPPort))
-	var to []string
-	for _, t := range strings.Split(s.MailTo, ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			to = append(to, t)
-		}
-	}
 	msg := BuildMail(s, m, to)
 
 	dialer := &net.Dialer{Timeout: 15 * time.Second}

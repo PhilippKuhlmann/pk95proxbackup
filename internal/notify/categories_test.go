@@ -1,6 +1,9 @@
 package notify
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestChannelWants(t *testing.T) {
 	s := Settings{MinSeverity: "warning", Channels: map[string]ChannelPrefs{
@@ -29,5 +32,40 @@ func TestChannelWants(t *testing.T) {
 		if got := s.ChannelWants(c.ch, c.m); got != c.want {
 			t.Errorf("%s %+v: got %v", c.ch, c.m, got)
 		}
+	}
+}
+
+// Each mail address gets the kinds of messages chosen for it; an address without its own choice
+// gets those of the e-mail channel; test messages go to all.
+func TestMailRecipients(t *testing.T) {
+	s := Settings{MinSeverity: "info", MailTo: "Chef@firma.de, technik@firma.de, neu@firma.de", Channels: map[string]ChannelPrefs{
+		ChannelMail:                 {Levels: map[string]string{"report": "off"}},
+		MailKey("chef@firma.de"):    {Levels: map[string]string{"updates": "off", "backups": "all"}},
+		MailKey("technik@firma.de"): {Levels: map[string]string{"backups": "off", "updates": "problems"}},
+	}}
+	for _, c := range []struct {
+		m    Message
+		want string
+	}{
+		{Message{Category: "backups", Severity: "info"}, "Chef@firma.de neu@firma.de"},
+		{Message{Category: "updates", Severity: "info"}, "neu@firma.de"},
+		{Message{Category: "updates", Severity: "critical"}, "technik@firma.de neu@firma.de"},
+		{Message{Category: "report", Severity: "info"}, "Chef@firma.de technik@firma.de"},
+		{Message{Category: "", Severity: "info"}, "Chef@firma.de technik@firma.de neu@firma.de"},
+	} {
+		got := strings.Join(s.MailRecipients(c.m), " ")
+		if got != c.want {
+			t.Errorf("%s/%s: %q, want %q", c.m.Category, c.m.Severity, got, c.want)
+		}
+		if s.ChannelWants(ChannelMail, c.m) != (c.want != "") {
+			t.Errorf("%s/%s: ChannelWants", c.m.Category, c.m.Severity)
+		}
+	}
+	// nobody wants it: the mail channel does not want it either
+	s.Channels[MailKey("neu@firma.de")] = ChannelPrefs{Levels: map[string]string{"disks": "off"}}
+	s.Channels[MailKey("chef@firma.de")] = ChannelPrefs{Levels: map[string]string{"disks": "off"}}
+	s.Channels[MailKey("technik@firma.de")] = ChannelPrefs{Levels: map[string]string{"disks": "off"}}
+	if s.ChannelWants(ChannelMail, Message{Category: "disks", Severity: "critical"}) {
+		t.Fatal("disk message wanted by no address")
 	}
 }

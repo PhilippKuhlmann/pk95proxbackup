@@ -5449,7 +5449,7 @@ NOTIFY_PAGES[""] = async (box) => {
         ${field({ name: "smtp_user", label: "Benutzer", value: n.smtp_user })}
         ${field({ name: "smtp_password", label: "Passwort", type: "password", placeholder: set.has_smtp_password ? "unverändert" : "" })}
         ${field({ name: "mail_from", label: "Absender", value: n.mail_from, placeholder: "backup@example.org" })}
-        ${field({ name: "mail_to", label: "Empfänger", value: n.mail_to, placeholder: "ich@example.org, …", wide: true })}
+        ${field({ type: "html", name: "mail_to_hint", wide: true, html: `<div class="hint">Die Empfänger – und was jeder bekommt – trägst du unter <a href="/benachrichtigungen/auswahl" data-go>Was wohin</a> ein.</div>` })}
         ${field({ name: "mail_links", label: "Knopf „Details ansehen“ in Mails", type: "checkbox", value: n.mail_links, wide: true, hint: "Nur einschalten, wenn die Empfänger sich an der Appliance anmelden können. Kunden ohne Zugang bekommen alles in der Mail: Details, Screenshots und den Bericht als Anhang." })}
       </div></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">Telegram</div></div><div class="form-grid">
@@ -5465,11 +5465,9 @@ NOTIFY_PAGES[""] = async (box) => {
         ${field({ name: "hook_token", label: "Token (optional)", type: "password", placeholder: set.has_hook_token ? "unverändert" : "" })}
         ${field({ name: "hook_url", label: "URL", value: n.hook_url, mono: true, placeholder: "https://ntfy.sh/mein-thema", wide: true })}
       </div></div>
+      <div class="flex"><button class="btn" type="submit">Speichern</button><span class="small muted">Wer welche Meldungen bekommt, stellst du unter <a href="/benachrichtigungen/auswahl" data-go>Was wohin</a> ein.</span></div>
     </div>
     <div class="settings-side">
-      <div class="panel"><div class="panel-head"><div class="panel-title">Was gemeldet wird</div></div>
-        <div class="form-grid">${field({ name: "min_severity", label: "Melden ab", type: "select", value: n.min_severity, options: [["info", "Alles – auch Erfolge und „Platte kann gewechselt werden“"], ["warning", "Nur Warnungen und Fehler"], ["critical", "Nur Fehler"]], wide: true })}</div>
-        <div class="flex mt"><button class="btn" type="submit">Speichern</button></div></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">Testen</div></div>
         <p class="panel-intro">Schickt eine Nachricht über alle eingeschalteten Wege – mit den Angaben im Formular, auch ungespeichert.</p>
         <select data-test-status aria-label="Art der Testnachricht"><option value="ok">Erfolg</option><option value="warning">Warnung</option><option value="error">Fehler</option><option value="usb">USB fertig</option><option value="restoretest">Restore-Test (mit Bildern und Bericht)</option></select>
@@ -5506,33 +5504,99 @@ NOTIFY_PAGES[""] = async (box) => {
   qs("[data-test]", box).onclick = (e) => run(e.currentTarget, async () => { showErrors(nf, null); try { await POST("/api/settings/test?status=" + qs("[data-test-status]", box).value, nv()); toast("Testnachricht verschickt."); } catch (err) { showErrors(nf, err); } });
 };
 
-// Which kind of message goes to which channel, and from which severity on.
+// Which kind of message goes to whom: one row per recipient (each mail address, Telegram, Push)
+// with what it gets; a dialog sets it for one recipient. Each address is stored as
+// "mail:<address>"; until it has its own choice it shows that of the e-mail channel.
 NOTIFY_PAGES.auswahl = async (box) => {
   const set = await GET("/api/settings");
   const n = set.notify, cats = set.categories || [];
-  const chans = [["mail", "E-Mail", n.mail_enabled], ["telegram", "Telegram", n.telegram_enabled], ["hook", "Push", n.hook_enabled]];
-  const prefs = n.channels || {};
+  const prefs = { ...(n.channels || {}) };
+  let addrs = (n.mail_to || "").split(",").map((a) => a.trim()).filter(Boolean);
+  const mailKey = (a) => "mail:" + a.toLowerCase();
+  const recipList = () => [
+    ...addrs.map((a) => ({ key: mailKey(a), kind: "E-Mail", name: a, addr: a, ic: "bell", on: n.mail_enabled })),
+    ...(n.telegram_enabled || n.telegram_chat ? [{ key: "telegram", kind: "Telegram", name: "Telegram", ic: "signal", on: n.telegram_enabled }] : []),
+    ...(n.hook_enabled || n.hook_url ? [{ key: "hook", kind: "Push", name: "Push", ic: "globe", on: n.hook_enabled }] : []),
+  ];
+  let recips = recipList();
   const sevName = { info: "Alles", warning: "Ab Warnung", critical: "Nur Fehler" };
-  const level = (ch, cat) => ((prefs[ch] || {}).levels || {})[cat] || (((prefs[ch] || {}).off || []).includes(cat) ? "off" : "all");
-  const levelSel = (ch, label, c) => `<select data-ch="${ch}" data-cat="${esc(c.key)}" aria-label="${esc(c.label)} per ${esc(label)}">
-    ${[["all", "Alles"], ...(c.key === "report" ? [] : [["problems", "Nur Probleme"]]), ["off", "Aus"]].map(([v, t]) => `<option value="${v}" ${level(ch, c.key) === v ? "selected" : ""}>${t}</option>`).join("")}</select>`;
-  box.innerHTML = `<div class="panel flush"><div class="panel-head"><div><div class="panel-title">Was wohin</div>
-      <div class="muted small">Je Kanal und Art: <b>Alles</b>, <b>Nur Probleme</b> (Warnungen und Fehler – z. B. bei Updates nur, wenn etwas schiefgeht) oder <b>Aus</b> (auch keine Fehler). Die Ereignisse der Appliance zeichnen weiter alles auf.</div></div></div>
-    <div class="table-wrap"><table class="resp notify-matrix"><thead><tr><th>Meldungen</th>${chans.map(([k, l, en]) => `<th class="c"${en ? "" : ' title="Unter Kanäle ausgeschaltet – die Auswahl gilt, sobald er eingeschaltet ist."'}>${esc(l)}</th>`).join("")}</tr></thead><tbody>
-      <tr><td data-l="Stufe"><b>Melden ab</b><div class="t-sub">„Wie Kanäle“ übernimmt die Stufe aus dem Reiter Kanäle – ändert sie sich dort, gilt sie auch hier.</div></td>${chans.map(([k, l]) => `<td data-l="${esc(l)}" class="c"><select data-sev="${k}" aria-label="${esc(l)}: melden ab">
-        <option value="">Wie Kanäle: ${esc(sevName[n.min_severity] || "Alles")}</option>${Object.entries(sevName).map(([v, t]) => `<option value="${v}" ${(prefs[k] || {}).min_severity === v ? "selected" : ""}>${t}</option>`).join("")}</select></td>`).join("")}</tr>
-      ${cats.map((c) => `<tr><td data-l="Meldungen"><b>${esc(c.label)}</b><div class="t-sub">${esc(c.hint)}</div></td>
-        ${chans.map(([k, l]) => `<td data-l="${esc(l)}" class="c">${levelSel(k, l, c)}</td>`).join("")}</tr>`).join("")}
-    </tbody></table></div>
-    <div class="flex" style="padding:12px 16px"><button class="btn" type="button" data-save>Speichern</button><span class="small muted">Testnachrichten gehen immer über alle eingeschalteten Kanäle.</span></div></div>`;
-  qs("[data-save]", box).onclick = (e) => run(e.currentTarget, async () => {
-    const out = {};
-    for (const [k] of chans) {
-      out[k] = { min_severity: qs(`[data-sev="${k}"]`, box).value, levels: Object.fromEntries(qsa(`select[data-ch="${k}"]`, box).map((x) => [x.dataset.cat, x.value])) };
-    }
-    await PUT("/api/settings/channels", { channels: out });
-    toast("Gespeichert.");
-  });
+  const prefsOf = (k) => prefs[k] || (k.startsWith("mail:") ? prefs.mail : null) || {};
+  const level = (k, cat) => (prefsOf(k).levels || {})[cat] || ((prefsOf(k).off || []).includes(cat) ? "off" : "all");
+  const LEVELS = [["all", "Alles"], ["problems", "Nur Probleme"], ["off", "Aus"]];
+  let std = n.min_severity || "warning";
+  const save = async () => { await PUT("/api/settings/channels", { channels: prefs, min_severity: std, mail_to: addrs.join(", ") }); };
+  const STD = [["info", "Alles – auch Erfolge und „Platte kann gewechselt werden“"], ["warning", "Nur Warnungen und Fehler"], ["critical", "Nur Fehler"]];
+
+  const draw = () => {
+    recips = recipList();
+    box.innerHTML = `<div class="panel flush"><div class="panel-head"><div><div class="panel-title">Was wohin</div>
+        <div class="muted small">Wer welche Meldungen bekommt – <b>Alles</b>, <b>Nur Probleme</b> (Warnungen und Fehler) oder <b>Aus</b>. Wie verschickt wird (Mailserver, Telegram-Bot, Push), steht unter <a href="/benachrichtigungen" data-go>Kanäle</a>. Testnachrichten gehen immer an alle.</div></div>
+        <div class="actions"><button class="btn" type="button" data-add-mail>${icon("plus")} E-Mail-Empfänger hinzufügen</button></div></div>
+      ${addrs.length && !n.mail_enabled ? `<div class="flush-pad">${callout("yellow", "E-Mail ist ausgeschaltet", `Die Empfänger bekommen erst etwas, wenn E-Mail unter <a href="/benachrichtigungen" data-go>Kanäle</a> eingerichtet und eingeschaltet ist.`)}</div>` : ""}
+      <div class="flush-pad std-sev"><label class="fl" for="std-sev">Standard für alle Empfänger: melden ab</label>
+        <select id="std-sev" data-std>${STD.map(([v, t]) => `<option value="${v}" ${std === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+        <div class="hint">Gilt für jeden Empfänger, bei dem unter „Bearbeiten“ nichts anderes eingestellt ist.</div></div>
+      <div class="rows">${addrs.length ? "" : `<div class="row muted">Noch kein E-Mail-Empfänger – oben „E-Mail-Empfänger hinzufügen“.</div>`}${recips.map((r) => {
+        const by = (lv) => cats.filter((c) => level(r.key, c.key) === lv).map((c) => c.label);
+        const all = by("all"), prob = by("problems"), off = by("off");
+        const sev = prefsOf(r.key).min_severity;
+        const line = (tone, label, list) => list.length ? `<div class="recip-line"><span class="sdot ${tone}"></span><span><b>${label}:</b> ${list.length === cats.length ? "alle Meldungen" : list.map(esc).join(", ")}</span></div>` : "";
+        return `<div class="row recip ${r.on ? "" : "dim"}"><span class="recip-ic">${icon(r.ic)}</span>
+          <div class="grow"><div class="title"><b class="${r.key.startsWith("mail:") ? "mono" : ""}">${esc(r.name)}</b> <span class="muted small">${r.key.startsWith("mail:") ? "E-Mail · " : ""}${r.on ? `melden ab: ${esc(sev ? sevName[sev] : "wie Standard (" + (sevName[std] || "Alles") + ")")}` : "unter Kanäle ausgeschaltet"}</span></div>
+            ${line("green", "Bekommt", all)}${line("warning", "Nur bei Problemen", prob)}${line("", "Bekommt nicht", off)}</div>
+          <div class="row-actions"><button class="btn gray sm" type="button" data-edit="${esc(r.key)}">${icon("pencil")} Bearbeiten</button>${r.addr ? `<button class="ib red" type="button" title="Empfänger entfernen" aria-label="${esc(r.addr)} entfernen" data-del-mail="${esc(r.addr)}">${icon("trash")}</button>` : ""}</div></div>`;
+      }).join("")}</div></div>`;
+    qsa("[data-edit]", box).forEach((b) => b.onclick = () => edit(recips.find((r) => r.key === b.dataset.edit)));
+    qs("[data-std]", box).onchange = (e) => run(null, async () => { std = e.target.value; await save(); draw(); }, "Gespeichert.");
+    qs("[data-add-mail]", box).onclick = () => formDialog({
+      title: "E-Mail-Empfänger hinzufügen", ic: "plus", button: "Hinzufügen", cls: "",
+      text: "Danach legst du fest, welche Meldungen diese Adresse bekommt.",
+      fields: [{ name: "addr", label: "E-Mail-Adresse", placeholder: "technik@firma.de", wide: true }],
+      submit: async (v) => {
+        const a = v.addr.trim();
+        if (!/^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(a)) throw Object.assign(new Error("Bitte eine E-Mail-Adresse angeben."), { fields: { addr: "Bitte eine E-Mail-Adresse angeben." } });
+        if (addrs.some((x) => x.toLowerCase() === a.toLowerCase())) throw Object.assign(new Error("Diese Adresse ist schon eingetragen."), { fields: { addr: "Schon eingetragen." } });
+        addrs = [...addrs, a];
+        prefs[mailKey(a)] = { min_severity: "", levels: {} };
+        try { await save(); } catch (e) { addrs = addrs.filter((x) => x !== a); delete prefs[mailKey(a)]; throw e; }
+        draw();
+        setTimeout(() => edit(recips.find((r) => r.addr === a)), 0);
+      },
+    });
+    qsa("[data-del-mail]", box).forEach((b) => b.onclick = async () => {
+      const a = b.dataset.delMail;
+      if (!(await confirmDialog({ title: `${a} entfernen?`, text: "Diese Adresse bekommt danach keine Meldungen mehr.", button: "Entfernen" }))) return;
+      run(b, async () => { addrs = addrs.filter((x) => x !== a); delete prefs[mailKey(a)]; await save(); draw(); }, "Entfernt.");
+    });
+  };
+
+  const edit = (r) => {
+    const rows = cats.map((c) => `<div class="recip-cat"><div class="grow"><b>${esc(c.label)}</b><div class="t-sub">${esc(c.hint)}</div></div>
+      <div class="seg" role="group" aria-label="${esc(c.label)}">${LEVELS.filter(([v]) => !(c.key === "report" && v === "problems")).map(([v, t]) =>
+        `<button type="button" data-cat="${esc(c.key)}" data-lv="${v}" aria-pressed="${level(r.key, c.key) === v}">${t}</button>`).join("")}</div></div>`).join("");
+    const d = openDialog(`${dlgHead({ ic: r.ic, title: `Was ${esc(r.name)} bekommt`, text: r.on ? "" : "Dieser Kanal ist unter Kanäle ausgeschaltet – die Auswahl gilt, sobald er eingeschaltet ist." })}
+      <div class="dlg-body">
+        <div class="field"><label class="fl" for="recip-sev">Melden ab</label><select id="recip-sev" data-sev>
+          <option value="">Wie Standard (${esc(sevName[std] || "Alles")})</option>${Object.entries(sevName).map(([v, t]) => `<option value="${v}" ${prefsOf(r.key).min_severity === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+        <div class="flex mt" style="gap:6px"><span class="small muted">Alle auf:</span>${LEVELS.map(([v, t]) => `<button class="btn gray sm" type="button" data-allto="${v}">${t}</button>`).join("")}</div>
+        <div class="recip-cats">${rows}</div></div>
+      <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Abbrechen</button><button class="btn" type="button" data-ok>Speichern</button></div>`, "wide");
+    const pick = (b) => qsa(`[data-cat="${CSS.escape(b.dataset.cat)}"]`, d).forEach((x) => x.setAttribute("aria-pressed", x === b));
+    qsa("[data-lv]", d).forEach((b) => b.onclick = () => pick(b));
+    qsa("[data-allto]", d).forEach((b) => b.onclick = () => cats.forEach((c) => {
+      const want = c.key === "report" && b.dataset.allto === "problems" ? "all" : b.dataset.allto;
+      const x = qs(`[data-cat="${CSS.escape(c.key)}"][data-lv="${want}"]`, d);
+      if (x) pick(x);
+    }));
+    qs("[data-ok]", d).onclick = (e) => run(e.currentTarget, async () => {
+      const levels = Object.fromEntries(qsa('[data-lv][aria-pressed="true"]', d).map((x) => [x.dataset.cat, x.dataset.lv]));
+      prefs[r.key] = { min_severity: qs("[data-sev]", d).value, levels };
+      await save();
+      d.close();
+      draw();
+    }, "Gespeichert.");
+  };
+  draw();
 };
 
 NOTIFY_PAGES.monatsbericht = async (box) => {

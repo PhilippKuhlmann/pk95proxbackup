@@ -1,6 +1,9 @@
 package notify
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // Category is a kind of message the user can switch on or off per channel.
 type Category struct {
@@ -60,11 +63,54 @@ func (p ChannelPrefs) Level(cat string) string {
 
 // ChannelWants reports whether a channel gets a message. Messages without category (test
 // messages) always go out; the monthly report ignores the severity.
+// For e-mail it reports whether at least one address gets it (see MailRecipients).
 func (s Settings) ChannelWants(ch string, m Message) bool {
+	if ch == ChannelMail && len(MailAddresses(s.MailTo)) > 0 {
+		return len(s.MailRecipients(m)) > 0
+	}
+	return s.prefsWant(s.Channels[ch], m)
+}
+
+// MailKey is the key of one e-mail address in Settings.Channels: each address can get its own
+// kinds of messages ("mail:chef@example.de"); without one it has those of the e-mail channel.
+func MailKey(addr string) string { return ChannelMail + ":" + strings.ToLower(strings.TrimSpace(addr)) }
+
+// MailAddresses splits a list of addresses ("a@x.de, b@y.de").
+func MailAddresses(list string) []string {
+	var out []string
+	for _, a := range strings.Split(list, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// MailPrefs are the kinds of messages an address gets: its own, else those of the e-mail channel.
+func (s Settings) MailPrefs(addr string) ChannelPrefs {
+	if p, ok := s.Channels[MailKey(addr)]; ok {
+		return p
+	}
+	return s.Channels[ChannelMail]
+}
+
+// MailRecipients lists the addresses that get a message.
+func (s Settings) MailRecipients(m Message) []string {
+	var out []string
+	for _, a := range MailAddresses(s.MailTo) {
+		if s.prefsWant(s.MailPrefs(a), m) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// prefsWant reports whether prefs let a message through. Messages without category (test
+// messages) always go out; the monthly report ignores the severity.
+func (s Settings) prefsWant(p ChannelPrefs, m Message) bool {
 	if m.Category == "" {
 		return true
 	}
-	p := s.Channels[ch]
 	switch p.Level(m.Category) {
 	case LevelOff:
 		return false

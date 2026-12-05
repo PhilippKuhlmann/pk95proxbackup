@@ -259,21 +259,47 @@ func (s *Server) putAccess(w http.ResponseWriter, r *http.Request) {
 	ok(w)
 }
 
-// putChannels stores which messages each channel gets.
+var mailRe = regexp.MustCompile(`^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$`)
+
+// putChannels stores who gets which messages: the mail recipients, the choice per recipient and
+// channel, and the default level.
 func (s *Server) putChannels(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Channels map[string]notify.ChannelPrefs `json:"channels"`
+		Channels    map[string]notify.ChannelPrefs `json:"channels"`
+		MinSeverity string                         `json:"min_severity"` // the default of all recipients ("" keeps it)
+		MailTo      *string                        `json:"mail_to"`      // the mail recipients (nil keeps them)
 	}
 	if !decode(w, r, &req) {
 		return
+	}
+	n := s.C.NotifySettings()
+	if req.MailTo != nil {
+		var list []string
+		seen := map[string]bool{}
+		for _, a := range notify.MailAddresses(*req.MailTo) {
+			if !mailRe.MatchString(a) {
+				fieldErrs(w, map[string]string{"mail_to": "„" + a + "“ ist keine E-Mail-Adresse."})
+				return
+			}
+			if k := strings.ToLower(a); !seen[k] {
+				seen[k] = true
+				list = append(list, a)
+			}
+		}
+		n.MailTo = strings.Join(list, ", ")
 	}
 	known := map[string]bool{}
 	for _, c := range notify.Categories {
 		known[c.Key] = true
 	}
+	// each mail address of the settings can have its own choice ("mail:<address>")
+	addrs := map[string]bool{}
+	for _, a := range notify.MailAddresses(n.MailTo) {
+		addrs[notify.MailKey(a)] = true
+	}
 	out := map[string]notify.ChannelPrefs{}
 	for ch, p := range req.Channels {
-		if ch != notify.ChannelMail && ch != notify.ChannelTelegram && ch != notify.ChannelHook {
+		if ch != notify.ChannelMail && ch != notify.ChannelTelegram && ch != notify.ChannelHook && !addrs[ch] {
 			continue
 		}
 		if p.MinSeverity != "" && p.MinSeverity != "info" && p.MinSeverity != "warning" && p.MinSeverity != "critical" {
@@ -288,8 +314,16 @@ func (s *Server) putChannels(w http.ResponseWriter, r *http.Request) {
 		p.Off, p.Levels = nil, levels
 		out[ch] = p
 	}
-	n := s.C.NotifySettings()
+	// the choice of the e-mail channel stays the start for addresses added later
+	if _, sent := out[notify.ChannelMail]; !sent {
+		if p, had := n.Channels[notify.ChannelMail]; had {
+			out[notify.ChannelMail] = p
+		}
+	}
 	n.Channels = out
+	if req.MinSeverity == "info" || req.MinSeverity == "warning" || req.MinSeverity == "critical" {
+		n.MinSeverity = req.MinSeverity
+	}
 	if err := s.C.St.SetSetting("notify", n); err != nil {
 		fail(w, err)
 		return
@@ -319,7 +353,13 @@ func (s *Server) readNotify(w http.ResponseWriter, r *http.Request) (notify.Sett
 	if n.Channels == nil { // the choice per channel is saved on its own (putChannels)
 		n.Channels = cur.Channels
 	}
+	if strings.TrimSpace(n.MailTo) == "" { // the recipients are set under "Was wohin" (putChannels)
+		n.MailTo = cur.MailTo
+	}
 	errs := map[string]string{}
+	if n.MinSeverity == "" { // set under "Was wohin", not on the channels form
+		n.MinSeverity = cur.MinSeverity
+	}
 	if n.MinSeverity != "info" && n.MinSeverity != "warning" && n.MinSeverity != "critical" {
 		n.MinSeverity = "warning"
 	}
@@ -332,9 +372,6 @@ func (s *Server) readNotify(w http.ResponseWriter, r *http.Request) (notify.Sett
 		}
 		if !strings.Contains(n.MailFrom, "@") {
 			errs["mail_from"] = "Absenderadresse angeben."
-		}
-		if !strings.Contains(n.MailTo, "@") {
-			errs["mail_to"] = "Mindestens einen Empfänger angeben."
 		}
 	}
 	if n.HookEnabled && !strings.HasPrefix(n.HookURL, "http://") && !strings.HasPrefix(n.HookURL, "https://") {

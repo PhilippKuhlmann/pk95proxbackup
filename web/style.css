@@ -138,10 +138,10 @@ a.tile:hover { border-color: var(--c300); box-shadow: var(--shadow-lg); }
 .tile.red .ti { background: #fff1f2; color: #e11d48; }
 .tile.amber .ti { background: #fffbeb; color: #d97706; }
 .tile.blue .ti { background: var(--c50); color: var(--c600); }
-:root[data-theme="dark"] .tile .ti { background: #374151; color: var(--c400); }
+:root[data-theme="dark"] .tile .ti, :root[data-theme="dark"] .recip-ic { background: #374151; color: var(--c400); }
 :root[data-theme="dark"] .tile.green .ti { color: #4ade80; } :root[data-theme="dark"] .tile.red .ti { color: #fb7185; } :root[data-theme="dark"] .tile.amber .ti { color: #fbbf24; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .tile .ti { background: #374151; color: var(--c400); }
+  :root:not([data-theme="light"]) .tile .ti, :root:not([data-theme="light"]) .recip-ic { background: #374151; color: var(--c400); }
   :root:not([data-theme="light"]) .tile.green .ti { color: #4ade80; } :root:not([data-theme="light"]) .tile.red .ti { color: #fb7185; } :root:not([data-theme="light"]) .tile.amber .ti { color: #fbbf24; }
 }
 .tile .tv { font-size: 20px; font-weight: 700; line-height: 1.1; color: var(--brand); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
@@ -813,8 +813,16 @@ input.otp-input::placeholder { letter-spacing: 0.3em; }
 .sys-auto > .icon { color: var(--muted); flex: none; }
 
 /* notifications: which message goes to which channel */
-.notify-matrix th.c, .notify-matrix td.c { text-align: center; width: 230px; }
-.notify-matrix td.c select { width: 100%; min-width: 0; padding-left: 10px; padding-right: 26px; font-size: 13px; }
+/* Was wohin: one row per recipient, a dialog per recipient */
+.std-sev { max-width: 520px; padding-bottom: 16px; }
+.recip { align-items: flex-start; gap: 14px; }
+.recip-ic { width: 32px; height: 32px; border-radius: var(--r); display: grid; place-items: center; background: var(--c50); color: var(--c600); flex: none; }
+.recip .title { overflow-wrap: anywhere; }
+.recip-line { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; font-size: 13px; color: var(--ink-2); }
+.recip-line .sdot { position: relative; top: -1px; }
+.recip-cats { margin-top: 12px; border-top: 1px solid var(--line-soft); }
+.recip-cat { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+@media (max-width: 640px) { .recip-cat { flex-direction: column; align-items: stretch; } }
 
 /* Overview: backup jobs with their last runs */
 .job-row { display: flex; align-items: center; gap: 10px; }
