@@ -113,3 +113,37 @@ func itemKeys(m map[string]map[string]any) string {
 	sort.Strings(out)
 	return strings.Join(out, ", ")
 }
+
+// "Als Nächstes" on the overview: the next five starts, in order, without housekeeping.
+func TestOverviewNext(t *testing.T) {
+	admin, _ := adminAndCore(t)
+	code, out := admin.do("GET", "/api/overview/next", nil, false)
+	if code != 200 {
+		t.Fatalf("next: %d %v", code, out)
+	}
+	list := out["next"].([]any)
+	if len(list) != 5 {
+		t.Fatalf("want 5 entries, got %d: %v", len(list), list)
+	}
+	allowed := map[string]bool{"backup": true, "copy": true, "usb": true, "restoretest": true, "host": true, "update": true}
+	var last float64
+	backup := false
+	for _, x := range list {
+		n := x.(map[string]any)
+		start := n["start"].(float64)
+		if start < last {
+			t.Errorf("not in order: %v", list)
+		}
+		last = start
+		if !allowed[n["group"].(string)] {
+			t.Errorf("housekeeping listed: %v", n)
+		}
+		if n["title"] == "" || n["link"] == "" {
+			t.Errorf("title or link missing: %v", n)
+		}
+		backup = backup || n["group"] == "backup"
+	}
+	if !backup {
+		t.Errorf("the daily backup job is not among the next five: %v", list)
+	}
+}

@@ -126,6 +126,7 @@ type Core struct {
 	diskRestore diskRestoreRuntime
 	space       spaceRuntime
 	jobRuns     jobRunsRuntime
+	upcoming    upcomingRuntime
 	plan        planRuntime
 	unplug      unplugRuntime
 	usageAt     map[string]time.Time // last usage value written per datastore

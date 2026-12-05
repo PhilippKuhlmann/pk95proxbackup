@@ -1271,3 +1271,10 @@ func (s *Server) overviewJobs(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	writeJSON(w, http.StatusOK, map[string]any{"jobs": s.C.JobCards(ctx)})
 }
+
+// overviewNext lists the next scheduled backups, copies and tests ("Als Nächstes").
+func (s *Server) overviewNext(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, map[string]any{"next": s.C.UpcomingRuns(ctx, time.Now(), 5)})
+}

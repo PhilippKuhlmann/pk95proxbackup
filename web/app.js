@@ -1078,9 +1078,34 @@ function jobRows(cards) {
       <span class="run-strip" aria-label="Letzte Läufe von ${esc(c.title)}">${strip(c.runs)}</span></div>`).join("")}</div></div>`;
 }
 
+// nextWhen: "22:00" with "heute", "morgen" or "Mo., 07.12." beneath, and "in 3 Std." for the title.
+function nextWhen(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const tom = new Date(now); tom.setDate(now.getDate() + 1);
+  const day = d.toDateString() === now.toDateString() ? "heute" : d.toDateString() === tom.toDateString() ? "morgen" : dayShortOf(d);
+  const s = Math.max(0, ts - Date.now() / 1000);
+  const rel = s < 60 ? "gleich" : s < 3600 ? `in ${Math.round(s / 60)} Min.` : s < 86400 ? `in ${Math.round(s / 3600)} Std.` : `in ${Math.round(s / 86400)} ${Math.round(s / 86400) === 1 ? "Tag" : "Tagen"}`;
+  return { hm: hmOf(d), day, rel };
+}
+
+// nextPanel lists the next scheduled backups, copies and tests ("Als Nächstes").
+const NEXT_KIND = { backup: ["Sicherung", "save"], copy: ["Kopie", "copy"], usb: ["USB-Kopie", "copy"], restoretest: ["Restore-Test", "verify"], host: ["Host-Sicherung", "save"], update: ["Updates", "update"] };
+function nextPanel(list) {
+  const head = `<div class="panel-head"><div class="panel-title">Als Nächstes</div><a class="btn gray sm" href="/zeitplan" data-go>${icon("calendar")} Zeitplan</a></div>`;
+  if (!list.length) return `<div class="panel flush">${head}<div class="flush-pad small muted">In den nächsten Tagen ist nichts geplant.</div></div>`;
+  return `<div class="panel flush">${head}<div class="next-list">${list.map((n) => {
+    const [kind, tone] = NEXT_KIND[n.group] || ["", "save"];
+    const w = nextWhen(n.start);
+    return `<a class="next-row" href="${esc(n.link || "/zeitplan")}" data-go title="${esc(n.sub)}">
+      <span class="next-when"><b>${w.hm}</b><span>${esc(w.day)}</span></span>
+      <span class="tl-dot ${tone}" aria-hidden="true"></span>
+      <span class="next-what"><span class="next-title">${esc(n.title)}</span><span class="next-sub">${esc(kind)} · ${esc(w.rel)}${n.duration ? ` · ca. ${esc(fmtSecs(n.duration))}` : ""}</span></span></a>`;
+  }).join("")}</div></div>`;
+}
+
 PAGES["/"] = async (el, token) => {
   const draw = async (fresh) => {
-    const [r, jr, mt] = await Promise.all([GET("/api/overview" + (fresh ? "?fresh=1" : "")), GET("/api/overview/jobs").catch(() => ({ jobs: [] })), GET("/api/maintenance").catch(() => null)]);
+    const [r, jr, mt, nx] = await Promise.all([GET("/api/overview" + (fresh ? "?fresh=1" : "")), GET("/api/overview/jobs").catch(() => ({ jobs: [] })), GET("/api/maintenance").catch(() => null), GET("/api/overview/next").catch(() => null)]);
     if (token !== pageToken) return;
     if (mt) { state.maint = mt; drawMaint(); }
     const ov = r.overview;
@@ -1211,6 +1236,7 @@ PAGES["/"] = async (el, token) => {
           ${jobRows(jr.jobs || [])}
         </div>
         <div class="dash-col">
+          ${nx ? nextPanel(nx.next || []) : ""}
           <div class="panel flush"><div class="panel-head"><div class="panel-title">Wechselplatten</div><a class="btn gray sm" href="/wechselplatten" data-go>Verwalten</a></div>
             ${rots.length ? rots.map((x) => `<div class="rot-sum"><div class="rot-sum-head"><div><b>${esc(x.name)}</b> <span class="muted small">${x.rhythm === "weekly" ? "wöchentlich" : "täglich"}</span></div><div class="small muted">Letzte Kopie <b class="ink-2">${esc(fmtAgo(x.last_copy))}</b></div></div>
               ${rotLine(x)}</div>`).join("") :
