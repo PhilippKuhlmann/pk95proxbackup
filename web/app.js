@@ -1236,12 +1236,12 @@ PAGES["/"] = async (el, token) => {
           ${jobRows(jr.jobs || [])}
         </div>
         <div class="dash-col">
-          ${nx ? nextPanel(nx.next || []) : ""}
           <div class="panel flush"><div class="panel-head"><div class="panel-title">Wechselplatten</div><a class="btn gray sm" href="/wechselplatten" data-go>Verwalten</a></div>
             ${rots.length ? rots.map((x) => `<div class="rot-sum"><div class="rot-sum-head"><div><b>${esc(x.name)}</b> <span class="muted small">${x.rhythm === "weekly" ? "wöchentlich" : "täglich"}</span></div><div class="small muted">Letzte Kopie <b class="ink-2">${esc(fmtAgo(x.last_copy))}</b></div></div>
               ${rotLine(x)}</div>`).join("") :
               `<div class="flush-pad">${empty("Kein Wechselplatten-Satz", "Zwei oder mehr USB-Platten, die täglich oder wöchentlich getauscht werden: eine liegt immer außer Haus.", `<a class="btn sm" href="/wechselplatten" data-go>Einrichten</a>`, "disk")}</div>`}
           </div>
+          ${nx ? nextPanel(nx.next || []) : ""}
         </div>
       </div></div>`;
     qsa("[data-maint-open]", el).forEach((b) => b.onclick = maintDialog);
