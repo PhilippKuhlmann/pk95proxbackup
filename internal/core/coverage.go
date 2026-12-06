@@ -105,8 +105,9 @@ type GuestCoverage struct {
 	Cluster     string      `json:"cluster"`
 	ClusterName string      `json:"cluster_name"`
 	InJob       bool        `json:"in_job"`
-	Backups     []BackupRef `json:"backups"` // readable now (for restoring)
-	Seen        []BackupRef `json:"seen"`    // on USB disks that are not plugged in
+	NoBackup    *NoBackup   `json:"no_backup,omitempty"` // not in a job on purpose (see nobackup.go)
+	Backups     []BackupRef `json:"backups"`             // readable now (for restoring)
+	Seen        []BackupRef `json:"seen"`                // on USB disks that are not plugged in
 	LastBackup  int64       `json:"last_backup"`
 	Chain       Chain       `json:"chain"`
 	Speed       *GuestSpeed `json:"speed,omitempty"` // backup speed (see speed.go)
@@ -305,6 +306,8 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 		}()
 	}
 	out := []GuestCoverage{}
+	marks := c.NoBackups()
+	nbKnown := map[string]bool{}            // clusters that said which guests are in no job
 	jobsOf := map[string][]prox.BackupJob{} // clusters that answered
 	for _, cl := range clusters {
 		wg.Add(1)
@@ -319,23 +322,28 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 				return
 			}
 			nb := map[int]bool{}
-			if nbs, err := pve.NotBackedUp(ctx); err == nil {
-				for _, g := range nbs {
-					nb[g.VMID] = true
-				}
+			nbs, nbErr := pve.NotBackedUp(ctx)
+			for _, g := range nbs {
+				nb[g.VMID] = true
 			}
 			jobs, _ := pve.BackupJobs(ctx)
 			mu.Lock()
 			jobsOf[cl.ID] = jobs
+			nbKnown[cl.ID] = nbErr == nil
 			for _, g := range list {
 				if g.Template == 0 && !isTestGuest(g.Tags) {
-					out = append(out, GuestCoverage{Guest: g, Cluster: cl.ID, ClusterName: cl.Name, InJob: !nb[g.VMID]})
+					gc := GuestCoverage{Guest: g, Cluster: cl.ID, ClusterName: cl.Name, InJob: !nb[g.VMID]}
+					if !gc.InJob {
+						gc.NoBackup = noBackupOf(marks, cl.ID, g)
+					}
+					out = append(out, gc)
 				}
 			}
 			mu.Unlock()
 		}()
 	}
 	wg.Wait()
+	c.pruneNoBackup(out, nbKnown, marks)
 
 	plans, _ := c.RestoreTestPlans()
 	runs := c.RestoreTestRuns()
@@ -436,7 +444,10 @@ func (c *Core) chainOf(g *GuestCoverage, refs map[string][]BackupRef, rots []Rot
 	default:
 		ch.Backup = Link{State: "bad", Note: "noch nie gesichert"}
 	}
-	if !g.InJob {
+	switch {
+	case g.NoBackup != nil:
+		ch.Backup.State, ch.Backup.Note = "none", "bewusst nicht gesichert"
+	case !g.InJob:
 		ch.Backup.State, ch.Backup.Note = "bad", "in keinem Sicherungsjob"
 	}
 
@@ -542,6 +553,10 @@ func (c *Core) chainOf(g *GuestCoverage, refs map[string][]BackupRef, rots []Rot
 	ch.State = "ok"
 	for _, l := range []Link{ch.Backup, ch.Copy, ch.USB, ch.Test} {
 		ch.State = worse(ch.State, l.State)
+	}
+	if g.NoBackup != nil {
+		ch.Copy, ch.USB = Link{State: "none", Note: "—"}, Link{State: "none", Note: "—"}
+		ch.State = "none"
 	}
 }
 

@@ -37,10 +37,12 @@ type ClusterState struct {
 	Version     string `json:"version,omitempty"`
 	Nodes       int    `json:"nodes"`
 	Guests      int    `json:"guests"`
-	NotBackedUp int    `json:"not_backed_up"`
+	NotBackedUp int    `json:"not_backed_up"`       // in no backup job, without the marked ones
+	NoBackup    int    `json:"no_backup,omitempty"` // marked as not backed up on purpose
 	Jobs        int    `json:"jobs"`
 	// Missing are privileges the API token lacks (it then sees no guests or jobs).
-	Missing []string `json:"missing,omitempty"`
+	Missing []string     `json:"missing,omitempty"`
+	nb      []prox.Guest // in no backup job (see withNoBackup)
 }
 
 // ShareState is the shown state of a share.
@@ -86,7 +88,7 @@ func (c *Core) CachedOverview(ctx context.Context) Overview {
 	if at.IsZero() || time.Since(at) > 2*time.Minute {
 		return c.BuildOverview(ctx)
 	}
-	return ov
+	return c.withNoBackup(ov)
 }
 
 // BuildOverview queries all servers.
@@ -150,7 +152,7 @@ func (c *Core) BuildOverview(ctx context.Context) Overview {
 	c.ovMu.Lock()
 	c.ov, c.ovAt = ov, time.Now()
 	c.ovMu.Unlock()
-	return ov
+	return c.withNoBackup(ov)
 }
 
 func (c *Core) serverState(ctx context.Context, s PBSServer) (ServerState, []TaskInfo) {
@@ -203,7 +205,7 @@ func (c *Core) clusterState(ctx context.Context, cl PVECluster) (ClusterState, [
 		}
 	}
 	if g, err := pve.NotBackedUp(ctx); err == nil {
-		st.NotBackedUp = len(g)
+		st.NotBackedUp, st.nb = len(g), g
 	}
 	if j, err := pve.BackupJobs(ctx); err == nil {
 		st.Jobs = len(j)

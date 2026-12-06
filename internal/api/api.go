@@ -242,6 +242,7 @@ func (s *Server) routes() {
 	a("GET /api/rto", s.getRTO)
 	a("PUT /api/rto", s.putRTO)
 	a("PUT /api/rto/guests/{cluster}/{vmid}", s.putRTOGuest)
+	a("PUT /api/guests/nobackup/{cluster}/{vmid}", s.putNoBackup)
 	a("POST /api/guests/backup", s.backupGuest)
 	a("GET /api/guests/snapshots", s.guestSnapshots)
 	a("GET /api/guests/backups", s.guestBackups)

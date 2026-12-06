@@ -1124,6 +1124,7 @@ PAGES["/"] = async (el, token) => {
     const stores = servers.flatMap((s) => (s.datastores || []).map((d) => ({ ...d, server: s.name, serverId: s.id })));
     const guests = clusters.reduce((a, c) => a + (c.guests || 0), 0);
     const notBacked = clusters.reduce((a, c) => a + (c.not_backed_up || 0), 0);
+    const skipped = clusters.reduce((a, c) => a + (c.no_backup || 0), 0); // not backed up on purpose
     const day = Date.now() / 1000 - 86400;
     const failed = tasks.filter((t) => t.endtime && t.endtime > day && t.status && t.status !== "OK" && !t.status.startsWith("WARNINGS") && !t.harmless);
     const backups24 = tasks.filter((t) => t.type === "vzdump" && t.endtime > day);
@@ -1236,7 +1237,7 @@ PAGES["/"] = async (el, token) => {
       `<div class="tiles six">
         ${tile(!servers.length ? "amber" : servers.some((s) => !s.online) ? "red" : "green", "/backup-server", "server", `${servers.filter((s) => s.online).length}<small>/${servers.length}</small>`, "Backup-Server online", servers.some((s) => !s.online) ? "nicht alle erreichbar" : "alle erreichbar")}
         ${tile(storeTone, "/datastores", "database", stores.length, "Datastores", fill ? `höchstens ${Math.round(fill * 100)} % belegt` : "")}
-        ${tile(notBacked ? "amber" : "green", notBacked ? "/sicherungen?ohnejob=1" : "/sicherungen", "archive", `${guests - notBacked}<small>/${guests}</small>`, "VMs & CTs im Job", notBacked ? `${notBacked} ohne Job` : "alle erfasst")}
+        ${tile(notBacked ? "amber" : "green", notBacked ? "/sicherungen?ohnejob=1" : "/sicherungen", "archive", `${guests - notBacked - skipped}<small>/${guests - skipped}</small>`, "VMs & CTs im Job", notBacked ? `${notBacked} ohne Job` : skipped ? `${skipped} ausgenommen` : "alle erfasst")}
         ${tile(backups24.length ? "green" : "amber", "/aufgaben?filter=sicherungen", "check", backups24.length, "Sicherungsläufe", "letzte 24 Std.")}
         ${tile(failed.length ? "red" : "green", failed.length ? "/aufgaben?filter=fehler" : "/aufgaben", "warn", failed.length, "Fehler", "letzte 24 Std.")}
         ${tile(rotTone, "/wechselplatten", "disk", disksIn, "USB-Platten", rots.length ? "angesteckt" : "kein Satz eingerichtet")}
@@ -3408,16 +3409,31 @@ PAGES["/sicherungen"] = async (el, token) => {
       submit: async (v) => { applyRto(await PUT(`/api/rto/guests/${enc(g.cluster)}/${g.vmid}`, { minutes: v.minutes === "" ? null : Number(v.minutes) })); toast("Ziel-Zeit gespeichert."); },
     });
   };
+  // A guest in no backup job can be marked as not backed up on purpose: it is then not reported.
+  const noBackupCell = (g) => {
+    if (g.no_backup) {
+      const nb = g.no_backup;
+      return `<div class="t-sub">${nb.note ? `„${esc(nb.note)}“ – ` : ""}${nb.by ? esc(nb.by) + ", " : ""}${fmtAgo(nb.at)}${can("admin") ? ` <button class="link-btn small" type="button" data-nobackup-off="${g.cluster}|${g.vmid}">aufheben</button>` : ""}</div>`;
+    }
+    return !g.in_job && can("admin") ? `<div class="t-sub"><button class="link-btn small" type="button" data-nobackup="${g.cluster}|${g.vmid}">Nicht sichern …</button></div>` : "";
+  };
+  const noBackupDialog = (g) => formDialog({
+    title: `${g.vmid} ${g.name} nicht sichern?`, ic: "archive", button: "Nicht sichern",
+    text: `Für Gäste, die keine Sicherung brauchen – etwa ein Testsystem. ${guestKind(g.type) === "CT" ? "Der Container" : "Die VM"} zählt dann nicht mehr als „in keinem Sicherungsjob“, und die Übersicht meldet ${guestKind(g.type) === "CT" ? "ihn" : "sie"} nicht. Kommt ${guestKind(g.type) === "CT" ? "er" : "sie"} in einen Sicherungsjob, wird gelöscht oder umbenannt, fällt die Markierung weg.`,
+    fields: [{ name: "note", label: "Grund", placeholder: "z. B. Testsystem, wird bei Bedarf neu aufgesetzt", value: "", wide: true, hint: "Freiwillig. Steht in der Liste und im Notfallhandbuch." }],
+    submit: async (v) => { await PUT(`/api/guests/nobackup/${enc(g.cluster)}/${g.vmid}`, { on: true, note: v.note }); toast(`${g.vmid} ${g.name} wird nicht mehr gemeldet.`); await load(); },
+  });
   const draw = () => {
     if (token !== pageToken || !data) return;
     const list = data.guests.filter((g) => {
       if (filter && !`${g.vmid} ${g.name} ${g.node} ${g.cluster_name}`.toLowerCase().includes(filter)) return false;
       if (onlyNoJob && g.in_job) return false;
-      if (onlyIssues) return g.chain.state !== "ok";
+      if (onlyIssues) return g.chain.state !== "ok" && !g.no_backup;
       return true;
     });
-    const cnt = (st) => data.guests.filter((g) => g.chain.state === st).length;
-    const summary = data.guests.length ? `<div class="chain-summary"><span><span class="chain-dot green"></span> ${cnt("ok")} vollständig</span><span><span class="chain-dot amber"></span> ${cnt("warn")} bald fällig</span><span><span class="chain-dot rose"></span> ${cnt("bad")} mit Lücke</span>
+    const cnt = (st) => data.guests.filter((g) => g.chain.state === st && !g.no_backup).length;
+    const skipped = data.guests.filter((g) => g.no_backup).length;
+    const summary = data.guests.length ? `<div class="chain-summary"><span><span class="chain-dot green"></span> ${cnt("ok")} vollständig</span><span><span class="chain-dot amber"></span> ${cnt("warn")} bald fällig</span><span><span class="chain-dot rose"></span> ${cnt("bad")} mit Lücke</span>${skipped ? `<span><span class="chain-dot"></span> ${skipped} bewusst nicht gesichert</span>` : ""}
       <span class="muted small">Kette: Sicherung → Kopie außer Haus (zweiter Server oder Cloud) → USB-Platte → Restore-Test. Grau = für diesen Gast nicht vorgesehen.</span></div>` : "";
     const withRto = data.guests.filter((g) => g.rto);
     const over = withRto.filter((g) => g.rto.over).length, assumed = withRto.filter((g) => g.rto.basis === "assumed").length;
@@ -3432,7 +3448,7 @@ PAGES["/sicherungen"] = async (el, token) => {
     }).join("") + summary + rtoSummary + (list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Gast</th><th>Sicherung</th><th>Außer Haus</th><th>USB-Platte</th><th>Restore-Test</th><th>Tempo</th><th></th></tr></thead><tbody>
       ${list.map((g) => { const where = [...g.backups, ...g.seen].map((b) => `${b.server_name} / ${b.store}: ${b.count} ${b.count === 1 ? "Stand" : "Stände"}${b.seen ? " (Platte zuletzt gelesen " + fmtAgo(b.seen) + ")" : ""}`).join("\n"); return `<tr>
         <td data-l="Gast"><div class="t-main"><span class="tag mono">${guestKind(g.type)}</span> ${g.vmid} ${esc(g.name)}</div><div class="t-sub">${g.status === "running" ? '<span class="dot green"></span> läuft' : '<span class="dot"></span> ' + esc(g.status)} · ${esc(g.node)}${state.clusters.length > 1 ? " · " + esc(g.cluster_name) : ""}</div></td>
-        <td data-l="Sicherung"${where ? ` title="${esc(where)}"` : ""}>${chainCell(g.chain.backup, "Sicherung")}</td>
+        <td data-l="Sicherung"${where ? ` title="${esc(where)}"` : ""}>${chainCell(g.chain.backup, "Sicherung")}${noBackupCell(g)}</td>
         <td data-l="Außer Haus">${chainCell(g.chain.copy, "Kopie außer Haus (zweiter Server oder Cloud)")}</td>
         <td data-l="USB-Platte">${chainCell(g.chain.usb, "USB-Platte")}</td>
         <td data-l="Restore-Test">${chainCell(g.chain.test, "Restore-Test")}${rtoCell(g)}</td>
@@ -3445,6 +3461,11 @@ PAGES["/sicherungen"] = async (el, token) => {
     qsa("[data-backup]", el).forEach((b) => b.onclick = () => backupNow(find(b.dataset.backup)));
     qsa("[data-restore]", el).forEach((b) => b.onclick = () => { const g = find(b.dataset.restore); go(`/wiederherstellen?cluster=${enc(g.cluster)}&vmid=${g.vmid}`); });
     qsa("[data-rto]", el).forEach((b) => b.onclick = () => rtoGuestDialog(find(b.dataset.rto)));
+    qsa("[data-nobackup]", el).forEach((b) => b.onclick = () => noBackupDialog(find(b.dataset.nobackup)));
+    qsa("[data-nobackup-off]", el).forEach((b) => b.onclick = () => {
+      const g = find(b.dataset.nobackupOff);
+      run(b, async () => { await PUT(`/api/guests/nobackup/${enc(g.cluster)}/${g.vmid}`, { on: false }); toast(`${g.vmid} ${g.name} wird wieder gemeldet.`); await load(); });
+    });
     const def = qs("[data-rto-default]", el);
     if (def) def.onclick = rtoDefaultDialog;
     qsa("[data-ack]", el).forEach((b) => b.onclick = async () => {

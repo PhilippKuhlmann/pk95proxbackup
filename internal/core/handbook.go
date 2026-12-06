@@ -134,6 +134,7 @@ type HBGuest struct {
 	LastTest int64    `json:"last_test"`
 	Restore  string   `json:"restore,omitempty"` // estimated recovery time (see rto.go)
 	InJob    bool     `json:"in_job"`
+	NoBackup bool     `json:"no_backup,omitempty"` // not in a job on purpose
 }
 
 // HBRotation is a set of rotation disks.
@@ -435,7 +436,7 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 			continue
 		}
 		hg := HBGuest{ID: g.VMID, Name: g.Name, Type: map[bool]string{true: "CT", false: "VM"}[g.Type == "lxc"], Node: g.Node, Cluster: g.ClusterName,
-			Fixed: []string{}, USB: []string{}, Archive: []string{}, Last: g.LastBackup, LastTest: g.Chain.Test.Last, InJob: g.InJob}
+			Fixed: []string{}, USB: []string{}, Archive: []string{}, Last: g.LastBackup, LastTest: g.Chain.Test.Last, InJob: g.InJob, NoBackup: g.NoBackup != nil}
 		if g.RTO != nil {
 			hg.Restore = "ca. " + rtoText(g.RTO.Total())
 		}
