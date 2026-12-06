@@ -3,12 +3,14 @@ package core_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"pk95proxbackup/internal/core"
 	"pk95proxbackup/internal/fake"
+	"pk95proxbackup/internal/prox"
 )
 
 func TestHandbook(t *testing.T) {
@@ -150,5 +152,18 @@ func TestHandbookDetailsAndNoBackup(t *testing.T) {
 	if h.Status.State != "changed" || !strings.Contains(d, "Wo liegt welcher Server: neu „VM 112 test-win11: bewusst nicht gesichert – Testsystem“") ||
 		!strings.Contains(d, "Wo liegt welcher Server: nicht mehr „VM 112 test-win11: ") {
 		t.Fatalf("details: %+v", h.Status)
+	}
+}
+
+// Proxmox VE lists its storages in any order: the handbook sorts them, else every reading
+// would look like a change.
+func TestHandbookStorageOrder(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	fake.Current.PVE.AddStorage(prox.Storage{Storage: "aaa-erste", Type: "pbs", Server: "10.0.0.9", Datastore: "x"})
+	h := c.BuildHandbook(ctx)
+	st := h.Clusters[0].Storages
+	if len(st) < 2 || st[0].Name != "aaa-erste" || !slices.IsSortedFunc(st, func(a, b core.HBStorage) int { return strings.Compare(a.Name, b.Name) }) {
+		t.Fatalf("storages: %+v", st)
 	}
 }

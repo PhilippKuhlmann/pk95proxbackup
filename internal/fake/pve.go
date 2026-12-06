@@ -2,6 +2,7 @@ package fake
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -349,7 +350,10 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		data(w, strconv.Itoa(max))
 	case path == "/storage" && m == "GET":
-		data(w, p.storages)
+		// like Proxmox VE (a Perl hash): any order
+		out := slices.Clone(p.storages)
+		rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
+		data(w, out)
 	case path == "/storage" && m == "POST":
 		for _, s := range p.storages {
 			if s.Storage == f.Get("storage") {

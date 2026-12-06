@@ -433,6 +433,8 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 					hc.Storages = append(hc.Storages, hs)
 				}
 			}
+			// Proxmox VE lists storages in a different order each time
+			sort.Slice(hc.Storages, func(a, b int) bool { return hc.Storages[a].Name < hc.Storages[b].Name })
 			h.Clusters[i] = hc
 		}()
 	}
@@ -494,6 +496,7 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 		}
 		sort.Strings(hg.Fixed)
 		sort.Strings(hg.USB)
+		sort.Strings(hg.Archive)
 		if hg.NoBackup != nil {
 			h.NoBackup = append(h.NoBackup, hg)
 		} else {
