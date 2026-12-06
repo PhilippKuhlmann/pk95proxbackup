@@ -2768,7 +2768,7 @@ function planCallout(x) {
     `${x.plan_next ? "Danach: " + esc(x.plan_next) : ""}${last}${x.check_plan ? " · Eine falsche Platte wird gemeldet." : ""}`, "", "mb16");
 }
 
-const WEEK_OPTS = [["", "jede Woche"], ["1", "1. im Monat"], ["2", "2. im Monat"], ["3", "3. im Monat"], ["4", "4. im Monat"], ["5", "5. im Monat"], ["odd", "ungerade KW"], ["even", "gerade KW"]];
+const WEEK_OPTS = [["", "jede Woche"], ["1", "1. im Monat"], ["2", "2. im Monat"], ["3", "3. im Monat"], ["4", "4. im Monat"], ["5", "5. im Monat"], ["odd", "ungerade KW"], ["even", "gerade KW"], ["a", "abwechselnd A"], ["b", "abwechselnd B"]];
 
 // planForm assigns the disks of a set to weekdays.
 function planForm(x, done) {
@@ -2779,10 +2779,11 @@ function planForm(x, done) {
   const n = x.disks.length;
   formDialog({
     title: `Wechselplan für ${x.name}`, ic: "calendar", button: "Speichern", cls: "xwide",
-    text: "Welche Platte an welchem Tag dran ist. Maßgeblich ist der Tag, an dem kopiert wird. Für mehrere Platten am selben Wochentag (z. B. Freitag 1–5) die Woche wählen: „1. im Monat“ ist der erste Freitag des Monats.",
+    text: "Welche Platte an welchem Tag dran ist. Maßgeblich ist der Tag, an dem kopiert wird. Für mehrere Platten am selben Wochentag (z. B. Freitag 1–5) die Woche wählen: „1. im Monat“ ist der erste Freitag des Monats. Zwei Platten, die sich jeden Tag abwechseln, bekommen dieselben Tage und „abwechselnd A“ bzw. „B“.",
     fields: [
       { type: "html", name: "plan", wide: true, html: `<div class="flex" style="margin-bottom:10px"><span class="small muted">Vorlage:</span>
           <button class="btn gray sm" type="button" data-tpl="row">Der Reihe nach Mo–Fr</button>
+          ${n >= 2 ? `<button class="btn gray sm" type="button" data-tpl="alt">2 Platten abwechselnd</button>` : ""}
           ${n >= 5 ? `<button class="btn gray sm" type="button" data-tpl="fri">Mo–Do + ${n - 4} ${n - 4 === 1 ? "Freitag" : "Freitage"}</button>` : ""}
           <button class="btn gray sm" type="button" data-tpl="none">Leeren</button></div>
         <div class="table-wrap"><table class="plan-table"><thead><tr><th>Platte</th><th>Wochentage</th><th>Woche</th></tr></thead><tbody>${x.disks.map(row).join("")}</tbody></table></div>
@@ -2802,6 +2803,7 @@ function planForm(x, done) {
         rows.forEach((tr, i) => {
           if (t === "none") return setRow(tr, [], "");
           if (t === "row") return setRow(tr, i < 5 ? [i + 1] : [], "", i < 5 ? DAY_LONG[i] : "");
+          if (t === "alt") return setRow(tr, i < 2 ? [1, 2, 3, 4, 5] : [], i < 2 ? "ab"[i] : "");
           if (i < 4) return setRow(tr, [i + 1], "", DAY_LONG[i]);
           const k = i - 3;
           setRow(tr, k <= 5 ? [5] : [], k <= 5 ? String(k) : "", k <= 5 ? "Freitag " + k : "");
@@ -2827,7 +2829,7 @@ function rotationForm(x, done) {
     title: edit ? `${x.name} bearbeiten` : "Wechselplatten-Satz anlegen", ic: "disk",
     fields: [
       { name: "name", label: "Name", value: x.name, required: true, placeholder: "USB täglich", wide: true },
-      { name: "mode", type: "radio", label: "Was kommt auf die Platten?", value: x.mode || "", options: [["", "Kopie der Sicherungen", "Proxmox VE sichert auf einen Datastore, die Platte bekommt eine Kopie davon"], ["direct", "Direkt auf die Platte", "Proxmox VE sichert direkt auf die angesteckte Platte – ohne Datastore dazwischen. Für kleine Umgebungen mit ein, zwei Servern."]],
+      { name: "mode", type: "radio", label: "Was kommt auf die Platten?", value: x.mode || "", options: [["", "Kopie der Sicherungen"], ["direct", "Direkt auf die Platte"]],
         hint: hasDisks ? "Umstellen geht jederzeit: Die Sicherungen auf den Platten bleiben erhalten und gehören danach dem neuen Schreiber." : "" },
       { type: "html", name: "direct_note", wide: true, html: callout("yellow", "Jede Sicherung liegt nur auf ihrer Platte", "Es gibt keine zweite Kopie auf dem Backup-Server. Geht eine Platte kaputt oder verloren, fehlen ihre Stände – mit zwei oder mehr Platten im Wechsel bleibt immer die andere. Steckt zur Sicherungszeit keine Platte, fällt die Sicherung aus; die Appliance warnt drei Stunden vorher.", "", "flat") },
       { name: "cluster", label: "Wer sichert", type: "select", value: x.cluster, options: state.clusters.map((c) => [c.id, c.name]), hint: "Proxmox VE, das direkt auf die Platten sichert." },
@@ -2835,7 +2837,7 @@ function rotationForm(x, done) {
       { name: "server_id", label: "Platten stecken an", type: "select", value: x.server_id, options: state.servers.map((s) => [s.id, s.name]), hint: "Backup-Server, an dem die USB-Platten angesteckt werden." },
       { name: "source_server", label: "Sicherungen kommen von", type: "select", value: x.source_server, options: state.servers.map((s) => [s.id, s.name]) },
       { name: "source_store", label: "Datastore mit den Sicherungen", type: "select", options: [["", "Lade …"]] },
-      { name: "rhythm", type: "radio", label: "Wechsel", value: x.rhythm, options: [["daily", "Täglich", "Jeden Tag eine andere Platte (z. B. Mo–Fr)"], ["weekly", "Wöchentlich", "Eine Platte pro Woche"]] },
+      { name: "rhythm", type: "radio", label: "Wechsel", value: x.rhythm, options: [["daily", "Täglich"], ["weekly", "Wöchentlich"]] },
       { name: "swap_day", label: "Wechseltag", type: "select", value: x.swap_day || 5, options: dayOptions() },
       { name: "time", label: "Täglich kopieren um", type: "time", value: x.time, hint: "Kopiert auf die Platte, die zu dieser Zeit steckt. Wird später angesteckt, wartet sie auf den nächsten Termin. Leer = nur beim Anstecken kopieren." },
       { name: "run_on_mount", label: "Beim Anstecken sofort kopieren", type: "checkbox", value: x.run_on_mount, wide: true },

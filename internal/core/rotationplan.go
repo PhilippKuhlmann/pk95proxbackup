@@ -12,12 +12,13 @@ import (
 )
 
 // Swap plan: each disk of a set can be assigned to weekdays, optionally only in certain weeks
-// (the n-th of that weekday in the month, or odd/even calendar weeks). A common scheme is one
-// disk each for Monday to Thursday and five Friday disks, one for each Friday of the month.
+// (the n-th of that weekday in the month, or odd/even calendar weeks), or two disks taking
+// turns day by day (a/b). A common scheme is one disk each for Monday to Thursday and five
+// Friday disks, one for each Friday of the month.
 // With CheckPlan set, the appliance reports a wrong disk.
 
 // PlanWeeks are the allowed values of RotDisk.Week.
-var PlanWeeks = map[string]string{"": "jede Woche", "1": "1.", "2": "2.", "3": "3.", "4": "4.", "5": "5.", "odd": "ungerade KW", "even": "gerade KW"}
+var PlanWeeks = map[string]string{"": "jede Woche", "1": "1.", "2": "2.", "3": "3.", "4": "4.", "5": "5.", "odd": "ungerade KW", "even": "gerade KW", "a": "abwechselnd A", "b": "abwechselnd B"}
 
 // HasPlan reports whether any disk of the set is assigned to days.
 func (r Rotation) HasPlan() bool {
@@ -55,9 +56,18 @@ func (d RotDisk) PlannedOn(t time.Time) bool {
 	case "odd", "even":
 		_, w := t.ISOWeek()
 		return (w%2 == 1) == (d.Week == "odd")
+	case "a", "b":
+		return (dayNumber(t)%2 == 0) == (d.Week == "a")
 	}
 	n, err := strconv.Atoi(d.Week)
 	return err == nil && (t.Day()-1)/7+1 == n
+}
+
+// dayNumber counts the calendar days since 1 January 1970. Two disks taking turns by its
+// parity alternate every day – across month ends and, for Monday to Friday, across the
+// weekend too (Friday to Monday are three days).
+func dayNumber(t time.Time) int64 {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC).Unix() / 86400
 }
 
 // PlannedDisks returns the disks planned for the day of t.
@@ -93,6 +103,8 @@ func (d RotDisk) PlanText() string {
 		return days + " in ungeraden Kalenderwochen"
 	case "even":
 		return days + " in geraden Kalenderwochen"
+	case "a", "b":
+		return days + ", abwechselnd (" + strings.ToUpper(d.Week) + ")"
 	}
 	return d.Week + ". " + days + " im Monat"
 }

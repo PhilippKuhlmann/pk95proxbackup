@@ -101,3 +101,52 @@ func TestPlanReportsWrongDisk(t *testing.T) {
 		t.Fatal("reported although the check is off")
 	}
 }
+
+// Two disks taking turns day by day: Monday to Friday, across the weekend and month ends.
+func TestPlanAlternating(t *testing.T) {
+	r := core.Rotation{ID: "r2", Name: "USB", Disks: []core.RotDisk{
+		{Key: "a", Label: "A", Days: []int{1, 2, 3, 4, 5}, Week: "a"},
+		{Key: "b", Label: "B", Days: []int{1, 2, 3, 4, 5}, Week: "b"},
+	}}
+	if msg := r.ValidatePlan(); msg != "" {
+		t.Fatal(msg)
+	}
+	prev := ""
+	day := time.Date(2026, 1, 1, 10, 0, 0, 0, time.Local)
+	for i := 0; i < 800; i++ {
+		d := day.AddDate(0, 0, i)
+		p := r.PlannedDisks(d)
+		if wd := d.Weekday(); wd == time.Saturday || wd == time.Sunday {
+			if len(p) != 0 {
+				t.Fatalf("%s: planned on the weekend", d.Format("02.01.2006"))
+			}
+			continue
+		}
+		if len(p) != 1 {
+			t.Fatalf("%s: %d disks planned", d.Format("02.01.2006"), len(p))
+		}
+		if p[0].Label == prev {
+			t.Fatalf("%s: %s two working days in a row", d.Format("02.01.2006"), prev)
+		}
+		prev = p[0].Label
+	}
+	if got := r.Disks[1].PlanText(); got != "Montag bis Freitag, abwechselnd (B)" {
+		t.Errorf("plan text %q", got)
+	}
+	// Every day of the week: still one after the other.
+	r.Disks[0].Days, r.Disks[1].Days = []int{1, 2, 3, 4, 5, 6, 7}, []int{1, 2, 3, 4, 5, 6, 7}
+	prev = ""
+	for i := 0; i < 400; i++ {
+		d := day.AddDate(0, 0, i)
+		p := r.PlannedDisks(d)
+		if len(p) != 1 || p[0].Label == prev {
+			t.Fatalf("%s: %v after %s", d.Format("02.01.2006"), p, prev)
+		}
+		prev = p[0].Label
+	}
+	// Both on the same turn is refused.
+	r.Disks[1].Week = "a"
+	if msg := r.ValidatePlan(); msg == "" {
+		t.Fatal("two disks on the same turn taken")
+	}
+}
