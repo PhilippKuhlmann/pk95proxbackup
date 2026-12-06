@@ -353,19 +353,21 @@ func (r MonthlyReport) verdict() (string, string) {
 	return "ok", "Alle Sicherungen waren erfolgreich, die Wiederherstellungstests wurden bestanden und die Festplatten sind in Ordnung."
 }
 
-// MonthlySettings: whether and to whom the report goes, and who sends it.
+// MonthlySettings: whether the report goes out, and who sends it. Who gets it is chosen per
+// recipient in the notification settings (category "report").
 type MonthlySettings struct {
 	Enabled  bool   `json:"enabled"`
-	To       string `json:"to"` // mail recipients ("" = those of the notifications)
 	LastSent string `json:"last_sent"`
 	// The IT service the customer gets the report from (instead of "PK95 ProxBackup").
 	Company  string `json:"company"`
 	Contact  string `json:"contact"`  // lines: phone, mail, web
 	Customer string `json:"customer"` // the customer's name, on the report
-	// CustomerOnly sends the report only by mail to To – not to Telegram, push or the
-	// recipients of the notifications; CopyToMe sends those recipients a copy of the mail.
-	CustomerOnly bool `json:"customer_only"`
-	CopyToMe     bool `json:"copy_to_me"`
+	// Older settings had own recipients for the report; moveMonthlyRecipients moves them into
+	// the notification settings. To: mail addresses; CustomerOnly: only to them by mail;
+	// CopyToMe: with CustomerOnly, a copy to the usual recipients.
+	To           string `json:"to,omitempty"`
+	CustomerOnly bool   `json:"customer_only,omitempty"`
+	CopyToMe     bool   `json:"copy_to_me,omitempty"`
 }
 
 // ReportLogo is the logo of the IT service on the reports.
@@ -400,15 +402,105 @@ func (c *Core) Monthly() MonthlySettings {
 
 // SetMonthly stores the settings of the monthly report (the last sent month stays).
 func (c *Core) SetMonthly(n MonthlySettings) error {
-	if n.CustomerOnly && strings.TrimSpace(n.To) == "" {
-		return errors.New("Für den Versand nur an den Kunden dessen Adresse eintragen.")
-	}
 	c.monthlyMu.Lock()
 	defer c.monthlyMu.Unlock()
-	n.LastSent = c.Monthly().LastSent
-	n.To, n.Company, n.Customer = strings.TrimSpace(n.To), strings.TrimSpace(n.Company), strings.TrimSpace(n.Customer)
+	cur := c.Monthly()
+	n.LastSent = cur.LastSent
+	n.To, n.CustomerOnly, n.CopyToMe = cur.To, cur.CustomerOnly, cur.CopyToMe // moved at the start (moveMonthlyRecipients)
+	n.Company, n.Customer = strings.TrimSpace(n.Company), strings.TrimSpace(n.Customer)
 	n.Contact = strings.TrimSpace(n.Contact)
 	return c.St.SetSetting("monthly", n)
+}
+
+// moveMonthlyRecipients moves the own recipients of older monthly report settings into the
+// notification settings, so that everyone gets what they got before: the addresses of the report
+// become mail recipients that get only the report; the usual recipients no longer get it by mail
+// (with "only to the customer" also not by Telegram or push), except with "copy to me".
+func (c *Core) moveMonthlyRecipients() error {
+	c.monthlyMu.Lock()
+	defer c.monthlyMu.Unlock()
+	set := c.Monthly()
+	if set.To == "" && !set.CustomerOnly && !set.CopyToMe {
+		return nil
+	}
+	ns := c.NotifySettings()
+	if set.To != "" {
+		chans := map[string]notify.ChannelPrefs{}
+		for k, p := range ns.Channels {
+			chans[k] = p
+		}
+		withReport := func(p notify.ChannelPrefs, lv string) notify.ChannelPrefs {
+			levels := map[string]string{}
+			for k, v := range p.Levels {
+				levels[k] = v
+			}
+			for _, k := range p.Off {
+				if _, ok := levels[k]; !ok {
+					levels[k] = notify.LevelOff
+				}
+			}
+			levels["report"] = lv
+			p.Levels, p.Off = levels, nil
+			return p
+		}
+		customer := map[string]bool{}
+		for _, a := range notify.MailAddresses(set.To) {
+			customer[notify.MailKey(a)] = true
+		}
+		own := notify.MailAddresses(ns.MailTo)
+		known := map[string]bool{}
+		for _, a := range own {
+			k := notify.MailKey(a)
+			known[k] = true
+			switch {
+			case customer[k]:
+				chans[k] = withReport(ns.MailPrefs(a), notify.LevelAll)
+			case !(set.CustomerOnly && set.CopyToMe):
+				chans[k] = withReport(ns.MailPrefs(a), notify.LevelOff)
+			}
+		}
+		for _, a := range notify.MailAddresses(set.To) {
+			k := notify.MailKey(a)
+			if known[k] {
+				continue
+			}
+			known[k] = true
+			own = append(own, a)
+			levels := map[string]string{}
+			for _, cat := range notify.Categories {
+				levels[cat.Key] = notify.LevelOff
+			}
+			levels["report"] = notify.LevelAll
+			chans[k] = notify.ChannelPrefs{MinSeverity: "info", Levels: levels}
+		}
+		if set.CustomerOnly {
+			chans[notify.ChannelTelegram] = withReport(chans[notify.ChannelTelegram], notify.LevelOff)
+			chans[notify.ChannelHook] = withReport(chans[notify.ChannelHook], notify.LevelOff)
+		}
+		ns.MailTo, ns.Channels = strings.Join(own, ", "), chans
+		if err := c.St.SetSetting("notify", ns); err != nil {
+			return err
+		}
+	}
+	set.To, set.CustomerOnly, set.CopyToMe = "", false, false
+	return c.St.SetSetting("monthly", set)
+}
+
+// MonthlyRecipients lists who gets the monthly report: the mail addresses, Telegram, push.
+func (c *Core) MonthlyRecipients() []string {
+	ns := c.NotifySettings()
+	m := notify.Message{Category: "report", Severity: "info"}
+	var out []string
+	if ns.MailEnabled {
+		out = append(out, ns.MailRecipients(m)...)
+	}
+	if ns.TelegramEnabled && ns.ChannelWants(notify.ChannelTelegram, m) {
+		out = append(out, "Telegram")
+	}
+	if ns.HookEnabled && ns.ChannelWants(notify.ChannelHook, m) {
+		out = append(out, "Push")
+	}
+	return out
 }
 
 // scheduleMonthly sends the report of the month before on the 1st from 07:00. When that fails
@@ -440,55 +532,43 @@ func (c *Core) scheduleMonthly(now time.Time) {
 }
 
 // SendMonthlyReport sends the report of a month: a short summary in the message, the full
-// report as PDF. Normally by mail, Telegram and push like other messages (to other mail
-// recipients if set); "only to the customer" sends one mail to the customer and, if wished, a
-// copy to the usual recipients.
+// report as PDF, to everyone who gets the report under "Was wohin". Each mail address gets a mail
+// of its own (customers do not see the other addresses), and none links to the appliance.
 func (c *Core) SendMonthlyReport(ctx context.Context, month string) error {
-	rep, msg, title, err := c.monthlyMessage(ctx, month)
+	rep, msg, _, err := c.monthlyMessage(ctx, month)
 	if err != nil {
 		return err
 	}
 	d := msg.Details
-	set := c.Monthly()
+	d.Link = ""
+	who := c.MonthlyRecipients()
+	if len(who) == 0 {
+		return errors.New("Niemand bekommt den Monatsbericht: unter Benachrichtigungen → Was wohin bei mindestens einem Empfänger „Monatsbericht“ auf „Alles“ stellen.")
+	}
 	ns := c.NotifySettings()
-	ns.MinSeverity = "info"
-	var to []string
-	if set.CustomerOnly {
-		if !ns.MailEnabled || ns.SMTPHost == "" {
-			return errors.New("E-Mail ist nicht eingerichtet (Benachrichtigungen → E-Mail).")
-		}
-		own := ns.MailTo
-		ns.HookEnabled, ns.TelegramEnabled, ns.MailLinks, ns.Channels = false, false, false, nil
-		d.Link = ""
-		ns.MailTo = set.To
-		if err := notify.Send(ctx, ns, msg); err != nil {
-			return err
-		}
-		to = append(to, set.To)
-		if set.CopyToMe && strings.TrimSpace(own) != "" {
-			ns.MailTo = own
-			cp := msg
-			cp.Title = title + " (Kopie)"
-			if err := notify.Send(ctx, ns, cp); err != nil {
-				return fmt.Errorf("an den Kunden verschickt, die Kopie nicht: %w", err)
+	ns.MinSeverity, ns.MailLinks = "info", false
+	var errs []error
+	if ns.MailEnabled {
+		one := ns
+		one.HookEnabled, one.TelegramEnabled, one.Channels = false, false, nil
+		for _, a := range ns.MailRecipients(msg) {
+			one.MailTo = a
+			if err := notify.Send(ctx, one, msg); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", a, err))
 			}
-			to = append(to, own)
-		}
-	} else {
-		if set.To != "" {
-			ns.MailTo = set.To
-		}
-		if !ns.MailEnabled && !ns.HookEnabled && !ns.TelegramEnabled {
-			return errors.New("Keine Benachrichtigung eingerichtet (E-Mail, Telegram oder Push).")
-		}
-		if err := notify.Send(ctx, ns, msg); err != nil {
-			return err
-		}
-		if ns.MailEnabled {
-			to = append(to, ns.MailTo)
 		}
 	}
-	d.Facts = append(d.Facts, notify.Fact{Label: "Verschickt an", Value: cmp.Or(strings.Join(to, ", "), "Telegram / Push")})
+	if ns.TelegramEnabled || ns.HookEnabled {
+		other := ns
+		other.MailEnabled = false
+		if err := notify.Send(ctx, other, msg); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	d.Facts = append(d.Facts, notify.Fact{Label: "Verschickt an", Value: strings.Join(who, ", ")})
 	if b, err := json.Marshal(d); err == nil {
 		_, _ = c.St.AddEvent(store.Event{Severity: "info", Source: "Monatsbericht", Title: "Monatsbericht " + rep.Title + " versandt", Body: rep.Headline, Details: b})
 	}
@@ -504,7 +584,18 @@ func (c *Core) SendMonthlyTest(ctx context.Context, month, to string) (string, e
 		return "", errors.New("E-Mail ist nicht eingerichtet (Benachrichtigungen → E-Mail).")
 	}
 	if to = strings.TrimSpace(to); to == "" {
-		to = ns.MailTo
+		// the usual recipients: those that get more than the report (not the customer)
+		var staff []string
+		for _, a := range notify.MailAddresses(ns.MailTo) {
+			p := ns.MailPrefs(a)
+			for _, cat := range notify.Categories {
+				if cat.Key != "report" && p.Level(cat.Key) != notify.LevelOff {
+					staff = append(staff, a)
+					break
+				}
+			}
+		}
+		to = strings.Join(staff, ", ")
 	}
 	if to == "" {
 		return "", errors.New("Keine Adresse für den Test – bitte eine eintragen.")

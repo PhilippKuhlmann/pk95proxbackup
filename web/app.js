@@ -48,6 +48,8 @@ const ICONS = {
 "sync": "M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5",
 "bell": "M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0",
 "download": "M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3",
+"upload": "M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5",
+"photo": "M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z",
 "eject": "M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5",
 "restore": "M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3",
 "menu": "M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5",
@@ -4660,7 +4662,7 @@ function mailStrip(c, m) {
     : `<b>von Proxmox VE</b> – die schlichte Proxmox-Mail`;
   const notes = [];
   if (m.appliance && m.pve_sends) notes.push(`${m.pve_sends} ${m.pve_sends === 1 ? "Job meldet" : "Jobs melden"} sich noch selbst und ${m.pve_sends === 1 ? "wird" : "werden"} in Kürze umgestellt.`);
-  if (m.appliance && m.min_severity !== "info") notes.push(`Erfolgreiche Läufe werden nicht gemeldet („Melden ab“ steht auf ${m.min_severity === "critical" ? "Fehler" : "Warnungen"}).`);
+  if (m.appliance && !m.success_mail) notes.push(`Erfolgreiche Läufe bekommt niemand per Mail – unter <a href="/benachrichtigungen/auswahl" data-go>Was wohin</a> steht „Sicherungen“ bei keinem E-Mail-Empfänger auf „Alles“.`);
   if (!m.appliance && !m.appliance_mail) notes.push(`Damit die Appliance übernehmen kann, zuerst unter <a href="/benachrichtigungen" data-go>Benachrichtigungen</a> E-Mail einrichten.`);
   return `<div class="mail-strip"><span class="ms-ic">${icon("bell")}</span><div class="grow"><div>Mails zu diesen Sicherungsjobs ${who}.</div>${notes.map((n) => `<div class="t-sub">${n}</div>`).join("")}</div>
     <div class="flex"><a class="btn gray sm" href="/api/settings/preview?status=ok" target="_blank" rel="noopener">${icon("eye")} So sieht unsere Mail aus</a>
@@ -5564,31 +5566,46 @@ NOTIFY_PAGES.auswahl = async (box) => {
     ...(n.hook_enabled || n.hook_url ? [{ key: "hook", kind: "Push", name: "Push", ic: "globe", on: n.hook_enabled }] : []),
   ];
   let recips = recipList();
-  const sevName = { info: "Alles", warning: "Ab Warnung", critical: "Nur Fehler" };
   const prefsOf = (k) => prefs[k] || (k.startsWith("mail:") ? prefs.mail : null) || {};
-  const level = (k, cat) => (prefsOf(k).levels || {})[cat] || ((prefsOf(k).off || []).includes(cat) ? "off" : "all");
-  const LEVELS = [["all", "Alles"], ["problems", "Nur Probleme"], ["off", "Aus"]];
+  const LEVELS = [["all", "Alles"], ["problems", "Ab Warnung"], ["errors", "Nur Fehler"], ["off", "Aus"]];
+  const LV_RANK = { all: 0, problems: 1, errors: 2, off: 3 };
+  const SEV_LV = { info: "all", warning: "problems", critical: "errors" };
   let std = n.min_severity || "warning";
+  // level is what a recipient really gets of a category. The server applies the level of the
+  // category and the lowest severity (own, else the default) together, the stricter wins; the
+  // dialog saves severity "info" with a level for every category, so there the levels alone decide.
+  // The monthly report ignores the severity.
+  const level = (k, cat) => {
+    const p = prefsOf(k);
+    const own = (p.levels || {})[cat] || ((p.off || []).includes(cat) ? "off" : "all");
+    if (cat === "report") return own === "all" ? "all" : "off";
+    const min = SEV_LV[p.min_severity || std] || "all";
+    return LV_RANK[min] > LV_RANK[own] ? min : own;
+  };
+  const followsStd = (k) => { const p = prefsOf(k); return !p.min_severity && !Object.keys(p.levels || {}).length && !(p.off || []).length; };
   const save = async () => { await PUT("/api/settings/channels", { channels: prefs, min_severity: std, mail_to: addrs.join(", ") }); };
-  const STD = [["info", "Alles – auch Erfolge und „Platte kann gewechselt werden“"], ["warning", "Nur Warnungen und Fehler"], ["critical", "Nur Fehler"]];
+  const STD = [["info", "Alles – auch Erfolge und „Platte kann gewechselt werden“"], ["warning", "Ab Warnung – Warnungen und Fehler, keine Erfolge"], ["critical", "Nur Fehler"]];
 
   const draw = () => {
     recips = recipList();
     box.innerHTML = `<div class="panel flush"><div class="panel-head"><div><div class="panel-title">Was wohin</div>
-        <div class="muted small">Wer welche Meldungen bekommt – <b>Alles</b>, <b>Nur Probleme</b> (Warnungen und Fehler) oder <b>Aus</b>. Wie verschickt wird (Mailserver, Telegram-Bot, Push), steht unter <a href="/benachrichtigungen" data-go>Kanäle</a>. Testnachrichten gehen immer an alle.</div></div>
+        <div class="muted small">Wer welche Meldungen bekommt – je Bereich <b>Alles</b>, <b>Ab Warnung</b> (Warnungen und Fehler), <b>Nur Fehler</b> oder <b>Aus</b>. Wie verschickt wird (Mailserver, Telegram-Bot, Push), steht unter <a href="/benachrichtigungen" data-go>Kanäle</a>. Testnachrichten gehen immer an alle.</div></div>
         <div class="actions"><button class="btn" type="button" data-add-mail>${icon("plus")} E-Mail-Empfänger hinzufügen</button></div></div>
       ${addrs.length && !n.mail_enabled ? `<div class="flush-pad">${callout("yellow", "E-Mail ist ausgeschaltet", `Die Empfänger bekommen erst etwas, wenn E-Mail unter <a href="/benachrichtigungen" data-go>Kanäle</a> eingerichtet und eingeschaltet ist.`)}</div>` : ""}
-      <div class="flush-pad std-sev"><label class="fl" for="std-sev">Standard für alle Empfänger: melden ab</label>
+      <div class="flush-pad std-sev"><label class="fl" for="std-sev">Standard für neue Empfänger</label>
         <select id="std-sev" data-std>${STD.map(([v, t]) => `<option value="${v}" ${std === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
-        <div class="hint">Gilt für jeden Empfänger, bei dem unter „Bearbeiten“ nichts anderes eingestellt ist.</div></div>
+        <div class="hint">Gilt für jeden Empfänger, bei dem unter „Bearbeiten“ noch nichts eingestellt wurde.</div></div>
       <div class="rows">${addrs.length ? "" : `<div class="row muted">Noch kein E-Mail-Empfänger – oben „E-Mail-Empfänger hinzufügen“.</div>`}${recips.map((r) => {
-        const by = (lv) => cats.filter((c) => level(r.key, c.key) === lv).map((c) => c.label);
-        const all = by("all"), prob = by("problems"), off = by("off");
-        const sev = prefsOf(r.key).min_severity;
-        const line = (tone, label, list) => list.length ? `<div class="recip-line"><span class="sdot ${tone}"></span><span><b>${label}:</b> ${list.length === cats.length ? "alle Meldungen" : list.map(esc).join(", ")}</span></div>` : "";
+        const line = ([lv, label]) => {
+          const list = cats.filter((c) => level(r.key, c.key) === lv).map((c) => c.label);
+          if (!list.length) return "";
+          const tone = { all: "green", problems: "warning", errors: "error", off: "" }[lv];
+          return `<div class="recip-line"><span class="sdot ${tone}"></span><span>${list.length === cats.length ? `<b>${label}</b> in allen Bereichen` : `<b>${label}:</b> ${list.map(esc).join(", ")}`}</span></div>`;
+        };
+        const meta = [r.key.startsWith("mail:") ? "E-Mail" : "", !r.on ? "unter Kanäle ausgeschaltet" : followsStd(r.key) ? "wie Standard" : ""].filter(Boolean).join(" · ");
         return `<div class="row recip ${r.on ? "" : "dim"}"><span class="recip-ic">${icon(r.ic)}</span>
-          <div class="grow"><div class="title"><b class="${r.key.startsWith("mail:") ? "mono" : ""}">${esc(r.name)}</b> <span class="muted small">${r.key.startsWith("mail:") ? "E-Mail · " : ""}${r.on ? `melden ab: ${esc(sev ? sevName[sev] : "wie Standard (" + (sevName[std] || "Alles") + ")")}` : "unter Kanäle ausgeschaltet"}</span></div>
-            ${line("green", "Bekommt", all)}${line("warning", "Nur bei Problemen", prob)}${line("", "Bekommt nicht", off)}</div>
+          <div class="grow"><div class="title"><b class="${r.key.startsWith("mail:") ? "mono" : ""}">${esc(r.name)}</b> <span class="muted small">${esc(meta)}</span></div>
+            ${LEVELS.map(line).join("")}</div>
           <div class="row-actions"><button class="btn gray sm" type="button" data-edit="${esc(r.key)}">${icon("pencil")} Bearbeiten</button>${r.addr ? `<button class="ib red" type="button" title="Empfänger entfernen" aria-label="${esc(r.addr)} entfernen" data-del-mail="${esc(r.addr)}">${icon("trash")}</button>` : ""}</div></div>`;
       }).join("")}</div></div>`;
     qsa("[data-edit]", box).forEach((b) => b.onclick = () => edit(recips.find((r) => r.key === b.dataset.edit)));
@@ -5617,25 +5634,23 @@ NOTIFY_PAGES.auswahl = async (box) => {
 
   const edit = (r) => {
     const rows = cats.map((c) => `<div class="recip-cat"><div class="grow"><b>${esc(c.label)}</b><div class="t-sub">${esc(c.hint)}</div></div>
-      <div class="seg" role="group" aria-label="${esc(c.label)}">${LEVELS.filter(([v]) => !(c.key === "report" && v === "problems")).map(([v, t]) =>
+      <div class="seg" role="group" aria-label="${esc(c.label)}">${LEVELS.filter(([v]) => c.key !== "report" || v === "all" || v === "off").map(([v, t]) =>
         `<button type="button" data-cat="${esc(c.key)}" data-lv="${v}" aria-pressed="${level(r.key, c.key) === v}">${t}</button>`).join("")}</div></div>`).join("");
-    const d = openDialog(`${dlgHead({ ic: r.ic, title: `Was ${esc(r.name)} bekommt`, text: r.on ? "" : "Dieser Kanal ist unter Kanäle ausgeschaltet – die Auswahl gilt, sobald er eingeschaltet ist." })}
+    const d = openDialog(`${dlgHead({ ic: r.ic, title: `Was ${esc(r.name)} bekommt`, text: (r.on ? "" : "Dieser Kanal ist unter Kanäle ausgeschaltet – die Auswahl gilt, sobald er eingeschaltet ist. ") + "„Ab Warnung“ heißt Warnungen und Fehler, aber keine Erfolgsmeldungen." })}
       <div class="dlg-body">
-        <div class="field"><label class="fl" for="recip-sev">Melden ab</label><select id="recip-sev" data-sev>
-          <option value="">Wie Standard (${esc(sevName[std] || "Alles")})</option>${Object.entries(sevName).map(([v, t]) => `<option value="${v}" ${prefsOf(r.key).min_severity === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
-        <div class="flex mt" style="gap:6px"><span class="small muted">Alle auf:</span>${LEVELS.map(([v, t]) => `<button class="btn gray sm" type="button" data-allto="${v}">${t}</button>`).join("")}</div>
+        <div class="flex" style="gap:6px"><span class="small muted">Alle auf:</span>${LEVELS.map(([v, t]) => `<button class="btn gray sm" type="button" data-allto="${v}">${t}</button>`).join("")}</div>
         <div class="recip-cats">${rows}</div></div>
       <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Abbrechen</button><button class="btn" type="button" data-ok>Speichern</button></div>`, "wide");
     const pick = (b) => qsa(`[data-cat="${CSS.escape(b.dataset.cat)}"]`, d).forEach((x) => x.setAttribute("aria-pressed", x === b));
     qsa("[data-lv]", d).forEach((b) => b.onclick = () => pick(b));
     qsa("[data-allto]", d).forEach((b) => b.onclick = () => cats.forEach((c) => {
-      const want = c.key === "report" && b.dataset.allto === "problems" ? "all" : b.dataset.allto;
+      const want = c.key === "report" && b.dataset.allto !== "off" ? "all" : b.dataset.allto; // the report has no severity
       const x = qs(`[data-cat="${CSS.escape(c.key)}"][data-lv="${want}"]`, d);
       if (x) pick(x);
     }));
     qs("[data-ok]", d).onclick = (e) => run(e.currentTarget, async () => {
       const levels = Object.fromEntries(qsa('[data-lv][aria-pressed="true"]', d).map((x) => [x.dataset.cat, x.dataset.lv]));
-      prefs[r.key] = { min_severity: qs("[data-sev]", d).value, levels };
+      prefs[r.key] = { min_severity: "info", levels }; // "info": the levels alone decide
       await save();
       d.close();
       draw();
@@ -5645,21 +5660,21 @@ NOTIFY_PAGES.auswahl = async (box) => {
 };
 
 NOTIFY_PAGES.monatsbericht = async (box) => {
-  box.innerHTML = `<div class="settings-narrow"><div class="panel" data-monthly></div></div>`;
+  box.innerHTML = `<div data-monthly></div>`;
   await monthlyPanel(qs("[data-monthly]", box));
 };
 
 NOTIFY_PAGES.sicherungsjobs = async (box) => {
   await loadConn();
   if (!state.clusters.length) {
-    box.innerHTML = `<div class="settings-narrow">${empty("Kein Proxmox VE verbunden", "Die Mails zu Sicherungsjobs kommen aus Proxmox VE. Zuerst eine Verbindung eintragen.", `<a class="btn" href="/proxmox-ve" data-go>Proxmox VE</a>`, "calendar")}</div>`;
+    box.innerHTML = `<div class="panel">${empty("Kein Proxmox VE verbunden", "Die Mails zu Sicherungsjobs kommen aus Proxmox VE. Zuerst eine Verbindung eintragen.", `<a class="btn" href="/proxmox-ve" data-go>Proxmox VE</a>`, "calendar")}</div>`;
     return;
   }
   const draw = async () => {
     const all = await Promise.all(state.clusters.map(async (c) => ({ c, mail: await GET(`/api/pve/${c.id}/mail`).catch((e) => ({ err: e.message })) })));
-    box.innerHTML = `<div class="settings-narrow"><div class="panel"><div class="panel-head"><div class="panel-title">Mails zu Sicherungsjobs</div></div>
+    box.innerHTML = `<div class="panel"><div class="panel-head"><div class="panel-title">Mails zu Sicherungsjobs</div></div>
       <p class="panel-intro">Proxmox VE schickt nach jedem Sicherungsjob eine eigene, schlichte Mail. Die Appliance kann das je Cluster übernehmen: ein Lauf, eine Mail im eigenen Design mit allen Servern, Ergebnis, Dauer und Datenmenge – über dieselben Wege wie ihre übrigen Meldungen.</p>
-      ${all.map(({ c, mail }) => `<div class="section-title mt">${esc(c.name)}</div>${mail.err ? callout("red", "Nicht erreichbar", esc(mail.err)) : mailStrip(c, mail)}`).join("")}</div></div>`;
+      ${all.map(({ c, mail }) => `<div class="section-title mt">${esc(c.name)}</div>${mail.err ? callout("red", "Nicht erreichbar", esc(mail.err)) : mailStrip(c, mail)}`).join("")}</div>`;
     bindPveMail(box, draw);
   };
   await draw();
@@ -5680,50 +5695,69 @@ PAGES["/benachrichtigungen"] = async (el) => {
 async function monthlyPanel(p) {
   const m = await GET("/api/report/monthly/settings");
   const prevName = new Date(m.previous + "-01T12:00:00").toLocaleDateString("de-DE", { month: "long", year: "numeric" });
-  p.innerHTML = `<div class="panel-head"><div class="panel-title">Monatsbericht</div></div>
-    <p class="panel-intro">Am 1. jedes Monats: oben eine Kurzfassung in einfachen Worten für die Geschäftsführung, darunter alle Sicherungen, USB-Kopien, Restore-Tests, Festplatten und Hinweise des Vormonats – in der Mail kurz, vollständig als PDF im Anhang.</p>
-    <div class="form" data-mform><div class="form-error" hidden></div>
-      ${field({ name: "m_enabled", label: "Monatsbericht senden", type: "checkbox", value: m.enabled, wide: true })}
-      <div class="section-title">Absender und Kunde</div>
-      ${field({ name: "company", label: "Ihre Firma", value: m.company, placeholder: "z. B. IT-Service Muster GmbH", hint: "Steht statt „PK95 ProxBackup“ oben im Bericht, im Betreff und im Kopf der Mail. Die Absender-Adresse bleibt die der Benachrichtigungen." })}
-      ${field({ name: "customer", label: "Kunde", value: m.customer, placeholder: "z. B. Musterfirma GmbH", hint: "Für wen der Bericht ist – steht auf dem Bericht und im Betreff." })}
-      ${field({ name: "contact", label: "Kontakt bei Fragen", type: "textarea", rows: 3, value: m.contact, placeholder: "Telefon 0123 456789\nservice@example.de", hint: "Steht am Ende des Berichts und in der Mail.", wide: true })}
-      <div class="field wide" data-field="logo"><span class="fl">Logo</span>
-        <div class="logo-row"><div class="logo-prev" data-logoprev>${m.logo ? `<img src="/api/report/monthly/logo?t=${Date.now()}" alt="Logo">` : `<span class="muted small">kein Logo</span>`}</div>
-          <label class="btn gray sm">${icon("download")} Logo wählen<input type="file" accept="image/png,image/jpeg" data-logofile hidden></label>
-          ${m.logo ? `<button class="btn gray sm" type="button" data-logodel>${icon("trash")} Entfernen</button>` : ""}</div>
-        <span class="hint">PNG oder JPEG, höchstens 512 KB – am besten quer und mit durchsichtigem Hintergrund.</span><span class="err" hidden></span></div>
-      <div class="section-title">Empfänger</div>
-      ${field({ name: "to", label: "An", value: m.to, placeholder: "Empfänger der Benachrichtigungen", hint: "Andere Adressen für den Bericht, z. B. die Geschäftsführung des Kunden. Leer = wie die übrigen Mails.", wide: true })}
-      ${field({ name: "customer_only", label: "Nur an diese Adressen schicken", type: "checkbox", value: m.customer_only, wide: true, hint: "Der Bericht geht nur per Mail an die Adressen oben – nicht an Telegram, Push oder die Empfänger der übrigen Benachrichtigungen. Ohne Link zur Appliance." })}
-      ${field({ name: "copy_to_me", label: "Mir eine Kopie schicken", type: "checkbox", value: m.copy_to_me, wide: true, hint: "Eine zweite Mail an die Empfänger der übrigen Benachrichtigungen." })}
+  // the same layout as the channels tab: settings on the left, looking and sending on the right
+  p.innerHTML = `<div class="settings-cols">
+    <div class="settings-main" data-mform><div class="form-error" hidden></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Monatsbericht</div></div>
+        <p class="panel-intro">Am 1. jedes Monats: oben eine Kurzfassung in einfachen Worten für die Geschäftsführung, darunter alle Sicherungen, USB-Kopien, Restore-Tests, Festplatten und Hinweise des Vormonats – in der Mail kurz, vollständig als PDF im Anhang.</p>
+        <div class="form-grid">${field({ name: "m_enabled", label: "Monatsbericht senden", type: "checkbox", value: m.enabled, wide: true })}</div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Absender und Kunde</div></div><div class="form-grid cols-2">
+        ${field({ name: "company", label: "Ihre Firma", value: m.company, placeholder: "z. B. IT-Service Muster GmbH", hint: "Steht statt „PK95 ProxBackup“ oben im Bericht, im Betreff und im Kopf der Mail. Die Absender-Adresse bleibt die der Benachrichtigungen." })}
+        ${field({ name: "customer", label: "Kunde", value: m.customer, placeholder: "z. B. Musterfirma GmbH", hint: "Für wen der Bericht ist – steht auf dem Bericht und im Betreff." })}
+        ${field({ name: "contact", label: "Kontakt bei Fragen", type: "textarea", rows: 3, value: m.contact, placeholder: "Telefon 0123 456789\nservice@example.de", hint: "Steht am Ende des Berichts und in der Mail.", wide: true })}
+        <div class="field wide" data-field="logo"><span class="fl">Logo</span>
+          ${m.logo
+            ? `<div class="logo-set" data-logodrop><div class="logo-paper"><img src="/api/report/monthly/logo?t=${Date.now()}" alt="Ihr Logo"></div>
+                <div class="logo-meta"><span class="small muted">So steht es oben im Bericht und in der Mail.</span>
+                  <div class="flex"><label class="btn gray sm" tabindex="0" role="button" data-logopick>${icon("upload")} Anderes Logo<input type="file" accept="image/png,image/jpeg" data-logofile hidden></label>
+                    <button class="btn gray sm" type="button" data-logodel>${icon("trash")} Entfernen</button></div></div></div>`
+            : `<label class="logo-drop" tabindex="0" role="button" data-logodrop data-logopick>${icon("photo")}
+                <span><b>Logo hierher ziehen</b> oder <span class="logo-pick">auswählen</span></span>
+                <span class="small muted">PNG oder JPEG, höchstens 512 KB – am besten quer und mit durchsichtigem Hintergrund</span>
+                <input type="file" accept="image/png,image/jpeg" data-logofile hidden></label>`}
+          <span class="err" hidden></span></div>
+      </div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Empfänger</div></div><div class="form-grid"><div class="field wide">${(m.recipients || []).length
+        ? `<div>Geht an: <b>${m.recipients.map(esc).join(", ")}</b></div>`
+        : callout("yellow", "Niemand bekommt den Bericht", "Unter „Was wohin“ steht „Monatsbericht“ bei keinem Empfänger auf „Alles“.")}
+        <span class="hint">Wer den Bericht bekommt, stellst du unter <a href="/benachrichtigungen/auswahl" data-go>Was wohin</a> ein. Für die Geschäftsführung des Kunden dort eine eigene Adresse anlegen und nur „Monatsbericht“ einschalten. Jede Adresse bekommt eine eigene Mail, ohne Link zur Appliance.</span></div></div></div>
       <div class="flex"><button class="btn" type="button" data-msave>Speichern</button></div></div>
-    <div class="preview-links mt">
-      <a href="/api/report/monthly.pdf?month=${esc(m.previous)}" target="_blank" rel="noopener">${icon("external")} PDF ${esc(prevName)} ansehen</a>
-      <a href="/api/report/monthly?month=${esc(m.previous)}" target="_blank" rel="noopener">${icon("external")} Als Webseite</a>
-      <a href="/api/report/monthly.pdf?month=${esc(new Date().toISOString().slice(0, 7))}" target="_blank" rel="noopener">${icon("external")} Laufender Monat bis heute</a>
-      <a href="#" data-mtest>${icon("eye")} Test an mich senden</a>
-      <a href="#" data-msend>${icon("bell")} Bericht ${esc(prevName)} jetzt senden</a></div>
-    ${m.last_sent ? `<p class="small muted mt">Zuletzt automatisch versandt: ${esc(m.last_sent)}</p>` : ""}`;
+    <div class="settings-side">
+      <div class="panel"><div class="panel-head"><div class="panel-title">Ansehen</div></div>
+        <p class="panel-intro">So sieht der Bericht aus – mit den gespeicherten Angaben.</p>
+        <div class="preview-links">
+          <a href="/api/report/monthly.pdf?month=${esc(m.previous)}" target="_blank" rel="noopener">${icon("external")} PDF ${esc(prevName)}</a>
+          <a href="/api/report/monthly?month=${esc(m.previous)}" target="_blank" rel="noopener">${icon("external")} ${esc(prevName)} als Webseite</a>
+          <a href="/api/report/monthly.pdf?month=${esc(new Date().toISOString().slice(0, 7))}" target="_blank" rel="noopener">${icon("external")} Laufender Monat bis heute</a></div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Senden</div></div>
+        <p class="panel-intro">${m.last_sent ? `Zuletzt automatisch versandt: ${esc(m.last_sent)}.` : "Noch nicht automatisch versandt."}</p>
+        <div class="preview-links">
+          <a href="#" data-mtest>${icon("eye")} Test an mich senden</a>
+          <a href="#" data-msend>${icon("bell")} Bericht ${esc(prevName)} jetzt senden</a></div></div>
+    </div></div>`;
   const f = qs("[data-mform]", p);
-  const only = qs('[name="customer_only"]', f), copy = qs('[data-field="copy_to_me"]', f);
-  const show = () => { copy.hidden = !only.checked; };
-  only.onchange = show; show();
-  const values = () => ({ enabled: qs('[name="m_enabled"]', f).checked, to: qs('[name="to"]', f).value, company: qs('[name="company"]', f).value,
-    customer: qs('[name="customer"]', f).value, contact: qs('[name="contact"]', f).value, customer_only: only.checked, copy_to_me: qs('[name="copy_to_me"]', f).checked });
+  const values = () => ({ enabled: qs('[name="m_enabled"]', f).checked, company: qs('[name="company"]', f).value,
+    customer: qs('[name="customer"]', f).value, contact: qs('[name="contact"]', f).value });
   qs("[data-msave]", p).onclick = (e) => run(e.currentTarget, async () => {
     showErrors(f, null);
     try { await PUT("/api/report/monthly/settings", values()); toast("Gespeichert."); }
     catch (err) { showErrors(f, err); }
   });
-  qs("[data-logofile]", p).onchange = (e) => run(null, async () => {
-    const file = e.target.files[0];
+  const upload = (file) => run(null, async () => {
     if (!file) return;
+    if (!/^image\/(png|jpeg)$/.test(file.type)) throw new Error("Bitte ein PNG oder JPEG.");
     if (file.size > 512 * 1024) throw new Error("Das Logo darf höchstens 512 KB groß sein.");
-    const r = await fetch("/api/report/monthly/logo", { method: "PUT", headers: { "X-PK95": "1", "Content-Type": file.type || "application/octet-stream" }, body: file });
+    const r = await fetch("/api/report/monthly/logo", { method: "PUT", headers: { "X-PK95": "1", "Content-Type": file.type }, body: file });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Logo nicht gespeichert.");
     await monthlyPanel(p);
   }, "Logo gespeichert.");
+  const fileIn = qs("[data-logofile]", p);
+  fileIn.onchange = () => upload(fileIn.files[0]);
+  qsa("[data-logopick]", p).forEach((l) => l.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileIn.click(); } });
+  const drop = qs("[data-logodrop]", p);
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = (e) => { if (!drop.contains(e.relatedTarget)) drop.classList.remove("over"); };
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); upload(e.dataTransfer.files[0]); };
   qsa("[data-logodel]", p).forEach((b) => b.onclick = () => run(b, async () => { await DEL("/api/report/monthly/logo"); await monthlyPanel(p); }, "Logo entfernt."));
   qs("[data-msend]", p).onclick = (e) => { e.preventDefault(); run(null, async () => { await POST("/api/report/monthly/send?month=" + m.previous); }, "Monatsbericht verschickt."); };
   qs("[data-mtest]", p).onclick = (e) => {

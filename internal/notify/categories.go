@@ -26,7 +26,7 @@ var Categories = []Category{
 	{"updates", "Updates und Neustarts", "Neue Versionen, eingespielte Updates, Neustarts"},
 	{"security", "Anmeldung, Konten und Schlüssel", "Zwei-Faktor-Anmeldung, Konten, Passwörter, Schlüssel"},
 	{"changes", "Änderungen an der Einrichtung", "Datastore angelegt, Job gespeichert, Speicher eingetragen …"},
-	{"report", "Monatsbericht", "Der Bericht am 1. jedes Monats"},
+	{"report", "Monatsbericht", "Der Bericht am 1. jedes Monats mit PDF – für den Kunden eine eigene Adresse anlegen und nur das hier einschalten"},
 }
 
 // Channel names in Settings.Channels.
@@ -40,19 +40,23 @@ const (
 const (
 	LevelAll      = "all"      // every message of this kind
 	LevelProblems = "problems" // warnings and errors only
+	LevelErrors   = "errors"   // errors only
 	LevelOff      = "off"      // nothing
 )
 
-// ChannelPrefs say which messages one channel gets.
+// ChannelPrefs say which messages one channel gets. Both filters apply: the level of the
+// category and the lowest severity. The settings page now saves MinSeverity "info" with a level
+// for every category, so the levels alone decide; "" (never edited, or older settings) means the
+// general setting.
 type ChannelPrefs struct {
 	MinSeverity string            `json:"min_severity,omitempty"` // "" = the general setting
 	Off         []string          `json:"off,omitempty"`          // categories switched off (older settings)
-	Levels      map[string]string `json:"levels,omitempty"`       // category → all, problems, off
+	Levels      map[string]string `json:"levels,omitempty"`       // category → all, problems, errors, off
 }
 
 // Level is the level of a category in this channel.
 func (p ChannelPrefs) Level(cat string) string {
-	if l := p.Levels[cat]; l == LevelAll || l == LevelProblems || l == LevelOff {
+	if l := p.Levels[cat]; l == LevelAll || l == LevelProblems || l == LevelErrors || l == LevelOff {
 		return l
 	}
 	if slices.Contains(p.Off, cat) {
@@ -116,6 +120,10 @@ func (s Settings) prefsWant(p ChannelPrefs, m Message) bool {
 		return false
 	case LevelProblems:
 		if rank[m.Severity] < rank["warning"] {
+			return false
+		}
+	case LevelErrors:
+		if rank[m.Severity] < rank["critical"] {
 			return false
 		}
 	}

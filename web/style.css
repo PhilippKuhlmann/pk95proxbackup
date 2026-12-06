@@ -971,9 +971,19 @@ input.otp-input::placeholder { letter-spacing: 0.3em; }
 .plain-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 
 /* logo of the IT service (monthly report) */
-.logo-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.logo-prev { min-width: 120px; height: 44px; display: flex; align-items: center; padding: 4px 10px; border: 1px dashed var(--line); border-radius: var(--r-lg); background: #fff; }
-.logo-prev img { max-height: 36px; max-width: 180px; }
+/* logo of the monthly report: a drop zone, once set the logo on white paper as in the report */
+.logo-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 128px; padding: 20px; border: 1.5px dashed var(--control); border-radius: var(--r-lg); background: var(--panel-2); color: var(--ink-2); font-size: 14px; text-align: center; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.logo-drop > .icon { width: 30px; height: 30px; color: var(--muted); margin-bottom: 2px; }
+.logo-drop .logo-pick { color: var(--accent); font-weight: 600; }
+.logo-drop:hover, .logo-drop:focus-visible, .logo-drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--panel-2)); outline: none; }
+.logo-drop.over > .icon { color: var(--accent); }
+.logo-set { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel-2); transition: border-color .15s; }
+.logo-set.over { border-color: var(--accent); border-style: dashed; }
+.logo-paper { display: flex; align-items: center; justify-content: center; min-width: 180px; height: 72px; padding: 12px 20px; border-radius: var(--r); background: #fff; box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .08); }
+.logo-paper img { max-height: 44px; max-width: 240px; }
+.logo-meta { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.logo-set label.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .logo-drop, .logo-set { transition: none; } }
 
 /* planned maintenance on the time plan */
 .tl-bar.maint, .tl-dot.maint { background-color: var(--amber-dot); background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0 5px, transparent 5px 10px); }

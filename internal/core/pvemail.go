@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"pk95proxbackup/internal/notify"
 	"pk95proxbackup/internal/prox"
 )
 
@@ -31,7 +32,7 @@ type PVEMail struct {
 	PVESends      int          `json:"pve_sends"` // jobs for which Proxmox VE still sends mail
 	ApplianceMail bool         `json:"appliance_mail"`
 	ApplianceTo   string       `json:"appliance_to"`
-	MinSeverity   string       `json:"min_severity"`
+	SuccessMail   bool         `json:"success_mail"` // at least one address gets successful backup runs
 }
 
 type jobMailPrev struct {
@@ -58,7 +59,8 @@ func (c *Core) PVEMailState(ctx context.Context, clusterID string) (PVEMail, err
 	var on bool
 	_ = c.St.GetSetting("pvemail:"+clusterID, &on)
 	ns := c.NotifySettings()
-	st := PVEMail{Appliance: on, Jobs: []PVEJobMail{}, ApplianceMail: ns.MailEnabled && ns.MailTo != "", ApplianceTo: ns.MailTo, MinSeverity: ns.MinSeverity}
+	st := PVEMail{Appliance: on, Jobs: []PVEJobMail{}, ApplianceMail: ns.MailEnabled && ns.MailTo != "", ApplianceTo: ns.MailTo,
+		SuccessMail: len(ns.MailRecipients(notify.Message{Category: "backups", Severity: "info"})) > 0}
 	jobs, err := pve.BackupJobs(ctx)
 	if err != nil {
 		return st, err

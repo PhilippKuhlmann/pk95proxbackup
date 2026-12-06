@@ -136,12 +136,8 @@ func TestMonthlyPDFForCustomer(t *testing.T) {
 		Rows: []notify.Row{{Kind: "VM", ID: "100", Name: "dc01", Status: "ok"}}})
 	month := time.Now().Format("2006-01")
 
-	// Only to the customer needs the customer's address.
-	if code, out := cl.do("PUT", "/api/report/monthly/settings", map[string]any{"customer_only": true}, true); code != 422 {
-		t.Fatalf("customer only without address: %d %v", code, out)
-	}
-	if code, out := cl.do("PUT", "/api/report/monthly/settings", map[string]any{"enabled": true, "to": "chef@kunde.example", "company": "IT-Service Muster",
-		"customer": "Musterfirma GmbH", "contact": "Telefon 0123 456789", "customer_only": true, "copy_to_me": true}, true); code != 200 || out["customer"] != "Musterfirma GmbH" {
+	if code, out := cl.do("PUT", "/api/report/monthly/settings", map[string]any{"enabled": true, "company": "IT-Service Muster",
+		"customer": "Musterfirma GmbH", "contact": "Telefon 0123 456789"}, true); code != 200 || out["customer"] != "Musterfirma GmbH" {
 		t.Fatalf("settings: %d %v", code, out)
 	}
 	// Logo: PNG or JPEG only.
@@ -181,10 +177,16 @@ func TestMonthlyPDFForCustomer(t *testing.T) {
 		}
 	}
 
-	// Sending: one mail to the customer, a copy to the usual recipient, nothing else.
+	// Sending: one mail to each address that gets the report (the customer only that), nothing else.
 	sink := newSMTPSink(t)
 	ns := notify.Defaults()
-	ns.MailEnabled, ns.SMTPHost, ns.SMTPPort, ns.SMTPSec, ns.MailFrom, ns.MailTo = true, "127.0.0.1", sink.port, "none", "backup@example.org", "it@service.example"
+	ns.MailEnabled, ns.SMTPHost, ns.SMTPPort, ns.SMTPSec, ns.MailFrom, ns.MailTo = true, "127.0.0.1", sink.port, "none", "backup@example.org", "it@service.example, chef@kunde.example"
+	only := map[string]string{}
+	for _, cat := range notify.Categories {
+		only[cat.Key] = "off"
+	}
+	only["report"] = "all"
+	ns.Channels = map[string]notify.ChannelPrefs{notify.MailKey("chef@kunde.example"): {MinSeverity: "info", Levels: only}}
 	_ = c.St.SetSetting("notify", ns)
 	if code, out := cl.do("POST", "/api/report/monthly/send?month="+month, nil, true); code != 200 {
 		t.Fatalf("send: %d %v", code, out)
@@ -201,7 +203,7 @@ func TestMonthlyPDFForCustomer(t *testing.T) {
 	}
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
-	if len(sink.mails) != 4 || sink.mails[0].to[0] != "chef@kunde.example" || sink.mails[1].to[0] != "it@service.example" ||
+	if len(sink.mails) != 4 || len(sink.mails[0].to) != 1 || sink.mails[0].to[0] != "it@service.example" || len(sink.mails[1].to) != 1 || sink.mails[1].to[0] != "chef@kunde.example" ||
 		len(sink.mails[2].to) != 1 || sink.mails[2].to[0] != "ich@service.example" || sink.mails[3].to[0] != "it@service.example" {
 		t.Fatalf("mails: %+v", sink.mails)
 	}
@@ -217,7 +219,10 @@ func TestMonthlyPDFForCustomer(t *testing.T) {
 	if !strings.Contains(subject, "[IT-Service Muster]") || !strings.Contains(subject, "[Test] Monatsbericht") || !strings.Contains(subject, "Musterfirma GmbH") {
 		t.Fatalf("subject: %q", subject)
 	}
-	m := sink.mails[0].data
+	m := sink.mails[1].data
+	if strings.Contains(m, "it@service.example") {
+		t.Fatal("the customer sees the other addresses")
+	}
 	if !strings.Contains(m, "application/pdf") || !strings.Contains(m, "Monatsbericht-"+month+".pdf") || !strings.Contains(m, "Content-ID: <brand-logo>") {
 		t.Fatalf("customer mail:\n%.1500s", m)
 	}

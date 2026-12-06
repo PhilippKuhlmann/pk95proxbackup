@@ -8,7 +8,7 @@ import (
 func TestChannelWants(t *testing.T) {
 	s := Settings{MinSeverity: "warning", Channels: map[string]ChannelPrefs{
 		ChannelTelegram: {MinSeverity: "critical", Off: []string{"changes", "report"}},
-		ChannelHook:     {MinSeverity: "info", Off: []string{"updates"}, Levels: map[string]string{"updates": "problems", "reach": "off", "backups": "all"}},
+		ChannelHook:     {MinSeverity: "info", Off: []string{"updates"}, Levels: map[string]string{"updates": "problems", "reach": "off", "backups": "all", "space": "errors"}},
 	}}
 	for _, c := range []struct {
 		ch   string
@@ -28,6 +28,9 @@ func TestChannelWants(t *testing.T) {
 		{ChannelHook, Message{Severity: "warning", Category: "updates"}, true},
 		{ChannelHook, Message{Severity: "critical", Category: "reach"}, false}, // off: not even errors
 		{ChannelHook, Message{Severity: "info", Category: "backups"}, true},
+		{ChannelHook, Message{Severity: "warning", Category: "space"}, false}, // only errors
+		{ChannelHook, Message{Severity: "error", Category: "space"}, true},
+		{ChannelMail, Message{Severity: "warning", Category: "space"}, true},
 	} {
 		if got := s.ChannelWants(c.ch, c.m); got != c.want {
 			t.Errorf("%s %+v: got %v", c.ch, c.m, got)

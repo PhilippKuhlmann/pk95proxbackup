@@ -67,10 +67,9 @@ func TestMonthlyReport(t *testing.T) {
 	if code, out := cl.do("POST", "/api/report/monthly/send?month="+month, nil, true); code != 200 {
 		t.Fatalf("send: %d %v", code, out)
 	}
-	if code, out := cl.do("PUT", "/api/report/monthly/settings", map[string]any{"enabled": true, "to": "kein-mail"}, true); code != 422 {
-		t.Fatalf("bad address: %d %v", code, out)
-	}
-	if code, out := cl.do("PUT", "/api/report/monthly/settings", map[string]any{"enabled": true, "to": "chef@example.org"}, true); code != 200 || out["enabled"] != true {
+	// who gets it is chosen under "Was wohin"; the settings only show it
+	if code, out := cl.do("PUT", "/api/report/monthly/settings", map[string]any{"enabled": true, "to": "chef@example.org"}, true); code != 200 || out["enabled"] != true ||
+		len(out["recipients"].([]any)) != 1 || out["recipients"].([]any)[0] != "Telegram" || out["to"] != nil {
 		t.Fatalf("settings: %d %v", code, out)
 	}
 }

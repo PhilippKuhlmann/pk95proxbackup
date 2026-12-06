@@ -146,3 +146,6 @@ func SetDRTimingForTest(boot, poll time.Duration) func() {
 	DRBootWait, drPoll = boot, poll
 	return func() { DRBootWait, drPoll = ob, op }
 }
+
+// MoveMonthlyRecipientsForTest moves the recipients of older monthly report settings.
+func (c *Core) MoveMonthlyRecipientsForTest() error { return c.moveMonthlyRecipients() }

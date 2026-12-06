@@ -232,20 +232,15 @@ func (s *Server) testMonthly(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getMonthly(w http.ResponseWriter, r *http.Request) {
 	m := s.C.Monthly()
 	_, logo := s.C.Logo()
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": m.Enabled, "to": m.To, "last_sent": m.LastSent, "previous": core.PreviousMonth(time.Now()),
-		"company": m.Company, "contact": m.Contact, "customer": m.Customer, "customer_only": m.CustomerOnly, "copy_to_me": m.CopyToMe, "logo": logo})
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": m.Enabled, "last_sent": m.LastSent, "previous": core.PreviousMonth(time.Now()),
+		"company": m.Company, "contact": m.Contact, "customer": m.Customer, "logo": logo, "recipients": s.C.MonthlyRecipients()})
 }
 
+// putMonthly stores the report settings; who gets it is chosen under "Was wohin" (putChannels).
 func (s *Server) putMonthly(w http.ResponseWriter, r *http.Request) {
 	var req core.MonthlySettings
 	if !decode(w, r, &req) {
 		return
-	}
-	for _, a := range strings.FieldsFunc(req.To, func(r rune) bool { return r == ',' || r == ';' || r == ' ' }) {
-		if !strings.Contains(a, "@") {
-			fieldErrs(w, map[string]string{"to": "Ungültige Adresse: " + a})
-			return
-		}
 	}
 	errs := map[string]string{}
 	for k, v := range map[string]string{"company": req.Company, "customer": req.Customer} {
@@ -255,9 +250,6 @@ func (s *Server) putMonthly(w http.ResponseWriter, r *http.Request) {
 	}
 	if len([]rune(req.Contact)) > 400 {
 		errs["contact"] = "Höchstens 400 Zeichen."
-	}
-	if req.CustomerOnly && strings.TrimSpace(req.To) == "" {
-		errs["to"] = "Für den Versand nur an den Kunden dessen Adresse eintragen."
 	}
 	if fieldErrs(w, errs) {
 		return

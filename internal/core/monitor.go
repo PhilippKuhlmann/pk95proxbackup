@@ -258,6 +258,9 @@ func (c *Core) Run(ctx context.Context) {
 	defer tick.Stop()
 	var prev *Overview
 	localTry := time.Time{}
+	if err := c.moveMonthlyRecipients(); err != nil {
+		log.Printf("monthly report recipients: %v", err)
+	}
 	go c.afterStart(ctx)
 	go c.narrowStorageReads(ctx)
 	c.resumeUpgrades()
