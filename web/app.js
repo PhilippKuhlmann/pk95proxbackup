@@ -1106,9 +1106,17 @@ function nextPanel(list) {
 }
 
 PAGES["/"] = async (el, token) => {
-  const draw = async (fresh) => {
-    const [r, jr, mt, nx] = await Promise.all([GET("/api/overview" + (fresh ? "?fresh=1" : "")), GET("/api/overview/jobs").catch(() => ({ jobs: [] })), GET("/api/maintenance").catch(() => null), GET("/api/overview/next").catch(() => null)]);
+  // The overview is rebuilt once a minute; the USB disks are read directly every few seconds
+  // (as on the Wechselplatten page), so plugging one in or out shows at once.
+  let last = null, live = null, shown = "";
+  const rotSig = (rots) => JSON.stringify((rots || []).map((x) => [x.id, x.overdue, x.plan_state, x.plan_late,
+    x.disks.map((d) => [d.key, d.present, d.mounted, d.state, d.phase, d.damaged, d.orphan])]));
+  const draw = async (fresh, cached) => {
+    const [r, jr, mt, nx] = cached && last ? last : await Promise.all([GET("/api/overview" + (fresh ? "?fresh=1" : "")), GET("/api/overview/jobs").catch(() => ({ jobs: [] })), GET("/api/maintenance").catch(() => null), GET("/api/overview/next").catch(() => null)]);
     if (token !== pageToken) return;
+    last = [r, jr, mt, nx];
+    if (live) r.overview.rotations = live;
+    shown = rotSig(r.overview.rotations);
     if (mt) { state.maint = mt; drawMaint(); }
     const ov = r.overview;
     state.ov = r;
@@ -1223,7 +1231,7 @@ PAGES["/"] = async (el, token) => {
       return inNow.map((d) => { const [l, t] = diskState[d.state] || diskState.idle; return `<div class="rot-now"><span class="sdot ${t}${d.state === "running" ? " pulse" : ""}"></span><span><b>${esc(d.label)}</b> <span class="muted">${esc(l)}</span></span></div>`; }).join("");
     };
 
-    el.innerHTML = `<div class="dash">` + pageHead("Übersicht", `Stand ${fmtTime(ov.built)} · aktualisiert sich alle 30 Sekunden`, `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
+    el.innerHTML = `<div class="dash">` + pageHead("Übersicht", `Stand ${fmtTime(ov.built)} · aktualisiert sich von selbst`, `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
       callouts + hero +
       `<div class="tiles six">
         ${tile(!servers.length ? "amber" : servers.some((s) => !s.online) ? "red" : "green", "/backup-server", "server", `${servers.filter((s) => s.online).length}<small>/${servers.length}</small>`, "Backup-Server online", servers.some((s) => !s.online) ? "nicht alle erreichbar" : "alle erreichbar")}
@@ -1253,6 +1261,11 @@ PAGES["/"] = async (el, token) => {
   el.innerHTML = pageHead("Übersicht", "Lade …");
   await draw(false);
   every(30000, token, () => draw(false));
+  every(4000, token, async () => {
+    if (document.hidden || !(last?.[0].overview.rotations || []).length) return;
+    live = (await GET("/api/rotations")).rotations || [];
+    if (token === pageToken && rotSig(live) !== shown) await draw(false, true);
+  });
 };
 
 const SEV = { info: ["Info", "blue"], warning: ["Warnung", "amber"], critical: ["Kritisch", "rose"] };
@@ -5596,16 +5609,19 @@ NOTIFY_PAGES.auswahl = async (box) => {
         <select id="std-sev" data-std>${STD.map(([v, t]) => `<option value="${v}" ${std === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
         <div class="hint">Gilt für jeden Empfänger, bei dem unter „Bearbeiten“ noch nichts eingestellt wurde.</div></div>
       <div class="rows">${addrs.length ? "" : `<div class="row muted">Noch kein E-Mail-Empfänger – oben „E-Mail-Empfänger hinzufügen“.</div>`}${recips.map((r) => {
+        const areas = cats.filter((c) => c.key !== "report"); // the report is a switch of its own: on or off
         const line = ([lv, label]) => {
-          const list = cats.filter((c) => level(r.key, c.key) === lv).map((c) => c.label);
+          const list = areas.filter((c) => level(r.key, c.key) === lv).map((c) => c.label);
           if (!list.length) return "";
           const tone = { all: "green", problems: "warning", errors: "error", off: "" }[lv];
-          return `<div class="recip-line"><span class="sdot ${tone}"></span><span>${list.length === cats.length ? `<b>${label}</b> in allen Bereichen` : `<b>${label}:</b> ${list.map(esc).join(", ")}`}</span></div>`;
+          return `<div class="recip-line"><span class="sdot ${tone}"></span><span>${list.length === areas.length ? `<b>${label}</b> in allen Bereichen` : `<b>${label}:</b> ${list.map(esc).join(", ")}`}</span></div>`;
         };
+        const report = cats.some((c) => c.key === "report")
+          ? `<div class="recip-line"><span class="sdot ${level(r.key, "report") === "all" ? "green" : ""}"></span><span><b>Monatsbericht:</b> ${level(r.key, "report") === "all" ? "ein" : "aus"}</span></div>` : "";
         const meta = [r.key.startsWith("mail:") ? "E-Mail" : "", !r.on ? "unter Kanäle ausgeschaltet" : followsStd(r.key) ? "wie Standard" : ""].filter(Boolean).join(" · ");
         return `<div class="row recip ${r.on ? "" : "dim"}"><span class="recip-ic">${icon(r.ic)}</span>
           <div class="grow"><div class="title"><b class="${r.key.startsWith("mail:") ? "mono" : ""}">${esc(r.name)}</b> <span class="muted small">${esc(meta)}</span></div>
-            ${LEVELS.map(line).join("")}</div>
+            ${LEVELS.map(line).join("")}${report}</div>
           <div class="row-actions"><button class="btn gray sm" type="button" data-edit="${esc(r.key)}">${icon("pencil")} Bearbeiten</button>${r.addr ? `<button class="ib red" type="button" title="Empfänger entfernen" aria-label="${esc(r.addr)} entfernen" data-del-mail="${esc(r.addr)}">${icon("trash")}</button>` : ""}</div></div>`;
       }).join("")}</div></div>`;
     qsa("[data-edit]", box).forEach((b) => b.onclick = () => edit(recips.find((r) => r.key === b.dataset.edit)));
@@ -5635,7 +5651,7 @@ NOTIFY_PAGES.auswahl = async (box) => {
   const edit = (r) => {
     const rows = cats.map((c) => `<div class="recip-cat"><div class="grow"><b>${esc(c.label)}</b><div class="t-sub">${esc(c.hint)}</div></div>
       <div class="seg" role="group" aria-label="${esc(c.label)}">${LEVELS.filter(([v]) => c.key !== "report" || v === "all" || v === "off").map(([v, t]) =>
-        `<button type="button" data-cat="${esc(c.key)}" data-lv="${v}" aria-pressed="${level(r.key, c.key) === v}">${t}</button>`).join("")}</div></div>`).join("");
+        `<button type="button" data-cat="${esc(c.key)}" data-lv="${v}" aria-pressed="${level(r.key, c.key) === v}">${c.key === "report" && v === "all" ? "Ein" : t}</button>`).join("")}</div></div>`).join("");
     const d = openDialog(`${dlgHead({ ic: r.ic, title: `Was ${esc(r.name)} bekommt`, text: (r.on ? "" : "Dieser Kanal ist unter Kanäle ausgeschaltet – die Auswahl gilt, sobald er eingeschaltet ist. ") + "„Ab Warnung“ heißt Warnungen und Fehler, aber keine Erfolgsmeldungen." })}
       <div class="dlg-body">
         <div class="flex" style="gap:6px"><span class="small muted">Alle auf:</span>${LEVELS.map(([v, t]) => `<button class="btn gray sm" type="button" data-allto="${v}">${t}</button>`).join("")}</div>
