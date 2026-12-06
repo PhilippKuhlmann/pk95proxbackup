@@ -987,3 +987,7 @@ input.otp-input::placeholder { letter-spacing: 0.3em; }
 
 /* planned maintenance on the time plan */
 .tl-bar.maint, .tl-dot.maint { background-color: var(--amber-dot); background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.3) 0 5px, transparent 5px 10px); }
+
+/* Notfallhandbuch: what changed since the print */
+.hb-diff { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
+.hb-diff li { margin: 2px 0; overflow-wrap: anywhere; }

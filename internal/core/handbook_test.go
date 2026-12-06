@@ -2,11 +2,13 @@ package core_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"pk95proxbackup/internal/core"
+	"pk95proxbackup/internal/fake"
 )
 
 func TestHandbook(t *testing.T) {
@@ -100,5 +102,53 @@ func TestHandbookCheck(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if n := strings.Count(eventTitles(t, c), "Notfallhandbuch veraltet"); n != 1 {
 		t.Fatalf("%d messages", n)
+	}
+}
+
+// A storage list that does not come once is read again: the mark stays current. When it does
+// not come at all, nothing is marked – the paper would not match.
+func TestHandbookPrintedOnlyComplete(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	fake.Current.PVE.FailNext("/storage", 1)
+	st, err := c.MarkHandbookPrinted(ctx, "admin")
+	if err != nil || st.State != "current" {
+		t.Fatalf("printed after one slow answer: %+v %v", st, err)
+	}
+	if h := c.BuildHandbook(ctx); h.Status.State != "current" {
+		t.Fatalf("right after printing: %+v", h.Status)
+	}
+	// a slow answer later is a problem, not a change
+	fake.Current.PVE.FailNext("/storage", 2)
+	if h := c.BuildHandbook(ctx); len(h.Problems) == 0 || h.Status.State != "current" {
+		t.Fatalf("slow answer: %v %+v", h.Problems, h.Status)
+	}
+	fake.Current.PVE.FailNext("/storage", 10)
+	if _, err := c.MarkHandbookPrinted(ctx, "admin"); !errors.Is(err, core.ErrHandbookIncomplete) || !strings.Contains(err.Error(), "Speicher nicht lesbar") {
+		t.Fatalf("incomplete printed: %v", err)
+	}
+	fake.Current.PVE.FailNext("/storage", 0)
+}
+
+// A changed section says what changed; a guest not backed up on purpose is listed apart, with
+// its reason.
+func TestHandbookDetailsAndNoBackup(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	if _, err := c.MarkHandbookPrinted(ctx, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	cl := c.BuildHandbook(ctx)
+	if err := c.SetNoBackup(ctx, "cluster", 112, true, "Testsystem", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	h := c.BuildHandbook(ctx)
+	if len(h.NoBackup) != 1 || h.NoBackup[0].ID != 112 || h.NoBackup[0].NoBackup.Note != "Testsystem" || len(h.Guests) != len(cl.Guests)-1 {
+		t.Fatalf("no backup: %+v (%d guests, before %d)", h.NoBackup, len(h.Guests), len(cl.Guests))
+	}
+	d := strings.Join(h.Status.Details, "\n")
+	if h.Status.State != "changed" || !strings.Contains(d, "Wo liegt welcher Server: neu „VM 112 test-win11: bewusst nicht gesichert – Testsystem“") ||
+		!strings.Contains(d, "Wo liegt welcher Server: nicht mehr „VM 112 test-win11: ") {
+		t.Fatalf("details: %+v", h.Status)
 	}
 }

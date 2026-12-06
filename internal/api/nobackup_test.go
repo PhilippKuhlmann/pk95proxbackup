@@ -1,6 +1,10 @@
 package api_test
 
-import "testing"
+import (
+	"io"
+	"strings"
+	"testing"
+)
 
 // Administrators mark a guest as not backed up on purpose; the guest list and the overview
 // show it.
@@ -34,6 +38,19 @@ func TestNoBackupMark(t *testing.T) {
 	cl := out["overview"].(map[string]any)["clusters"].([]any)[0].(map[string]any)
 	if cl["no_backup"] != float64(1) {
 		t.Fatalf("overview: %v", cl)
+	}
+	// The handbook lists it up front, with the reason.
+	resp, err := admin.http.Get(admin.base + "/api/handbook/document")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	doc := string(b)
+	first, six := strings.Index(doc, "Bewusst nicht gesichert"), strings.Index(doc, "6. Wo liegt welcher Server")
+	if first < 0 || first > six || !strings.Contains(doc[first:six], "test-win11") || !strings.Contains(doc[first:six], "Testsystem") ||
+		!strings.Contains(doc, "Dazu 1 bewusst nicht gesichert") {
+		t.Fatalf("handbook:\n%s", doc)
 	}
 	if code, _ := admin.do("PUT", "/api/guests/nobackup/cluster/112", map[string]any{"on": false}, true); code != 200 {
 		t.Fatalf("unmark: %d", code)

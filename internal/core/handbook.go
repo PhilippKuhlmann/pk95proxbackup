@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -36,6 +38,8 @@ type HandbookSettings struct {
 	PrintedAt     int64             `json:"printed_at"`
 	PrintedBy     string            `json:"printed_by,omitempty"`
 	PrintedHashes map[string]string `json:"printed_hashes,omitempty"`
+	// PrintedLines are the same contents readable, to say what changed since.
+	PrintedLines map[string][]string `json:"printed_lines,omitempty"`
 }
 
 // HandbookStatus is how current the printed handbook is.
@@ -44,12 +48,14 @@ type HandbookStatus struct {
 	PrintedAt int64    `json:"printed_at"`
 	PrintedBy string   `json:"printed_by,omitempty"`
 	Changed   []string `json:"changed"` // section titles that differ from the print
+	Details   []string `json:"details"` // what differs, line by line (prints since 1.61.1)
 	CheckedAt int64    `json:"checked_at"`
 }
 
 type handbookStateData struct {
-	Hashes    map[string]string `json:"hashes"`
-	CheckedAt int64             `json:"checked_at"`
+	Hashes    map[string]string   `json:"hashes"`
+	Lines     map[string][]string `json:"lines,omitempty"`
+	CheckedAt int64               `json:"checked_at"`
 }
 
 // Handbook is the content of the document.
@@ -62,6 +68,7 @@ type Handbook struct {
 	Servers    []HBServer        `json:"servers"`
 	Clusters   []HBCluster       `json:"clusters"`
 	Guests     []HBGuest         `json:"guests"`
+	NoBackup   []HBGuest         `json:"no_backup"` // not backed up on purpose, listed up front
 	Rotations  []HBRotation      `json:"rotations"`
 	Archives   []HBArchive       `json:"archives"`
 	Keys       []HBKey           `json:"keys"`
@@ -70,6 +77,7 @@ type Handbook struct {
 	SelfBackup SelfBackupInfo    `json:"self_backup"`
 	Problems   []string          `json:"problems"` // what could not be read
 	Hashes     map[string]string `json:"hashes"`
+	lines      map[string][]string
 	Status     HandbookStatus    `json:"status"`
 	Titles     map[string]string `json:"titles"`
 	extra      map[string][]string
@@ -122,19 +130,19 @@ type HBStorage struct {
 
 // HBGuest is where a guest is backed up.
 type HBGuest struct {
-	ID       int      `json:"id"`
-	Name     string   `json:"name"`
-	Type     string   `json:"type"` // VM, CT
-	Node     string   `json:"node"`
-	Cluster  string   `json:"cluster"`
-	Fixed    []string `json:"fixed"` // "server / store"
-	USB      []string `json:"usb"`   // disk labels
-	Archive  []string `json:"archive"`
-	Last     int64    `json:"last"`
-	LastTest int64    `json:"last_test"`
-	Restore  string   `json:"restore,omitempty"` // estimated recovery time (see rto.go)
-	InJob    bool     `json:"in_job"`
-	NoBackup bool     `json:"no_backup,omitempty"` // not in a job on purpose
+	ID       int       `json:"id"`
+	Name     string    `json:"name"`
+	Type     string    `json:"type"` // VM, CT
+	Node     string    `json:"node"`
+	Cluster  string    `json:"cluster"`
+	Fixed    []string  `json:"fixed"` // "server / store"
+	USB      []string  `json:"usb"`   // disk labels
+	Archive  []string  `json:"archive"`
+	Last     int64     `json:"last"`
+	LastTest int64     `json:"last_test"`
+	Restore  string    `json:"restore,omitempty"` // estimated recovery time (see rto.go)
+	InJob    bool      `json:"in_job"`
+	NoBackup *NoBackup `json:"no_backup,omitempty"` // not in a job on purpose, with the reason
 }
 
 // HBRotation is a set of rotation disks.
@@ -215,12 +223,24 @@ func (c *Core) SetHandbookTexts(contacts, order, notes string) error {
 	return c.St.SetSetting(handbookSetting, s)
 }
 
-// MarkHandbookPrinted remembers the content of the printed handbook.
+// ErrHandbookIncomplete: something could not be read, the paper would not match.
+var ErrHandbookIncomplete = errors.New("handbook incomplete")
+
+// MarkHandbookPrinted remembers the content of the printed handbook. Only a complete one: what
+// could not be read once (a slow answer) is read again, else the mark would say "changed"
+// right away.
 func (c *Core) MarkHandbookPrinted(ctx context.Context, by string) (HandbookStatus, error) {
 	h := c.BuildHandbook(ctx)
+	if len(h.Problems) > 0 {
+		h = c.BuildHandbook(ctx)
+	}
+	if len(h.Problems) > 0 {
+		return HandbookStatus{}, fmt.Errorf("%w: Nicht alles erreichbar (%s) – der Ausdruck wäre unvollständig. Bitte vermerken, sobald alles erreichbar ist.",
+			ErrHandbookIncomplete, strings.Join(h.Problems, "; "))
+	}
 	handbookMu.Lock()
 	s := c.HandbookSettingsOf()
-	s.PrintedAt, s.PrintedBy, s.PrintedHashes = time.Now().Unix(), by, h.Hashes
+	s.PrintedAt, s.PrintedBy, s.PrintedHashes, s.PrintedLines = time.Now().Unix(), by, h.Hashes, h.lines
 	err := c.St.SetSetting(handbookSetting, s)
 	handbookMu.Unlock()
 	if err != nil {
@@ -235,11 +255,11 @@ func (c *Core) HandbookStatusInfo() HandbookStatus {
 	s := c.HandbookSettingsOf()
 	var st handbookStateData
 	_ = c.St.GetSetting(handbookState, &st)
-	return handbookStatus(s, st.Hashes, st.CheckedAt, time.Now())
+	return handbookStatus(s, st.Hashes, st.Lines, st.CheckedAt, time.Now())
 }
 
-func handbookStatus(s HandbookSettings, now map[string]string, checked int64, t time.Time) HandbookStatus {
-	out := HandbookStatus{State: "current", PrintedAt: s.PrintedAt, PrintedBy: s.PrintedBy, Changed: []string{}, CheckedAt: checked}
+func handbookStatus(s HandbookSettings, now map[string]string, lines map[string][]string, checked int64, t time.Time) HandbookStatus {
+	out := HandbookStatus{State: "current", PrintedAt: s.PrintedAt, PrintedBy: s.PrintedBy, Changed: []string{}, Details: []string{}, CheckedAt: checked}
 	if s.PrintedAt == 0 {
 		out.State = "never"
 		return out
@@ -252,6 +272,9 @@ func handbookStatus(s HandbookSettings, now map[string]string, checked int64, t 
 	for _, k := range keys {
 		if s.PrintedHashes[k] != now[k] {
 			out.Changed = append(out.Changed, handbookTitles[k])
+			if s.PrintedLines != nil && lines != nil {
+				out.Details = append(out.Details, lineDiff(handbookTitles[k], s.PrintedLines[k], lines[k])...)
+			}
 		}
 	}
 	switch {
@@ -298,7 +321,7 @@ func (c *Core) scheduleHandbook(now time.Time) {
 func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 	host, _ := os.Hostname()
 	h := Handbook{Built: time.Now().Unix(), Host: host, Version: c.Version, IPs: LocalIPs(), Settings: c.HandbookSettingsOf(),
-		Servers: []HBServer{}, Clusters: []HBCluster{}, Guests: []HBGuest{}, Rotations: []HBRotation{}, Archives: []HBArchive{},
+		Servers: []HBServer{}, Clusters: []HBCluster{}, Guests: []HBGuest{}, NoBackup: []HBGuest{}, Rotations: []HBRotation{}, Archives: []HBArchive{},
 		Keys: []HBKey{}, Accounts: []HBAccount{}, Shares: []HBShare{}, Problems: []string{}, Titles: handbookTitles}
 	if h.IPs == nil {
 		h.IPs = []string{}
@@ -382,7 +405,12 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 			for _, n := range names {
 				hc.Nodes = append(hc.Nodes, HBNode{Name: n, IP: addrs[n], HostOn: hostConfs[cl.ID].Enabled, HostBackup: hostStates[cl.ID][n].LastOK})
 			}
-			if storages, err := pve.Storages(ctx); err == nil {
+			storages, err := pve.Storages(ctx)
+			if err != nil { // without them the section would look changed
+				mu.Lock()
+				h.Problems = append(h.Problems, cl.Name+": Speicher nicht lesbar ("+err.Error()+")")
+				mu.Unlock()
+			} else {
 				for _, st := range storages {
 					if st.Type != "pbs" {
 						continue
@@ -415,12 +443,18 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 		guests, _ = c.Coverage(ctx)
 	}()
 	var guards []StorageGuard
+	var guardErrs []string
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		guards, _ = c.StorageGuards(ctx)
+		guards, guardErrs = c.StorageGuards(ctx)
 	}()
 	wg.Wait()
+	for _, e := range guardErrs { // a delete right not read must not look like a change
+		if !slices.Contains(h.Problems, e) {
+			h.Problems = append(h.Problems, e)
+		}
+	}
 
 	for ci := range h.Clusters {
 		for si := range h.Clusters[ci].Storages {
@@ -436,7 +470,7 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 			continue
 		}
 		hg := HBGuest{ID: g.VMID, Name: g.Name, Type: map[bool]string{true: "CT", false: "VM"}[g.Type == "lxc"], Node: g.Node, Cluster: g.ClusterName,
-			Fixed: []string{}, USB: []string{}, Archive: []string{}, Last: g.LastBackup, LastTest: g.Chain.Test.Last, InJob: g.InJob, NoBackup: g.NoBackup != nil}
+			Fixed: []string{}, USB: []string{}, Archive: []string{}, Last: g.LastBackup, LastTest: g.Chain.Test.Last, InJob: g.InJob, NoBackup: g.NoBackup}
 		if g.RTO != nil {
 			hg.Restore = "ca. " + rtoText(g.RTO.Total())
 		}
@@ -460,9 +494,14 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 		}
 		sort.Strings(hg.Fixed)
 		sort.Strings(hg.USB)
-		h.Guests = append(h.Guests, hg)
+		if hg.NoBackup != nil {
+			h.NoBackup = append(h.NoBackup, hg)
+		} else {
+			h.Guests = append(h.Guests, hg)
+		}
 	}
 	sort.Slice(h.Guests, func(i, j int) bool { return h.Guests[i].ID < h.Guests[j].ID })
+	sort.Slice(h.NoBackup, func(i, j int) bool { return h.NoBackup[i].ID < h.NoBackup[j].ID })
 
 	rots, _ := c.Rotations()
 	for _, r := range rots {
@@ -503,13 +542,17 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 	}
 	sort.Slice(h.Accounts, func(i, j int) bool { return h.Accounts[i].Username < h.Accounts[j].Username })
 
-	h.Hashes = h.sectionHashes()
+	h.Hashes, h.lines = h.sectionHashes(), h.sectionLines()
 	if len(h.Problems) == 0 { // a server that is down must not look like a change
-		_ = c.St.SetSetting(handbookState, handbookStateData{Hashes: h.Hashes, CheckedAt: time.Now().Unix()})
+		_ = c.St.SetSetting(handbookState, handbookStateData{Hashes: h.Hashes, Lines: h.lines, CheckedAt: time.Now().Unix()})
 	}
 	var st handbookStateData
 	_ = c.St.GetSetting(handbookState, &st)
-	h.Status = handbookStatus(h.Settings, h.Hashes, st.CheckedAt, time.Now())
+	if len(h.Problems) == 0 {
+		h.Status = handbookStatus(h.Settings, h.Hashes, h.lines, st.CheckedAt, time.Now())
+	} else { // compared as of the last complete reading
+		h.Status = handbookStatus(h.Settings, st.Hashes, st.Lines, st.CheckedAt, time.Now())
+	}
 	return h
 }
 
@@ -554,6 +597,9 @@ func (h Handbook) sectionHashes() map[string]string {
 	for _, g := range h.Guests {
 		guests = append(guests, fmt.Sprintf("%d|%s|%s|%v|%v|%v", g.ID, g.Name, g.Type, g.Fixed, g.USB, g.Archive))
 	}
+	for _, g := range h.NoBackup { // only marked guests: the others hash as before
+		guests = append(guests, fmt.Sprintf("%d|%s|%s|%v|%v|%v|nb:%s", g.ID, g.Name, g.Type, g.Fixed, g.USB, g.Archive, g.NoBackup.Note))
+	}
 	var keys []string
 	for _, k := range h.Keys {
 		keys = append(keys, k.Name+"|"+k.Fingerprint+"|"+strings.Join(k.Storages, ","))
@@ -569,4 +615,93 @@ func (h Handbook) sectionHashes() map[string]string {
 		"accounts":  sum(h.Accounts),
 		"shares":    sum(h.Shares),
 	}
+}
+
+// sectionLines are the contents of sectionHashes as readable lines: a changed section then says
+// what changed.
+func (h Handbook) sectionLines() map[string][]string {
+	out := map[string][]string{}
+	add := func(k, l string) { out[k] = append(out[k], l) }
+	onOff := map[bool]string{true: "an", false: "aus"}
+	for _, t := range []string{h.Settings.Contacts, h.Settings.Order, h.Settings.Notes} {
+		for _, l := range strings.Split(t, "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				add("contacts", l)
+			}
+		}
+	}
+	add("appliance", "Name "+h.Host)
+	for _, ip := range h.IPs {
+		add("appliance", "Adresse "+ip)
+	}
+	add("appliance", "Sicherung der Appliance "+onOff[h.SelfBackup.Enabled]+": "+strings.Join(h.SelfBackup.Targets, ", "))
+	for _, s := range h.Servers {
+		add("servers", fmt.Sprintf("%s – %s:%d, Fingerabdruck %s", s.Name, s.Address, s.Port, s.Fingerprint))
+		for _, st := range s.Stores {
+			add("servers", fmt.Sprintf("%s / %s: %s %s", s.Name, st.Name, st.Kind, st.Where))
+		}
+	}
+	guard := map[string]string{"protected": "geschützt", "open": "offen", "unknown": "unbekannt", "user": "Benutzer statt Token", "": "nicht geprüft"}
+	for _, c := range h.Clusters {
+		add("clusters", c.Name+" – "+c.Address)
+		for _, n := range c.Nodes {
+			add("clusters", fmt.Sprintf("%s / Knoten %s %s, Host-Sicherung %s", c.Name, n.Name, cmp.Or(n.IP, "ohne Adresse"), onOff[n.HostOn]))
+		}
+		for _, st := range c.Storages {
+			add("clusters", fmt.Sprintf("%s / Speicher %s → %s, verschlüsselt %s, Löschschutz %s", c.Name, st.Name, st.Target,
+				map[bool]string{true: "ja", false: "nein"}[st.Encrypted], cmp.Or(guard[st.Guard], st.Guard)))
+		}
+	}
+	for _, g := range h.Guests {
+		add("guests", fmt.Sprintf("%s %d %s: %s", g.Type, g.ID, g.Name, cmp.Or(strings.Join(slices.Concat(g.Fixed, g.USB, g.Archive), ", "), "keine Sicherung")))
+	}
+	for _, g := range h.NoBackup {
+		add("guests", fmt.Sprintf("%s %d %s: bewusst nicht gesichert – %s", g.Type, g.ID, g.Name, cmp.Or(g.NoBackup.Note, "ohne Grund")))
+	}
+	for _, r := range h.Rotations {
+		add("usb", fmt.Sprintf("%s (%s, an %s)", r.Name, r.Rhythm, r.Server))
+		for _, d := range r.Disks {
+			add("usb", fmt.Sprintf("%s / %s (%s) %s", r.Name, d.Label, d.Store, d.Plan))
+		}
+	}
+	for _, a := range h.Archives {
+		add("usb", fmt.Sprintf("Archiv-Platte %s (%s): %s, %s", a.Name, a.Store, a.Servers, cmp.Or(a.Location, "Ort nicht angegeben")))
+	}
+	for _, k := range h.Keys {
+		add("keys", fmt.Sprintf("%s: %s – %s", k.Name, k.Fingerprint, strings.Join(k.Storages, ", ")))
+	}
+	for _, a := range h.Accounts {
+		add("accounts", fmt.Sprintf("%s: %s, zweiter Faktor %s", a.Username, a.Role, onOff[a.TOTP]))
+	}
+	for _, sh := range h.Shares {
+		add("shares", fmt.Sprintf("%s (%s %s) → %s / %s", sh.Name, sh.Type, sh.Source, sh.Server, sh.Store))
+	}
+	return out
+}
+
+// lineDiff says what is new and what is gone in one section (a few lines at most).
+func lineDiff(title string, was, now []string) []string {
+	var out []string
+	more := 0
+	note := func(l string) {
+		if len(out) < 4 {
+			out = append(out, l)
+		} else {
+			more++
+		}
+	}
+	for _, l := range now {
+		if !slices.Contains(was, l) {
+			note(title + ": neu „" + l + "“")
+		}
+	}
+	for _, l := range was {
+		if !slices.Contains(now, l) {
+			note(title + ": nicht mehr „" + l + "“")
+		}
+	}
+	if more > 0 {
+		out = append(out, fmt.Sprintf("%s: und %d weitere", title, more))
+	}
+	return out
 }

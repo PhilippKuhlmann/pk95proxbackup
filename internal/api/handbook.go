@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"html/template"
 	"net/http"
 	"strings"
@@ -63,6 +64,8 @@ pre.cmd { font-family:Menlo,Consolas,monospace; font-size:11.5px; background:#f3
 .case { border:1px solid var(--line); border-radius:4px; padding:10px 14px; margin:0 0 10px; break-inside:avoid; }
 .case b.t { display:block; font-size:14px; margin-bottom:4px; }
 .sub { color:var(--muted); font-size:12px; } .nowrap { white-space:nowrap; } .num { font-variant-numeric:tabular-nums; } .err { color:#b91c1c; font-weight:600; }
+.skip { border:1px solid #fcd34d; border-left:4px solid #d97706; background:#fffbeb; border-radius:3px; padding:10px 12px; margin-top:14px; break-inside:avoid; }
+.skip h3 { margin-top:0; } .skip th { background:transparent; } .skip td { border-bottom-color:#fde68a; }
 .warn { background:#fef3c7; color:#78350f; border-left:4px solid #d97706; padding:8px 12px; margin:0 0 10px; }
 .empty { color:var(--muted); font-size:13px; margin:0; }
 footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
@@ -82,6 +85,12 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 <h3>Ansprechpartner</h3><div class="text">{{if .H.Settings.Contacts}}{{.H.Settings.Contacts}}{{else}}<span class="blank">Noch nicht eingetragen – wer wird angerufen (Name, Telefon, Dienstleister)?</span>{{end}}</div>
 <h3>Reihenfolge beim Wiederherstellen</h3><div class="text">{{if .H.Settings.Order}}{{.H.Settings.Order}}{{else}}<span class="blank">Noch nicht eingetragen – welche Server zuerst (z. B. Domänencontroller, Datenbank, Dateiserver)?</span>{{end}}</div>
 <h3>Wo liegt was</h3><div class="text">{{if .H.Settings.Notes}}{{.H.Settings.Notes}}{{else}}<span class="blank">Noch nicht eingetragen – wo liegen Wechselplatten, Umschlag mit Passwort und Papierschlüssel, Zugangsdaten?</span>{{end}}</div>
+{{if .H.NoBackup}}<div class="skip"><h3>Bewusst nicht gesichert</h3>
+<p class="sub" style="margin:0 0 6px">Für diese Server läuft keine Sicherung. Fallen sie aus, werden sie neu aufgesetzt – eine Wiederherstellung gibt es nicht.</p>
+<table><thead><tr><th>ID</th><th>Name</th><th>Knoten</th><th>Grund</th><th>Festgelegt</th></tr></thead><tbody>
+{{range .H.NoBackup}}<tr><td class="num"><b>{{.ID}}</b> <span class="sub">{{.Type}}</span></td><td><b>{{.Name}}</b>{{if or .Fixed .USB}}<div class="sub">ältere Sicherungen: {{join .Fixed ", "}}{{if and .Fixed .USB}}, {{end}}{{join .USB ", "}}</div>{{end}}</td><td>{{.Node}}</td>
+<td>{{if .NoBackup.Note}}{{.NoBackup.Note}}{{else}}<span class="blank">kein Grund angegeben</span>{{end}}</td><td class="nowrap num">{{day .NoBackup.At}}{{if .NoBackup.By}}<div class="sub">von {{.NoBackup.By}}</div>{{end}}</td></tr>{{end}}
+</tbody></table></div>{{end}}
 </section>
 
 <section><h2>2. Was tun, wenn …</h2>
@@ -130,10 +139,11 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 
 <section><h2>6. Wo liegt welcher Server</h2>{{if .H.Guests}}<table>
 <thead><tr><th>ID</th><th>Name</th><th>Knoten</th><th>Sicherungen auf</th><th>USB-Platten</th><th>Letzte Sicherung</th><th>Restore-Test</th><th>Dauer Wiederherstellung</th></tr></thead><tbody>
-{{range .H.Guests}}<tr><td class="num"><b>{{.ID}}</b> <span class="sub">{{.Type}}</span></td><td>{{.Name}}{{if .NoBackup}} <span class="sub">(bewusst nicht gesichert)</span>{{else if not .InJob}} <span class="err">(in keinem Job)</span>{{end}}</td><td>{{.Node}}</td>
+{{range .H.Guests}}<tr><td class="num"><b>{{.ID}}</b> <span class="sub">{{.Type}}</span></td><td>{{.Name}}{{if not .InJob}} <span class="err">(in keinem Job)</span>{{end}}</td><td>{{.Node}}</td>
 <td>{{join .Fixed ", "}}{{if .Archive}}<div class="sub">Archiv: {{join .Archive ", "}}</div>{{end}}</td><td>{{join .USB ", "}}</td>
 <td class="nowrap num">{{day .Last}}</td><td class="nowrap num">{{day .LastTest}}</td><td class="nowrap">{{.Restore}}</td></tr>{{end}}
-</tbody></table>{{else}}<p class="empty">Keine VMs und Container gefunden.</p>{{end}}</section>
+</tbody></table>{{else if not .H.NoBackup}}<p class="empty">Keine VMs und Container gefunden.</p>{{end}}
+{{if .H.NoBackup}}<p class="sub" style="margin:8px 0 0">Dazu {{len .H.NoBackup}} bewusst nicht gesichert – mit Grund unter „1. Im Notfall“.</p>{{end}}</section>
 
 <section><h2>7. Wechsel- und Archiv-Platten</h2>{{range .H.Rotations}}
 <h3>{{.Name}} <span class="sub">– {{.Rhythm}}, angesteckt an {{.Server}}</span></h3>
@@ -185,7 +195,7 @@ func (s *Server) getHandbook(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	h := s.C.BuildHandbook(ctx)
 	writeJSON(w, http.StatusOK, map[string]any{"contacts": h.Settings.Contacts, "order": h.Settings.Order, "notes": h.Settings.Notes,
-		"status": h.Status, "problems": h.Problems, "counts": map[string]int{"servers": len(h.Servers), "clusters": len(h.Clusters), "guests": len(h.Guests),
+		"status": h.Status, "problems": h.Problems, "counts": map[string]int{"servers": len(h.Servers), "clusters": len(h.Clusters), "guests": len(h.Guests), "nobackup": len(h.NoBackup),
 			"rotations": len(h.Rotations), "archives": len(h.Archives), "keys": len(h.Keys)}})
 }
 
@@ -209,6 +219,10 @@ func (s *Server) handbookPrinted(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
 	st, err := s.C.MarkHandbookPrinted(ctx, currentUser(r).Username)
+	if errors.Is(err, core.ErrHandbookIncomplete) {
+		writeErr(w, http.StatusConflict, strings.TrimPrefix(err.Error(), core.ErrHandbookIncomplete.Error()+": "))
+		return
+	}
 	if err != nil {
 		fail(w, err)
 		return

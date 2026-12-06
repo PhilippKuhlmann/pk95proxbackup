@@ -47,6 +47,17 @@ type PVE struct {
 	// OnBackup writes a backup onto a datastore of a Backup Server (nil: backups go nowhere).
 	// It fails when the datastore cannot take it (a USB disk that is not mounted).
 	OnBackup func(datastore, owner, typ, id string, t time.Time, size int64) error
+	failNext map[string]int // path → requests still to fail (a slow or broken answer)
+}
+
+// FailNext lets the next n requests to path fail (500), like a Proxmox VE that answers late.
+func (p *PVE) FailNext(path string, n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failNext == nil {
+		p.failNext = map[string]int{}
+	}
+	p.failNext[path] = n
 }
 
 // NodeLayout is what lies on the disks of a node: LVM volume groups and ZFS pools with their
@@ -269,6 +280,11 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.asRoot = root
+	if p.failNext[path] > 0 {
+		p.failNext[path]--
+		apiErr(w, 500, "got timeout")
+		return
+	}
 	if p.NoPrivs {
 		// Like Proxmox VE: lists come back empty, the job list needs Sys.Audit.
 		switch path {
