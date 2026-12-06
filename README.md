@@ -5,11 +5,24 @@ und einer eigenen Weboberfläche, über die du Sicherungen verwaltest und einric
 
 - **Sichern:** Sicherungsjobs in Proxmox VE anlegen, bearbeiten und sofort starten; einzelne VMs und
   Container „jetzt sichern“; Übersicht, welche Gäste wann wohin gesichert wurden und welche in keinem Job sind.
+- **Bewusst nicht sichern:** Gäste ohne Sicherungsjob (Testsysteme, Vorlagen …) lassen sich unter VMs & Container als
+  „Nicht sichern“ markieren, mit Grund. Die Übersicht meldet sie dann nicht mehr als ungesichert, die Liste zeigt Grund,
+  wer und wann; das Notfallhandbuch führt sie vorn in einem eigenen Block. Kommt der Gast in einen Job, wird er gelöscht
+  oder umbenannt, fällt die Markierung von selbst weg.
 - **Sicherungskette je Gast** (VMs & Container): Sicherung → Kopie auf einem zweiten Backup-Server → USB-Platte →
   Restore-Test, jedes Glied mit Alter und Ampel. Was auf USB-Platten liegt, merkt sich die Appliance beim Lesen und nach
   jeder Kopie – auch abgezogene Platten zählen. Reißt die Kette (z. B. gesichert, aber seit drei Wochen auf keiner
   Platte), erscheint ein Hinweis in der Übersicht.
 - **Wiederherstellen** aus jeder Sicherung als neuer Gast (das Original bleibt unberührt).
+- **Notfall-Wiederherstellung** (Wiederherstellen → Notfall-Wiederherstellung): nach einem Totalausfall mehrere oder
+  alle Server in einem Rutsch aus einem Datastore auf einen Knoten zurückholen – in Stufen: zuerst Domänencontroller,
+  DNS und Firewall, dann Datenbanken, dann der Rest. Jeder Server kommt unter seiner ID mit seinen MAC-Adressen zurück,
+  startet und muss laufen, bevor der nächste folgt. Fehlt dem neuen Knoten eine Netzwerkbrücke, kommt die Karte an die
+  gewählte Brücke. Fortschritt, Restzeit und Verlauf stehen auf der Seite; Abbrechen lässt den laufenden Server fertig werden.
+- **Wiederherstellungszeit (RTO)** je Gast (VMs & Container): wie lange das Zurückholen dauern würde – gemessen beim
+  Restore-Test des Gastes (Zurückspielen plus Start, bis er antwortet), sonst aus der Geschwindigkeit anderer
+  Restore-Tests und der Datenmenge, ohne Restore-Test mit angenommenen 100 MB/s. Mit einer Ziel-Zeit (für alle oder je
+  Gast) warnt die Appliance, wenn ein Gast länger bräuchte.
 - **Einzelne Disk zurückholen:** aus einer VM-Sicherung nur eine Platte zurückholen und zusätzlich an eine VM hängen
   (die eigene oder eine andere auf demselben Proxmox VE) – an der VM wird nichts überschrieben, eine laufende VM sieht
   die Disk sofort. Proxmox VE stellt nur ganze VMs wieder her; die Appliance spielt die Sicherung darum unter einer
@@ -40,8 +53,10 @@ und einer eigenen Weboberfläche, über die du Sicherungen verwaltest und einric
 - **Wechselplatten (USB):** Sätze aus zwei oder mehr Platten, die täglich oder wöchentlich getauscht werden – am PBS
   oder per USB-Durchreichung an dieser VM. Kopieren beim Anstecken und/oder zur Uhrzeit, aufräumen, aushängen,
   Meldung „kann abgezogen werden“, Erinnerung, wenn eine Platte lange nicht dran war. Mit **Wechselplan** bekommt
-  jede Platte ihre Wochentage – auch „1. bis 5. Freitag im Monat“ oder gerade/ungerade Kalenderwoche (Vorlage
-  „Mo–Do + Freitag 1–5“) –, die Liste zeigt „heute dran“, und auf Wunsch meldet die Appliance eine falsche Platte.
+  jede Platte ihre Wochentage – auch „1. bis 5. Freitag im Monat“, gerade/ungerade Kalenderwoche oder zwei Platten,
+  die sich Tag für Tag abwechseln („abwechselnd A/B“, läuft über Wochenende und Monatsende weiter; Vorlagen
+  „Mo–Do + Freitag 1–5“ und „2 Platten abwechselnd“) –, die Liste zeigt „heute dran“, und auf Wunsch meldet die
+  Appliance eine falsche Platte.
   Lässt sich eine Platte nicht mehr lesen (beschädigtes Dateisystem), steht dort die Empfehlung **„Neu aufsetzen“**:
   formatieren, neu befüllen und danach zur Kontrolle von der Platte zurücklesen (ein defektes USB-Gehäuse fällt so auf).
   Liegt auf den Platten nur die neueste Sicherung, kann die Appliance das auf Wunsch selbst tun und die Kopie wiederholen.
