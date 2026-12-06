@@ -75,9 +75,9 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 50; height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 0 20px 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .topbar .left, .topbar .right { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.brand { display: flex; align-items: center; gap: 8px; text-decoration: none; margin-left: 8px; }
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; text-decoration: none; margin-left: 8px; }
 .brand img { width: 32px; height: 32px; flex: none; }
-.brand span { font-weight: 600; font-size: 24px; color: var(--brand); white-space: nowrap; letter-spacing: -0.01em; }
+.brand > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 24px; color: var(--brand); white-space: nowrap; letter-spacing: -0.01em; }
 .bar-btn { display: inline-flex; align-items: center; justify-content: center; padding: 8px; border: 0; border-radius: var(--r-lg); background: transparent; color: var(--muted); cursor: pointer; }
 .bar-btn:hover { background: var(--hover); color: var(--ink); }
 .bar-btn .icon { width: 24px; height: 24px; }
@@ -420,7 +420,7 @@ dialog[data-busy] .dlg-x { display: none; }
   .mobile-only { display: inline-flex !important; }
 }
 @media (max-width: 720px) {
-  .brand span { font-size: 18px; }
+  .brand > span { font-size: 18px; }
   .user-chip .uname { display: none; }
   .grid { grid-template-columns: minmax(0, 1fr); }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -435,11 +435,17 @@ dialog[data-busy] .dlg-x { display: none; }
   .dlg-head { padding-right: 52px; }
 }
 @media (max-width: 480px) {
-  .topbar { padding: 0 8px 0 4px; }
+  /* phones: the logo stands for PK95, the buttons get a little closer */
+  .topbar { gap: 6px; padding: 0 6px 0 4px; }
+  .topbar .right { gap: 0; flex: none; }
+  .bar-btn { padding: 7px; }
+  .bar-btn .icon { width: 22px; height: 22px; }
   .brand { margin-left: 2px; }
-  .brand span { font-size: 16px; }
+  .brand > span { font-size: 17px; }
+  .brand-co { display: none; }
   .user-chip { display: none; }
 }
+@media (max-width: 360px) { .brand { gap: 6px; } .brand img { width: 26px; height: 26px; } .brand > span { font-size: 15px; } .bar-btn { padding: 6px; } }
 
 /* ---- running tasks in the top bar ---- */
 .run-wrap { position: relative; }

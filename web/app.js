@@ -591,7 +591,7 @@ function shell() {
       <div class="left">
         <button class="bar-btn mobile-only" type="button" data-menu aria-label="Seitenleiste öffnen">${icon("menu")}</button>
         <button class="bar-btn desk-only" type="button" data-collapse aria-label="Menü ein- oder ausklappen" title="Menü ein- oder ausklappen">${icon("menu")}</button>
-        <a href="/" data-go class="brand"><img src="/logo.svg" alt=""><span>PK95 ProxBackup</span></a>
+        <a href="/" data-go class="brand" aria-label="PK95 ProxBackup – Übersicht"><img src="/logo.svg" alt=""><span><span class="brand-co">PK95 </span>ProxBackup</span></a>
       </div>
       <div class="right">
         <button class="bar-btn maint-btn" type="button" data-maint title="Wartungsmodus" aria-label="Wartungsmodus" ${state.role === "admin" ? "" : "hidden"}>${icon("wrench")}<span class="maint-text" hidden></span></button>
