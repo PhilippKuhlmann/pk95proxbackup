@@ -4723,7 +4723,22 @@ PAGES["/zeitplan"] = async (el, token) => {
     const pos = (t) => Math.max(0, Math.min(100, ((t - from) / 864)));
     const hours = [0, 3, 6, 9, 12, 15, 18, 21];
     const now = Date.now() / 1000;
-    const nowLine = now >= from && now < to ? `<span class="tl-now" style="left:${pos(now)}%" title="Jetzt ${hmOf(now)}"></span>` : "";
+    // today: what is over is dimmed, the line marks now (and the axis names the time)
+    const isToday = now >= from && now < to;
+    const nowLine = isToday ? `<span class="tl-past" style="width:${pos(now)}%"></span><span class="tl-now" style="left:${pos(now)}%" title="Jetzt ${hmOf(now)}"></span>` : "";
+    // ticks next to the "jetzt" label are hidden (not removed, the phone layout counts them)
+    const nearPct = 80 / Math.max(300, (el.clientWidth || 800) - 64) * 100; // about the width of the label
+    const near = (x) => isToday && Math.abs(x - pos(now)) < nearPct;
+    const axis = () => hours.map((hr) => `<span class="tl-tick${near(hr / 24 * 100) ? " near" : ""}" style="left:${hr / 24 * 100}%">${String(hr).padStart(2, "0")}:00</span>`).join("") +
+      `<span class="tl-tick end${near(100) ? " near" : ""}">24:00</span>` +
+      (isToday ? `<span class="tl-now-tick" style="left:${pos(now)}%">jetzt ${hmOf(now)}</span>` : "");
+    // when a job does not run on the chosen day: its next start
+    const nextText = (it) => {
+      const s = (it.starts || []).find((x) => x >= to);
+      if (!s) return "in den nächsten Tagen nicht geplant";
+      const d = new Date(s * 1000);
+      return `an diesem Tag nicht – nächster Lauf ${DAY_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}.${d.getMonth() + 1}. ${hmOf(s)}`;
+    };
     // working hours of the chosen day as a band behind the bars
     const work = data.work || {};
     const workday = work.enabled && (work.weekdays || []).includes((new Date(from * 1000).getDay() + 6) % 7 + 1);
@@ -4742,8 +4757,8 @@ PAGES["/zeitplan"] = async (el, token) => {
           const clash = clashAt.has(it.key + "@" + b.s);
           const tip = `${it.title}: ${b.s < from ? "seit Vortag " : ""}${hmOf(b.s)}–${hmOf(b.e)} (${it.estimated ? "geschätzt" : "dauerte zuletzt"} ${fmtSecs(it.duration)})${clash ? " – gleichzeitig mit einem anderen Job auf demselben Datastore" : ""}`;
           const w = pos(b.e) - pos(b.s);
-          return `<button type="button" class="tl-bar ${tone[it.group]}${it.estimated ? " est" : ""}${clash ? " clash" : ""}" data-open="${esc(it.key)}" style="left:${pos(b.s)}%;width:${w}%" title="${esc(tip)}" aria-label="${esc(tip)}">${w > 7 ? `<span>${hmOf(Math.max(b.s, from))}</span>` : ""}</button>`;
-        }).join("")}</div></div>`;
+          return `<button type="button" class="tl-bar ${tone[it.group]}${it.estimated ? " est" : ""}${clash ? " clash" : ""}${b.e <= now ? " past" : ""}" data-open="${esc(it.key)}" style="left:${pos(b.s)}%;width:${w}%" title="${esc(tip)}" aria-label="${esc(tip)}">${w > 7 ? `<span>${hmOf(Math.max(b.s, from))}</span>` : ""}</button>`;
+        }).join("")}${own.length || !it.enabled ? "" : `<span class="tl-none"><span>${esc(nextText(it))}</span></span>`}</div></div>`;
     };
     const groups = TL_GROUPS.map(([g, label]) => {
       const list = items.filter((it) => it.group === g);
@@ -4772,19 +4787,20 @@ PAGES["/zeitplan"] = async (el, token) => {
         p.lane = i;
       }
       const h = Math.max(1, ends.length) * lane + 8;
-      return `<div class="tl-one"><div class="tl-track tl-one-axis">${hours.map((hr) => `<span class="tl-tick" style="left:${hr / 24 * 100}%">${String(hr).padStart(2, "0")}:00</span>`).join("")}<span class="tl-tick end">24:00</span></div>
+      return `<div class="tl-one"><div class="tl-track tl-one-axis">${axis()}</div>
         <div class="tl-track tl-one-track" style="height:${h}px">${grid}${nowLine}${placed.map((p) => {
           const clash = clashAt.has(p.it.key + "@" + p.s);
           const tip = `${p.it.title}: ${p.s < from ? "seit Vortag " : ""}${hmOf(p.s)}–${hmOf(p.e)} (${p.it.estimated ? "geschätzt" : "dauerte zuletzt"} ${fmtSecs(p.it.duration)})${clash ? " – gleichzeitig mit einem anderen Job auf demselben Datastore" : ""}`;
           const top = p.lane * lane + 4;
-          return `<button type="button" class="tl-bar ${tone[p.it.group]}${p.it.estimated ? " est" : ""}${clash ? " clash" : ""}" data-open="${esc(p.it.key)}" style="left:${p.x0}%;width:${p.x1 - p.x0}%;top:${top}px;bottom:auto;height:${lane - 8}px" title="${esc(tip)}" aria-label="${esc(tip)}">${p.inside ? `<span class="tl-in">${esc(p.label)}</span>` : ""}</button>
-            ${p.inside ? "" : `<button type="button" class="tl-tag${clash ? " clash" : ""}" data-open="${esc(p.it.key)}" tabindex="-1" style="${p.right ? `left:calc(${p.x1}% + 7px);max-width:calc(${100 - p.x1}% - 7px)` : `right:calc(${100 - p.x0}% + 7px)`};top:${top}px">${esc(p.label)}</button>`}`;
+          return `<button type="button" class="tl-bar ${tone[p.it.group]}${p.it.estimated ? " est" : ""}${clash ? " clash" : ""}${p.e <= now ? " past" : ""}" data-open="${esc(p.it.key)}" style="left:${p.x0}%;width:${p.x1 - p.x0}%;top:${top}px;bottom:auto;height:${lane - 8}px" title="${esc(tip)}" aria-label="${esc(tip)}">${p.inside ? `<span class="tl-in">${esc(p.label)}</span>` : ""}</button>
+            ${p.inside ? "" : `<button type="button" class="tl-tag${clash ? " clash" : ""}${p.e <= now ? " past" : ""}" data-open="${esc(p.it.key)}" tabindex="-1" style="${p.right ? `left:calc(${p.x1}% + 7px);max-width:calc(${100 - p.x1}% - 7px)` : `right:calc(${100 - p.x0}% + 7px)`};top:${top}px">${esc(p.label)}</button>`}`;
         }).join("")}</div></div>`;
     };
     const tabs = Array.from({ length: 7 }, (_, n) => {
       const d = new Date(dayStart(n) * 1000);
-      const name = n === 0 ? "Heute" : n === 1 ? "Morgen" : `${DAY_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}.${d.getMonth() + 1}.`;
-      return `<button type="button" data-day="${n}" aria-pressed="${n === day}">${name}</button>`;
+      // phones show the weekday only, so all seven days fit
+      const name = n === 0 ? "Heute" : n === 1 ? "Morgen" : `${DAY_SHORT[(d.getDay() + 6) % 7]}<span class="tl-date"> ${d.getDate()}.${d.getMonth() + 1}.</span>`;
+      return `<button type="button" data-day="${n}" aria-pressed="${n === day}" aria-label="${n > 1 ? `${DAY_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}.${d.getMonth() + 1}.` : name}">${name}</button>`;
     }).join("");
     const unplanned = data.items.filter((it) => it.problem);
     const proposal = suggestion ? `<div class="panel tl-proposal"><div class="panel-head"><div><div class="panel-title">Vorschlag – noch nicht gespeichert</div>
@@ -4801,14 +4817,15 @@ PAGES["/zeitplan"] = async (el, token) => {
       (data.errors.length ? `<div class="panel">${callout("yellow", "Nicht alles erreichbar", esc(data.errors.join(" · ")))}</div>` : "") +
       `<div class="panel flush"><div class="panel-head"><div class="flex" style="gap:8px;flex-wrap:wrap;min-width:0"><div class="seg tl-days" role="group" aria-label="Tag">${tabs}</div>
         <div class="seg" role="group" aria-label="Ansicht"><button type="button" data-view="one" aria-pressed="${view === "one"}">Eine Zeitleiste</button><button type="button" data-view="rows" aria-pressed="${view === "rows"}">Je Job</button></div></div>
-        <div class="tl-legend">${TL_TONES.map(([t, l]) => `<span><span class="tl-dot ${t}"></span>${l}</span>`).join("")}<span><span class="tl-dot est"></span>geschätzt</span>${work.enabled ? `<span><span class="tl-dot work"></span>Arbeitszeit</span>` : ""}</div></div>
+        <div class="tl-legend">${TL_TONES.filter(([t]) => items.some((it) => tone[it.group] === t && (it.starts || []).length)).map(([t, l]) => `<span><span class="tl-dot ${t}"></span>${l}</span>`).join("")}${items.some((it) => it.estimated) ? `<span><span class="tl-dot est"></span>geschätzt</span>` : ""}${work.enabled ? `<span><span class="tl-dot work"></span>Arbeitszeit</span>` : ""}</div></div>
         ${clashes.length ? `<div style="padding:0 16px 12px">${callout("yellow", `${clashes.length} ${clashes.length === 1 ? "Überschneidung" : "Überschneidungen"} auf demselben Datastore`,
           `Das klappt, macht aber beides langsamer. Besser nacheinander legen.<ul class="tl-clashes">${clashes.slice(0, 8).map(({ a, b, store }) =>
-            `<li><b>${esc(a.it.title)}</b> ${hmOf(a.s)}–${hmOf(a.e)} und <b>${esc(b.it.title)}</b> ${hmOf(b.s)}–${hmOf(b.e)} auf ${esc(storeName(store))}</li>`).join("")}</ul>`)}</div>` : ""}
+            `<li><b>${esc(a.it.title)}</b> ${hmOf(a.s)}–${hmOf(a.e)} und <b>${esc(b.it.title)}</b> ${hmOf(b.s)}–${hmOf(b.e)} auf ${esc(storeName(store))}</li>`).join("")}</ul>`,
+          suggestion ? "" : `<button class="btn sm" type="button" data-suggest>${icon("sparkles")} Plan vorschlagen</button>`)}</div>` : ""}
         ${atWork.length ? `<div style="padding:0 16px 12px">${callout("", `${atWork.length === 1 ? "1 Job läuft" : `${atWork.length} Jobs laufen`} in der Arbeitszeit (${esc(work.from)}–${esc(work.to)})`,
           `${atWork.slice(0, 8).map((b) => `<b>${esc(b.it.title)}</b> ${hmOf(b.s)}–${hmOf(b.e)}`).join(" · ")}. Sicherungen dürfen das, sie stören kaum; Aufräumen, Freigeben und Prüfen legt „Plan vorschlagen“ davor oder dahinter.`)}</div>` : ""}
         ${view === "one" ? (bars.length ? together() : `<div class="row muted" style="padding:0 16px 16px">An diesem Tag ist nichts geplant.</div>`) : `<div class="tl-scroll"><div class="tl">
-          <div class="tl-row tl-axis"><span class="tl-label"></span><div class="tl-track">${hours.map((h) => `<span class="tl-tick" style="left:${h / 24 * 100}%">${String(h).padStart(2, "0")}:00</span>`).join("")}<span class="tl-tick end">24:00</span></div></div>
+          <div class="tl-row tl-axis"><span class="tl-label"></span><div class="tl-track">${axis()}</div></div>
           ${groups || `<div class="row muted">Nichts geplant.</div>`}
         </div></div>`}</div>` +
       (unplanned.length ? `<div class="panel"><div class="panel-head"><div class="panel-title">Nicht im Plan</div></div>${unplanned.map((it) => `<div class="small">${esc(it.title)}: ${esc(it.problem)}</div>`).join("")}</div>` : "");
@@ -4821,7 +4838,8 @@ PAGES["/zeitplan"] = async (el, token) => {
     qs("[data-reload]", el).onclick = async () => { await load(); draw(); };
     const wbtn = qs("[data-work]", el);
     if (wbtn) wbtn.onclick = () => workHoursDialog(work, async () => { await load(); if (token === pageToken) draw(); });
-    qs("[data-suggest]", el).onclick = async (e) => {
+    // in the head and in the overlap note; the proposal appears at the top of the page
+    qsa("[data-suggest]", el).forEach((sb) => sb.onclick = async (e) => {
       e.currentTarget.disabled = true;
       try {
         const r = await GET("/api/zeitplan/vorschlag");
@@ -4834,7 +4852,8 @@ PAGES["/zeitplan"] = async (el, token) => {
         }
       } catch (err) { toastErr(err); }
       draw();
-    };
+      qs(".tl-proposal", el)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    });
     qsa("[data-pick]", el).forEach((c) => c.onchange = () => { c.checked ? picked.add(c.dataset.pick) : picked.delete(c.dataset.pick); draw(); });
     const discard = qs("[data-discard]", el);
     if (discard) discard.onclick = () => { suggestion = null; picked = new Set(); draw(); };

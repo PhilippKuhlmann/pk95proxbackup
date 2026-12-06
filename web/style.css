@@ -231,7 +231,7 @@ textarea { resize: vertical; min-height: 80px; }
 
 /* ---- callout (x-callout) ---- */
 .callout { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 12px; padding: 16px; border: 1px solid var(--c200); border-radius: var(--r-xl); background: var(--c50); box-shadow: var(--shadow-xs); }
-.callout .ct { min-width: 0; flex: 1; }
+.callout .ct { min-width: 0; flex: 1 1 280px; } /* the actions go below the text on narrow screens */
 .callout .ch { font-weight: 700; color: var(--c900); }
 .callout .cb { font-size: 14px; color: var(--c700); overflow-wrap: anywhere; }
 .callout.yellow { border-color: #fcd34d; background: #fffbeb; } .callout.yellow .ch { color: #78350f; } .callout.yellow .cb { color: #92400e; }
@@ -850,9 +850,9 @@ input.otp-input::placeholder { letter-spacing: 0.3em; }
 @media (max-width: 560px) { .run-sq { width: 8px; } .run-strip { gap: 2px; } }
 
 /* Zeitplan: per job a 24-hour track with its runs */
-:root { --tl-save: #1f73d6; --tl-copy: #0f8a80; --tl-check: #3a8f37; --tl-clean: #b8740a; --tl-update: #6b7380; --tl-now: #e11d48; }
-:root[data-theme="dark"] { --tl-save: #4a9cf2; --tl-copy: #2bb0a5; --tl-check: #5fb85c; --tl-clean: #e3a03a; --tl-update: #9aa3b0; --tl-now: #fb7185; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --tl-save: #4a9cf2; --tl-copy: #2bb0a5; --tl-check: #5fb85c; --tl-clean: #e3a03a; --tl-update: #9aa3b0; --tl-now: #fb7185; } }
+:root { --tl-save: #1f73d6; --tl-copy: #0f8a80; --tl-check: #3a8f37; --tl-clean: #b4458f; --tl-update: #6b7380; --tl-now: #e11d48; }
+:root[data-theme="dark"] { --tl-save: #4a9cf2; --tl-copy: #2bb0a5; --tl-check: #5fb85c; --tl-clean: #f08cc4; --tl-update: #9aa3b0; --tl-now: #fb7185; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --tl-save: #4a9cf2; --tl-copy: #2bb0a5; --tl-check: #5fb85c; --tl-clean: #f08cc4; --tl-update: #9aa3b0; --tl-now: #fb7185; } }
 .tl-scroll { overflow-x: auto; }
 .tl { min-width: 760px; padding-bottom: 12px; }
 .tl-row { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: center; min-height: 42px; border-top: 1px solid var(--line-soft); }
@@ -870,6 +870,15 @@ input.otp-input::placeholder { letter-spacing: 0.3em; }
 .tl-tick:first-child { transform: none; }
 .tl-tick.end { left: 100%; transform: translateX(-100%); }
 .tl-now { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--tl-now); z-index: 2; pointer-events: none; }
+/* today: the hours that are over sit behind a veil; the axis names the time */
+.tl-past { position: absolute; left: 0; top: 0; bottom: 0; background: var(--panel); opacity: .6; border-radius: var(--r) 0 0 var(--r); pointer-events: none; }
+.tl-bar.past, .tl-tag.past { opacity: .45; }
+.tl-bar.past:hover, .tl-tag.past:hover, .tl-bar.past:focus-visible { opacity: 1; }
+.tl-now-tick { position: absolute; top: 1px; transform: translateX(-50%); padding: 0 5px; border-radius: var(--r); background: var(--tl-now); color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; white-space: nowrap; font-variant-numeric: tabular-nums; z-index: 3; }
+.tl-tick.near { visibility: hidden; }
+/* a job without a run on the chosen day says when it runs next */
+.tl-none { position: absolute; left: 10px; right: 10px; top: 0; bottom: 0; display: flex; align-items: center; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 3; pointer-events: none; }
+.tl-none span { padding: 1px 6px; border-radius: var(--r); background: var(--panel); overflow: hidden; text-overflow: ellipsis; }
 .tl-bar { position: absolute; top: 4px; bottom: 4px; min-width: 4px; padding: 0 5px; border: 0; border-radius: var(--r); color: #fff; font: 600 11px/20px var(--font); text-align: left; white-space: nowrap; overflow: hidden; cursor: pointer; z-index: 1; }
 .tl-bar.save, .tl-dot.save { background-color: var(--tl-save); }
 .tl-bar.copy, .tl-dot.copy { background-color: var(--tl-copy); }
@@ -888,6 +897,7 @@ input.otp-input::placeholder { letter-spacing: 0.3em; }
 .tl-legend .tl-dot { margin-top: 0; }
 .tl-days { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .tl-days button { white-space: nowrap; }
+@media (max-width: 640px) { .tl-date { display: none; } .tl-days button { padding: 6px 9px; } }
 .tl-clashes { margin: 6px 0 0; padding-left: 18px; }
 .tl-edit { display: grid; gap: 10px; margin: 0; padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: var(--r-lg); }
 .tl-edit legend { padding: 0 6px; font-size: 13px; font-weight: 600; }
@@ -914,7 +924,7 @@ input.otp-input::placeholder { letter-spacing: 0.3em; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tl-tag.clash { color: #fbbf24; } }
 @media (max-width: 640px) { .tl-one .tl-tick:nth-child(even) { display: none; } }
 .tl-in { display: block; overflow: hidden; text-overflow: ellipsis; font: 600 11.5px/18px var(--font); }
-.tl-proposal { border-color: var(--c300); }
+.tl-proposal { border-color: var(--c300); scroll-margin-top: 80px; } /* below the fixed top bar */
 :root[data-theme="dark"] .tl-proposal { border-color: var(--c800); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tl-proposal { border-color: var(--c800); } }
 .tl-change { align-items: flex-start; cursor: pointer; }
