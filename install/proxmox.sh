@@ -4,12 +4,13 @@
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/PhilippKuhlmann/pk95proxbackup/main/install/proxmox.sh)"
 #
 # Creates a Debian 13 VM from the official cloud image. On first boot cloud-init runs
-# install/appliance.sh inside the VM: it installs Proxmox Backup Server and PK95 ProxBackup.
+# install/appliance.sh inside the VM: it installs Proxmox Backup Server (unless LOCAL_PBS=n:
+# then the appliance only manages existing Backup Servers) and PK95 ProxBackup.
 # Afterwards the script shows the address and the setup code of the web interface.
 #
 # Asks step by step (Enter keeps the suggestion). Environment variables become the suggestions,
-# e.g. VMID=260 IP=192.168.1.60/24 GW=192.168.1.1 DATA_DISK=500; without a terminal the script
-# runs unattended with them.
+# e.g. VMID=260 IP=192.168.1.60/24 GW=192.168.1.1 DATA_DISK=500 LOCAL_PBS=n; without a terminal
+# the script runs unattended with them.
 set -euo pipefail
 
 REPO="${PK95PB_REPO:-PhilippKuhlmann/pk95proxbackup}"
@@ -67,7 +68,8 @@ id_free() {
 }
 hostname_ok() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; }
 cores_ok() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 1 && $1 <= 64 )); }
-memory_ok() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 2048 )); }
+memory_ok() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= (WITH_PBS ? 2048 : 1024) )); }
+yn_ok() { [[ "$1" =~ ^[JjYyNn]$ ]]; }
 disk_ok() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 16 )); }
 data_ok() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 == 0 || $1 >= 32 )); }
 vlan_ok() { [[ -z "$1" ]] || { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 1 && $1 <= 4094 )); }; }
@@ -95,15 +97,27 @@ bold "1. VM"
 ask VMID "VM-ID" "${VMID:-$(pvesh get /cluster/nextid)}" id_free "Eine freie ID ab 100 (diese ist vergeben oder ungültig)."
 ask VM_HOSTNAME "Hostname" "${VM_HOSTNAME:-pk95-backup}" hostname_ok "Kleinbuchstaben, Ziffern und Bindestriche."
 echo
-bold "2. Ressourcen"
+bold "2. Backup-Server"
+(( TTY )) && echo "  j = Proxmox Backup Server in dieser VM (Sicherungen liegen hier oder auf NFS/SMB/USB)."
+(( TTY )) && echo "  n = nur vorhandene Backup-Server verwalten, die später unter „Backup-Server“ eingetragen werden."
+ask LOCAL_PBS "Eigenen Backup-Server in der VM installieren? (j/n)" "${LOCAL_PBS:-j}" yn_ok "Bitte j oder n."
+WITH_PBS=0; [[ "$LOCAL_PBS" =~ ^[JjYy]$ ]] && WITH_PBS=1
+echo
+bold "3. Ressourcen"
 ask CORES "CPU-Kerne" "${CORES:-2}" cores_ok "Eine Zahl von 1 bis 64."
-ask MEMORY "RAM in MB" "${MEMORY:-4096}" memory_ok "Mindestens 2048 MB (Proxmox Backup Server)."
-ask DISK "Systemplatte in GB" "${DISK:-32}" disk_ok "Mindestens 16 GB."
-ask DATA_DISK "Datenplatte für Sicherungen in GB (0 = keine)" "${DATA_DISK:-0}" data_ok "0 oder mindestens 32 GB. Ohne Datenplatte: NFS/SMB oder USB als Ziel."
+if (( WITH_PBS )); then
+  ask MEMORY "RAM in MB" "${MEMORY:-4096}" memory_ok "Mindestens 2048 MB (Proxmox Backup Server)."
+  ask DISK "Systemplatte in GB" "${DISK:-32}" disk_ok "Mindestens 16 GB."
+  ask DATA_DISK "Datenplatte für Sicherungen in GB (0 = keine)" "${DATA_DISK:-0}" data_ok "0 oder mindestens 32 GB. Ohne Datenplatte: NFS/SMB oder USB als Ziel."
+else
+  ask MEMORY "RAM in MB" "${MEMORY:-2048}" memory_ok "Mindestens 1024 MB."
+  ask DISK "Systemplatte in GB" "${DISK:-16}" disk_ok "Mindestens 16 GB."
+  DATA_DISK=0
+fi
 (( TTY )) && echo "  Speicher für die Platten:"
 choose STORAGE "Speicher" "$default_storage" "${storages[@]}"
 echo
-bold "3. Netzwerk"
+bold "4. Netzwerk"
 (( TTY )) && echo "  Bridge:"
 choose BRIDGE "Bridge" "${BRIDGE:-${bridges[0]}}" "${bridges[@]}"
 ask VLAN "VLAN-Tag (leer = keins)" "${VLAN:-}" vlan_ok "Leer lassen oder eine Zahl von 1 bis 4094."
@@ -114,8 +128,12 @@ if [[ "$IP" != dhcp ]]; then
   ask DNS "DNS-Server" "${DNS:-$GW}" dns_ok "Eine Adresse wie 192.168.1.1."
 fi
 echo
-bold "4. Zugang"
-echo "  Das root-Passwort gilt für die Konsole der VM und die Oberfläche des Backup-Servers (Port 8007)."
+bold "5. Zugang"
+if (( WITH_PBS )); then
+  echo "  Das root-Passwort gilt für die Konsole der VM und die Oberfläche des Backup-Servers (Port 8007)."
+else
+  echo "  Das root-Passwort gilt für die Konsole der VM."
+fi
 ROOT_PASSWORD="${ROOT_PASSWORD:-}"
 if (( TTY )) && [[ -z "$ROOT_PASSWORD" ]]; then
   while :; do
@@ -158,7 +176,7 @@ fi
 
 echo
 bold "Zusammenfassung"
-echo "  VM-ID ${VMID} · Hostname ${VM_HOSTNAME}"
+echo "  VM-ID ${VMID} · Hostname ${VM_HOSTNAME} · $( (( WITH_PBS )) && echo "mit eigenem Backup-Server" || echo "ohne eigenen Backup-Server")"
 echo "  ${CORES} Kerne · ${MEMORY} MB RAM · System ${DISK} GB$( (( DATA_DISK > 0 )) && echo " · Daten ${DATA_DISK} GB") auf ${STORAGE}"
 echo "  Netz ${BRIDGE}${VLAN:+ · VLAN ${VLAN}} · IP ${IP}${GW:+ · Gateway ${GW}}${DNS:+ · DNS ${DNS}}"
 echo "  Snippets auf ${SNIPPETS}${ENABLE_SNIPPETS:+ (wird eingeschaltet)}"
@@ -202,7 +220,7 @@ packages:
   - ca-certificates
 runcmd:
   - [systemctl, enable, --now, qemu-guest-agent]
-  - [bash, -c, "curl -fsSL --retry 5 ${RAW}/install/appliance.sh -o /root/pk95-appliance.sh && PK95PB_REPO=${REPO} PK95PB_RAW=${RAW} bash /root/pk95-appliance.sh > /var/log/pk95-install.log 2>&1"]
+  - [bash, -c, "curl -fsSL --retry 5 ${RAW}/install/appliance.sh -o /root/pk95-appliance.sh && PK95PB_REPO=${REPO} PK95PB_RAW=${RAW} INSTALL_PBS=${WITH_PBS} bash /root/pk95-appliance.sh > /var/log/pk95-install.log 2>&1"]
 EOF
 
 # --- VM ------------------------------------------------------------------------------------
@@ -211,7 +229,7 @@ net="virtio,bridge=${BRIDGE}${VLAN:+,tag=${VLAN}}"
 qm create "$VMID" --name "$VM_HOSTNAME" --cores "$CORES" --cpu host --memory "$MEMORY" \
   --machine q35 --ostype l26 --scsihw virtio-scsi-single --net0 "$net" \
   --agent enabled=1 --serial0 socket --vga serial0 --onboot 1 --tags pk95 \
-  --description "PK95 ProxBackup – Backup-Appliance (Proxmox Backup Server + Weboberfläche)" >/dev/null
+  --description "PK95 ProxBackup – Backup-Appliance ($( (( WITH_PBS )) && echo "Proxmox Backup Server + Weboberfläche" || echo "Weboberfläche für vorhandene Backup-Server"))" >/dev/null
 qm set "$VMID" --scsi0 "${STORAGE}:0,import-from=${img},discard=on,iothread=1" >/dev/null
 qm resize "$VMID" scsi0 "${DISK}G" >/dev/null
 if (( DATA_DISK > 0 )); then
@@ -225,7 +243,7 @@ qm set "$VMID" --ciuser root --cipassword "$ROOT_PASSWORD" --ipconfig0 "$ipcfg" 
   --cicustom "vendor=${SNIPPETS}:snippets/pk95proxbackup-${VMID}.yaml" >/dev/null
 qm start "$VMID"
 
-blue "Warte auf die VM (Debian startet, danach werden PBS und die Appliance installiert – 5 bis 15 Minuten)"
+blue "Warte auf die VM (Debian startet, danach wird die Appliance installiert – 5 bis 15 Minuten)"
 for _ in $(seq 1 180); do qm agent "$VMID" ping >/dev/null 2>&1 && break; sleep 5; done
 qm agent "$VMID" ping >/dev/null 2>&1 || fail "Der Gast-Agent meldet sich nicht. Konsole der VM ${VMID} prüfen (Log: /var/log/pk95-install.log)."
 
@@ -252,10 +270,13 @@ bold "Fertig! PK95 ProxBackup läuft in VM ${VMID}."
 echo
 echo "  Weboberfläche:     https://${ip:-<IP der VM>}"
 echo "  Einrichtungscode:  ${code}"
-echo "  Backup-Server:     https://${ip:-<IP der VM>}:8007 (root@pam)"
+(( WITH_PBS )) && echo "  Backup-Server:     https://${ip:-<IP der VM>}:8007 (root@pam)"
 (( GENERATED_PW )) && echo "  root-Passwort:     ${ROOT_PASSWORD}   (bitte notieren)"
 (( DATA_DISK > 0 )) && echo "  Datenplatte:       ${DATA_DISK} GB – in der Oberfläche unter Datastores → „Freie Platte“ einrichten."
 echo
 echo "  Das Zertifikat ist selbst signiert; der Browser warnt beim ersten Aufruf."
 echo "  Danach unter Verbindungen diesen Proxmox VE mit einem API-Token eintragen:"
 echo "    pveum user token add root@pam pk95 --privsep 0"
+if (( ! WITH_PBS )); then
+  echo "  Ohne eigenen Backup-Server: unter Backup-Server die vorhandenen PBS mit API-Token eintragen."
+fi

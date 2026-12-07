@@ -210,7 +210,7 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	host, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": s.C.Version, "hostname": host, "ips": core.LocalIPs(), "ssh_key": hostexec.PublicKey(s.C.Signer),
-		"local_pbs": core.HasLocalPBS(), "user": currentUser(r).Username, "time": time.Now().Unix(),
+		"local_pbs": s.C.HasPBS(), "user": currentUser(r).Username, "time": time.Now().Unix(),
 	})
 }
 

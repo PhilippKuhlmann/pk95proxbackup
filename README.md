@@ -1,7 +1,232 @@
 # PK95 ProxBackup
 
-Backup-Appliance für Proxmox im Design von PK95 Core. Eine Debian-13-VM mit **Proxmox Backup Server**
-und einer eigenen Weboberfläche, über die du Sicherungen verwaltest und einrichtest:
+Backup-Appliance für Proxmox: eine Debian-13-VM mit einer eigenen Weboberfläche, über die du die Sicherungen
+deiner Proxmox-VE-Umgebung einrichtest, überwachst und zurückholst. Wahlweise mit eigenem **Proxmox Backup Server**
+in der VM oder **nur für vorhandene Backup-Server** – dann verwaltet die Appliance einen oder mehrere PBS im Netz,
+ohne selbst Sicherungen zu speichern.
+
+- Sicherungsjobs, Kopien auf einen zweiten Server, USB-Wechselplatten und Archiv-Platten, Cloud-Speicher (S3)
+- Wiederherstellen ganzer Server, einzelner Disks oder Dateien – auch alle Server nach einem Totalausfall
+- Restore-Tests nach Zeitplan, Löschschutz gegen Erpressersoftware, Warnung bei auffälligen Sicherungen
+- Festplatten (SMART), Platzprognose, Updates der Backup-Server, Benachrichtigung per Mail, Telegram oder Push
+- Notfallhandbuch, Sicherungsnachweis und Monatsbericht zum Ausdrucken
+
+Die Oberfläche ist deutsch, ein einziges Programm ohne weitere Abhängigkeiten.
+
+## Inhalt
+
+- [Voraussetzungen](#voraussetzungen)
+- [Installation](#installation)
+  - [Als VM auf Proxmox VE (empfohlen)](#als-vm-auf-proxmox-ve-empfohlen)
+  - [Auf einer vorhandenen Debian-13-VM](#auf-einer-vorhandenen-debian-13-vm)
+  - [Auf einem vorhandenen Proxmox Backup Server](#auf-einem-vorhandenen-proxmox-backup-server)
+  - [Ohne eigenen Backup-Server](#ohne-eigenen-backup-server)
+  - [Eigenen Backup-Server nachrüsten oder entfernen](#eigenen-backup-server-nachrüsten-oder-entfernen)
+- [Ersteinrichtung](#ersteinrichtung)
+- [Aktualisieren](#aktualisieren)
+- [Fehlersuche](#fehlersuche)
+- [Funktionen im Detail](#funktionen-im-detail)
+- [NFS und SMB](#nfs-und-smb)
+- [Sicherheit](#sicherheit)
+- [Entwicklung](#entwicklung)
+
+## Voraussetzungen
+
+- Ein aktuelles **Proxmox VE** mit Zugang zur Shell eines Knotens (als root).
+- Für die VM: 2 Kerne, 4 GB RAM und 32 GB Systemplatte mit eigenem Backup-Server; ohne eigenen Backup-Server
+  reichen 2 GB RAM und 16 GB. Dazu Platz für die Sicherungen: eine zweite virtuelle Platte, eine NFS-/SMB-Freigabe
+  oder USB-Platten.
+- **Internetzugang** während der Installation: GitHub (Programm), `cloud.debian.org` (Debian-Image) und
+  `download.proxmox.com` (Backup-Server bzw. Backup-Client).
+- **amd64**. Auf arm64 läuft die Appliance nur ohne eigenen Backup-Server (Proxmox Backup Server gibt es nur für amd64).
+- Im Netz erreichbar: die Appliance braucht Port 8006 der Proxmox-VE-Knoten und Port 8007 der Backup-Server,
+  Proxmox VE braucht Port 8007 des Backup-Servers. Die Oberfläche läuft auf Port 443 (80 leitet um).
+
+## Installation
+
+### Als VM auf Proxmox VE (empfohlen)
+
+In der Shell eines Proxmox-VE-Knotens (Weboberfläche → Knoten → Shell) als root:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/PhilippKuhlmann/pk95proxbackup/main/install/proxmox.sh)"
+```
+
+Das Skript fragt Schritt für Schritt, Enter übernimmt den Vorschlag in Klammern:
+
+| Frage | Vorschlag | Hinweis |
+|---|---|---|
+| VM-ID, Hostname | nächste freie ID, `pk95-backup` | |
+| Eigenen Backup-Server in der VM installieren? | `j` | `n` = nur vorhandene PBS verwalten, siehe [Ohne eigenen Backup-Server](#ohne-eigenen-backup-server) |
+| CPU-Kerne, RAM, Systemplatte | 2 · 4096 MB · 32 GB | ohne eigenen Backup-Server 2048 MB · 16 GB |
+| Datenplatte für Sicherungen | 0 = keine | z. B. `500` für 500 GB; Proxmox VE sichert diese Platte nicht mit (`backup=0`) |
+| Speicher | `local-lvm` bzw. `local-zfs` | wo die Platten der VM liegen |
+| Bridge, VLAN, IP | `vmbr0`, kein VLAN, `dhcp` | feste Adresse als `192.168.1.20/24`, dann Gateway und DNS |
+| root-Passwort | – | für die Konsole der VM und die Oberfläche des Backup-Servers (Port 8007); leer = wird erzeugt und angezeigt |
+| SSH-Schlüssel übernehmen | ja | die Schlüssel aus `/root/.ssh/authorized_keys` des Knotens |
+
+Danach lädt das Skript das offizielle Debian-13-Cloud-Image (mit Prüfsumme), legt die VM an und startet sie. Beim
+ersten Start installiert die VM den Backup-Server und die Appliance; das dauert 5 bis 15 Minuten. Am Ende stehen
+**Adresse und Einrichtungscode** im Terminal:
+
+```
+Fertig! PK95 ProxBackup läuft in VM 260.
+
+  Weboberfläche:     https://192.168.1.20
+  Einrichtungscode:  ABCD-EFGH
+```
+
+Cloud-init braucht für das Startskript einen Speicher mit dem Inhalt „Snippets“. Gibt es keinen, bietet das Skript an,
+ihn beim Speicher `local` einzuschalten.
+
+**Ohne Rückfragen:** Umgebungsvariablen werden zu Vorschlägen; ohne Terminal läuft das Skript mit ihnen durch.
+
+```bash
+VMID=260 VM_HOSTNAME=pk95-backup IP=192.168.1.20/24 GW=192.168.1.1 DNS=192.168.1.1 DATA_DISK=500 \
+  bash -c "$(curl -fsSL https://raw.githubusercontent.com/PhilippKuhlmann/pk95proxbackup/main/install/proxmox.sh)" </dev/null
+```
+
+Weitere Variablen: `LOCAL_PBS` (`j`/`n`), `CORES`, `MEMORY`, `DISK`, `STORAGE`, `BRIDGE`, `VLAN`, `ROOT_PASSWORD`,
+`COPY_SSH_KEYS` (`0` = keine Schlüssel übernehmen), `SNIPPETS` (Speicher für das Startskript).
+
+### Auf einer vorhandenen Debian-13-VM
+
+Auf einer frischen Debian-13-Installation (trixie) als root:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/PhilippKuhlmann/pk95proxbackup/main/install/appliance.sh)"
+```
+
+Das Skript installiert Proxmox Backup Server (Repository `pbs-no-subscription`), die Werkzeuge für NFS/SMB, den
+QEMU-Gast-Agenten und die Appliance als Dienst `pk95proxbackup`. Am Ende zeigt es Adresse und Einrichtungscode; der
+Code steht auch auf der Konsole der VM und in `/var/lib/pk95proxbackup/setup-code`.
+
+### Auf einem vorhandenen Proxmox Backup Server
+
+Derselbe Befehl wie oben, direkt in der Shell des PBS. Der vorhandene Backup-Server bleibt, wie er ist; die Appliance
+trägt ihn mit einem eigenen API-Token als „Diese Appliance“ ein. Die Oberfläche des PBS bleibt auf Port 8007, die
+Appliance läuft auf Port 443.
+
+### Ohne eigenen Backup-Server
+
+Die Appliance kann auch nur vorhandene Backup-Server verwalten – etwa einen PBS im Büro und einen außer Haus. Dann
+installiert sie keinen Proxmox Backup Server, sondern nur den `proxmox-backup-client` (für die Sicherung ihrer eigenen
+Konfiguration) aus dem Client-Repository von Proxmox.
+
+- Als VM: beim Installer auf „Eigenen Backup-Server in der VM installieren?“ mit `n` antworten (oder `LOCAL_PBS=n`).
+- Auf einer vorhandenen Debian-VM:
+
+  ```bash
+  INSTALL_PBS=0 bash -c "$(curl -fsSL https://raw.githubusercontent.com/PhilippKuhlmann/pk95proxbackup/main/install/appliance.sh)"
+  ```
+
+Danach die Backup-Server unter **Verbindungen → Backup-Server** eintragen (siehe [Ersteinrichtung](#ersteinrichtung)).
+Was dabei anders ist:
+
+- Datastores, Wechselplatten und Freigaben liegen auf den eingetragenen Backup-Servern. Für Freigaben (NFS/SMB),
+  „Datastore vergrößern“, „Wer belegt den Platz?“ und Systemupdates braucht die Appliance dort SSH-Zugang als root;
+  den Befehl dafür zeigt die Seite Backup-Server.
+- USB-Platten werden am Backup-Server angesteckt; das Durchreichen an die Appliance-VM entfällt.
+- Debian-Updates der Appliance selbst spielt `unattended-upgrades` ein (Sicherheitsupdates, täglich). Die Seite
+  Einstellungen → Aktualisierung zeigt nur die Backup-Server; das Programm der Appliance aktualisiert sich wie sonst.
+- Die Sicherung der Appliance-Konfiguration landet in den Datastores der eingetragenen Backup-Server.
+
+Die Wahl merkt sich die Appliance (`/etc/pk95proxbackup/no-local-pbs`), ein späteres `appliance.sh` installiert also
+keinen Backup-Server nach.
+
+### Eigenen Backup-Server nachrüsten oder entfernen
+
+Beides geht in der Oberfläche unter **Einstellungen → System → Eigener Backup-Server** (nur Administratoren). Es
+läuft im Hintergrund weiter, das Protokoll erscheint auf der Seite; die Seite darf zwischendurch geschlossen werden.
+
+**Nachrüsten** – „Backup-Server installieren“ (nur amd64). Die Appliance installiert Proxmox Backup Server aus
+`pbs-no-subscription` und trägt ihn danach selbst als „Diese Appliance“ ein. Die automatischen Debian-Updates werden
+abgeschaltet, Updates laufen dann über Einstellungen → Aktualisierung. Für Sicherungen braucht der neue Server noch
+Platz: in Proxmox VE eine zweite Platte an die VM hängen und unter Datastores → „Freie Platte“ einrichten, oder eine
+NFS-/SMB-Freigabe.
+
+**Entfernen** – „Entfernen …“ prüft zuerst, was den Server noch nutzt, und verlinkt jede Stelle:
+
+- Speicher in Proxmox VE, die auf ihn zeigen (Sicherungsjobs vorher auf einen anderen Speicher umstellen),
+- Wechselplatten-Sätze, Archiv-Platten, NFS-/SMB-Freigaben und Restore-Tests dieses Servers,
+- das Ziel der Sicherung der Appliance (oder die automatische Wahl, wenn es sonst kein Ziel mehr gäbe),
+- Kopierjobs anderer Backup-Server, die von dieser Appliance holen.
+
+Erst wenn nichts mehr davon übrig ist, lässt er sich entfernen – mit dem Hostnamen der Appliance und dem eigenen
+Passwort als Bestätigung. Die Sicherungen darauf sind danach nicht mehr erreichbar: was bleiben soll, vorher per
+Kopierjob auf einen anderen Backup-Server bringen. Die Appliance deinstalliert Proxmox Backup Server, löscht den
+Eintrag „Diese Appliance“, schaltet die automatischen Debian-Sicherheitsupdates ein und merkt sich die Wahl für
+spätere Aktualisierungen. Die Datenplatte der VM kann danach in Proxmox VE abgehängt werden.
+
+In der Shell geht es auch: `INSTALL_PBS=1` bzw. – nach `apt purge -y proxmox-backup-server` – `INSTALL_PBS=0` vor den
+Installationsbefehl aus [Aktualisieren](#aktualisieren) setzen.
+
+## Ersteinrichtung
+
+1. **Oberfläche öffnen:** `https://<IP der VM>`. Das Zertifikat ist selbst signiert, der Browser warnt beim ersten
+   Aufruf. Es lässt sich durch ein eigenes ersetzen (`/var/lib/pk95proxbackup/cert.pem`, `key.pem`).
+2. **Konto anlegen:** Einrichtungscode, Benutzername und Passwort (mindestens 10 Zeichen). Ersetzt die VM eine
+   ausgefallene Appliance, stattdessen „Aus einer Sicherung wiederherstellen“ wählen (Sicherungsdatei und
+   Wiederherstellungs-Passwort).
+3. **Proxmox VE verbinden** (Verbindungen → Proxmox VE): In der Shell eines Knotens einen API-Token anlegen und mit
+   Adresse, Token-ID und Secret eintragen. Das Secret erscheint nur einmal.
+
+   ```bash
+   pveum user token add root@pam pk95 --privsep 0
+   ```
+
+4. **Backup-Server:** Der PBS in der VM ist schon eingetragen. Einen vorhandenen PBS trägst du unter Verbindungen →
+   Backup-Server ein; den Token legst du in seiner Shell an:
+
+   ```bash
+   proxmox-backup-manager user generate-token root@pam pk95
+   proxmox-backup-manager acl update / Admin --auth-id 'root@pam!pk95'
+   ```
+
+   Für Freigaben, Platten und Updates am externen PBS zusätzlich den SSH-Schlüssel der Appliance eintragen – den
+   fertigen Befehl zeigt die Seite Backup-Server.
+5. **Datastore anlegen** (Speicher → Datastores): auf der Datenplatte („Freie Platte“), einer NFS-/SMB-Freigabe,
+   in einem Verzeichnis oder in der Cloud (S3).
+6. **In Proxmox VE eintragen:** beim Datastore „In Proxmox VE eintragen“ – die Appliance legt dafür einen eigenen
+   Token an, der nur diesen Datastore benutzen darf. Danach unter **Sicherungsjobs** einen Job anlegen.
+7. **Außer Haus:** Wechselplatten-Satz (USB), Kopierjob auf einen zweiten Backup-Server oder Cloud-Speicher.
+8. **Benachrichtigungen** (E-Mail, Telegram, Push) einrichten und unter Einstellungen → Sicherung das
+   Wiederherstellungs-Passwort für die Sicherung der Appliance setzen.
+9. **Notfallhandbuch** ausdrucken und „Als ausgedruckt vermerken“.
+
+Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmerksamkeit braucht.
+
+## Aktualisieren
+
+- **Per Klick:** Die Appliance sieht zweimal täglich bei GitHub nach neuen Versionen (übertragen wird nur die
+  Versionsnummer) und bietet sie unter Einstellungen → Aktualisierung an; auf Wunsch installiert sie Updates selbst
+  nach Plan und meldet danach, was neu ist. Ein Update prüft die Prüfsumme, testet das neue Programm und kehrt zur alten Version zurück, wenn
+  die neue nicht startet.
+- **Von Hand:** `appliance.sh` noch einmal ausführen – es aktualisiert das Programm und lässt Daten und Einstellungen,
+  wie sie sind (eine Appliance ohne eigenen Backup-Server bleibt ohne). Eine bestimmte Version:
+  `PK95PB_VERSION=v1.62.0`.
+- **Backup-Server und Debian-Pakete:** unter Einstellungen → Aktualisierung je Backup-Server, auch automatisch nach Plan.
+
+## Fehlersuche
+
+| Was | Wo |
+|---|---|
+| Installation beim ersten Start der VM | `/var/log/pk95-install.log` in der VM |
+| Protokoll der Appliance | `journalctl -u pk95proxbackup` |
+| Dienst neu starten | `systemctl restart pk95proxbackup` |
+| Einrichtungscode | Konsole der VM oder `/var/lib/pk95proxbackup/setup-code` |
+| Zwei-Faktor-Anmeldung abschalten (Telefon weg) | `pk95proxbackup -totp-off <benutzer>` auf der Konsole |
+| Daten, Datenbank, Zertifikat, SSH-Schlüssel | `/var/lib/pk95proxbackup` |
+| Eigene Einstellungen für den Dienst | `/etc/pk95proxbackup/env` (Variablen siehe [Entwicklung](#entwicklung)) |
+
+- **Kein Einrichtungscode erschienen:** In der VM `/var/log/pk95-install.log` ansehen. Meist fehlte der Internetzugang
+  (DNS, Proxy) – danach `bash /root/pk95-appliance.sh` erneut ausführen.
+- **Proxmox VE oder Backup-Server „offline“:** Erreichbarkeit von Port 8006 bzw. 8007 prüfen. Hat der Server ein
+  neues Zertifikat bekommen, bricht die Verbindung absichtlich ab (Fingerabdruck): unter Verbindungen den Server
+  bearbeiten, den Fingerabdruck mit „Abrufen“ neu holen und mit dem auf dem Server vergleichen.
+- **Fehlende Rechte:** Die Seite Proxmox VE zeigt fehlende Rechte des Tokens mit dem Befehl, der sie nachträgt.
+
+## Funktionen im Detail
 
 - **Sichern:** Sicherungsjobs in Proxmox VE anlegen, bearbeiten und sofort starten; einzelne VMs und
   Container „jetzt sichern“; Übersicht, welche Gäste wann wohin gesichert wurden und welche in keinem Job sind.
@@ -146,7 +371,9 @@ und einer eigenen Weboberfläche, über die du Sicherungen verwaltest und einric
   und meldet, welche Abschnitte sich geändert haben; nach einem halben Jahr erinnert sie ans Durchsehen.
 - **Sicherung der Appliance selbst:** Datenbank, SSH-Schlüssel, Zertifikat und die Konfiguration des lokalen PBS
   (`/etc/proxmox-backup`, Mount-Units) werden täglich mit einem Wiederherstellungs-Passwort verschlüsselt (AES-256-GCM,
-  scrypt) als Gruppe `host/pk95proxbackup` in den Datastore geschrieben und wandern so auf die Wechselplatten. Eine
+  scrypt) als Gruppe `host/pk95proxbackup` in die Datastores geschrieben und wandern so auf die Wechselplatten. Das Ziel
+  ist wählbar (Einstellungen → Sicherung der Appliance → Ziel): automatisch alle festen Datastores der Appliance (ohne
+  eigenen Backup-Server: aller Backup-Server) oder selbst gewählte, auch auf einem externen PBS. Eine
   neue Appliance lässt sich bei der Ersteinrichtung aus der Datei oder später aus einem Datastore wiederherstellen.
 - **Verschlüsselte Sicherungen:** Proxmox VE verschlüsselt jede Sicherung vor dem Versand (AES-256-GCM), auf dem
   Backup-Server, den Wechsel- und Archiv-Platten liegen nur verschlüsselte Daten. Einschalten je Speicher unter

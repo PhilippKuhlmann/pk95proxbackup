@@ -131,6 +131,84 @@ func (s *Server) putSelfBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.C.SelfBackup())
 }
 
+// getSelfBackupTargets lists the datastores the backup of the appliance can go to.
+func (s *Server) getSelfBackupTargets(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, map[string]any{"choices": s.C.SelfBackupChoices(ctx), "dest": s.C.SelfBackup().Dest})
+}
+
+// putSelfBackupTargets stores the chosen datastores (none: automatic) and, when the backup is
+// on, writes one right away so the page shows where it landed.
+func (s *Server) putSelfBackupTargets(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Dest []string `json:"dest"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	if err := s.C.SetSelfBackupDest(ctx, req.Dest); err != nil {
+		fieldErrs(w, map[string]string{"dest": err.Error()})
+		return
+	}
+	if sb := s.C.SelfBackup(); sb.Enabled {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+			defer cancel()
+			_ = s.C.RunSelfBackup(ctx)
+		}()
+	}
+	writeJSON(w, http.StatusOK, s.C.SelfBackup())
+}
+
+// getLocalPBS tells whether the appliance has its own Backup Server and how a change goes.
+func (s *Server) getLocalPBS(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	s.C.LocalPBSStatus(ctx) // fresh log while one runs
+	writeJSON(w, http.StatusOK, s.C.LocalPBSState(ctx))
+}
+
+func (s *Server) installLocalPBS(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	if _, err := s.C.StartLocalPBSInstall(ctx, currentUser(r).Username); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.C.LocalPBSState(ctx))
+}
+
+// localPBSRemoval lists what still uses the Backup Server of the appliance.
+func (s *Server) localPBSRemoval(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	chk, err := s.C.LocalPBSRemovalCheck(ctx)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, chk)
+}
+
+func (s *Server) removeLocalPBS(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Confirm string `json:"confirm"`
+	}
+	if !decode(w, r, &req) || !s.takeConfirm(w, r) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	if _, err := s.C.StartLocalPBSRemoval(ctx, currentUser(r).Username, req.Confirm); err != nil {
+		fieldErrs(w, map[string]string{"confirm": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.C.LocalPBSState(ctx))
+}
+
 func (s *Server) runSelfBackup(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()

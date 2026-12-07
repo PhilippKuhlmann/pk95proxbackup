@@ -77,6 +77,11 @@ type Core struct {
 	Signer  ssh.Signer
 	// LocalRunner runs commands on this machine (replaced in demo mode).
 	LocalRunner hostexec.Runner
+	// LocalPBS tells whether Proxmox Backup Server is installed here (nil: HasLocalPBS), and
+	// LocalPBSHost/Port where its API answers (demo mode: the simulated server).
+	LocalPBS     func() bool
+	LocalPBSHost string
+	LocalPBSPort int
 	// SSHRunner replaces the SSH connection to a Backup Server (demo mode; nil = real SSH).
 	SSHRunner func(s PBSServer) hostexec.Runner
 	// SelfUUID returns the SMBIOS UUID of this VM (for USB passthrough).
@@ -122,6 +127,7 @@ type Core struct {
 	update      updateRuntime
 	upgrades    upgradeRuntime
 	selfBackup  selfBackupRuntime
+	localPBS    localPBSRuntime
 	hostBackup  hostBackupRuntime
 	diskRestore diskRestoreRuntime
 	space       spaceRuntime
@@ -139,10 +145,10 @@ type Core struct {
 func New(st *store.Store, dataDir, version string, signer ssh.Signer) *Core {
 	return &Core{
 		St: st, DataDir: dataDir, Version: version, Signer: signer,
-		LocalRunner: hostexec.Local{},
-		rotBusy:     map[string]bool{},
-		rotRT:       map[string]*diskRuntime{},
-		refresh:     make(chan struct{}, 1),
+		LocalRunner: hostexec.Local{}, LocalPBSHost: "127.0.0.1", LocalPBSPort: 8007,
+		rotBusy: map[string]bool{},
+		rotRT:   map[string]*diskRuntime{},
+		refresh: make(chan struct{}, 1),
 	}
 }
 

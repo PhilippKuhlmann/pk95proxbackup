@@ -426,3 +426,63 @@ func TestDiskLabel(t *testing.T) {
 		}
 	}
 }
+
+// The backup of the appliance goes to the chosen datastores; a chosen one that is gone is an
+// error (the others still get the backup). Without a choice: the datastores of this appliance.
+func TestSelfBackupChosenTarget(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	oldRoot := core.SystemRoot
+	core.SystemRoot = t.TempDir()
+	defer func() { core.SystemRoot = oldRoot }()
+	if err := c.SetSelfBackup(true, "Pferd-Batterie-Heftklammer"); err != nil {
+		t.Fatal(err)
+	}
+	choices := c.SelfBackupChoices(ctx)
+	var auto, other []core.SelfBackupChoice
+	for _, ch := range choices {
+		if ch.Auto {
+			auto = append(auto, ch)
+		} else {
+			other = append(other, ch)
+		}
+	}
+	if len(auto) == 0 || len(other) == 0 {
+		t.Fatalf("choices: %+v", choices)
+	}
+	if err := c.SetSelfBackupDest(ctx, []string{"buero/gibt-es-nicht"}); err == nil {
+		t.Fatal("unknown datastore taken")
+	}
+	pick := other[0]
+	if err := c.SetSelfBackupDest(ctx, []string{pick.ID, pick.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RunSelfBackup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if info := c.SelfBackup(); len(info.Targets) != 1 || info.Targets[0] != pick.Server+": "+pick.Store || len(info.Dest) != 1 {
+		t.Fatalf("chosen target: %+v", info)
+	}
+	// a chosen datastore that is gone meanwhile
+	s := map[string]any{}
+	_ = c.St.GetSetting("selfbackup", &s)
+	s["dest"] = []string{pick.ID, "buero/weg"}
+	_ = c.St.SetSetting("selfbackup", s)
+	err := c.RunSelfBackup(ctx)
+	if err == nil || !strings.Contains(err.Error(), "weg (Datastore nicht gefunden)") {
+		t.Fatalf("missing target: %v", err)
+	}
+	if info := c.SelfBackup(); len(info.Targets) != 1 || info.LastError == "" {
+		t.Fatalf("after a missing target: %+v", info)
+	}
+	// back to automatic
+	if err := c.SetSelfBackupDest(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RunSelfBackup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if info := c.SelfBackup(); len(info.Targets) != len(auto) || info.LastError != "" {
+		t.Fatalf("automatic: %+v (auto %d)", info, len(auto))
+	}
+}

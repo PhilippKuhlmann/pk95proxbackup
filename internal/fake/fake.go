@@ -459,7 +459,9 @@ func Setup(c *core.Core) (func(), error) {
 	runner.OnUpgrade = local.Upgrade
 	runner.USB = map[string]bool{"sdc": true, "sdd": true, "sde": true}
 	runner.Space = local.spaceOutput
+	runner.pbs = true // the demo appliance has its own Backup Server
 	c.LocalRunner = runner
+	c.LocalPBS = runner.HasPBS
 	// SSH to the office server: root works, any other account is not root.
 	office := NewRunner()
 	office.OnUpgrade = offsite.Upgrade
@@ -486,6 +488,7 @@ func Setup(c *core.Core) (func(), error) {
 		return u.Hostname(), p
 	}
 	lh, lp := host(ls)
+	c.LocalPBSHost, c.LocalPBSPort = lh, lp
 	oh, op := host(os_)
 	ph, pp := host(ps)
 	// The ports change on every start: always (re)write the connections.
@@ -602,6 +605,10 @@ type Runner struct {
 	upgraded    int
 	// OnUpgrade applies the upgrade to the simulated server and returns the package count.
 	OnUpgrade func() int
+	// local Proxmox Backup Server (systemd-run pk95-local-pbs installs or removes it)
+	pbs       bool
+	pbsAt     time.Time
+	pbsRemove bool
 	// UID is what "id -u" answers ("" = 0, root).
 	UID string
 	// USB are the disks attached over USB (/sys/block/<name> leads through a USB port).
@@ -646,6 +653,41 @@ var upgradeLines = []string{
 }
 
 // upgradeStatus answers the status script of the package upgrade.
+// HasPBS tells whether the simulated appliance has Proxmox Backup Server installed.
+func (r *Runner) HasPBS() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pbsStep()
+	return r.pbs
+}
+
+// pbsStep applies a finished installation or removal.
+func (r *Runner) pbsStep() bool {
+	if r.pbsAt.IsZero() {
+		return false
+	}
+	if time.Since(r.pbsAt) < UpgradeDuration {
+		return true
+	}
+	r.pbs, r.pbsAt = !r.pbsRemove, time.Time{}
+	return false
+}
+
+func (r *Runner) pbsStatus() string {
+	running := r.pbsStep()
+	steps := []string{"== apt-get update", "Hit:1 http://deb.debian.org/debian trixie InRelease", "== Proxmox Backup Server installieren",
+		"Setting up proxmox-backup-server (4.0.18-1) ...", "== Fertig"}
+	if r.pbsRemove {
+		steps = []string{"== Proxmox Backup Server entfernen", "Removing proxmox-backup-server (4.0.18-1) ...",
+			"== Automatische Sicherheitsupdates für Debian", "Setting up unattended-upgrades (2.12) ...", "== Fertig"}
+	}
+	if running {
+		n := 1 + int(float64(len(steps))*time.Since(r.pbsAt).Seconds()/UpgradeDuration.Seconds())
+		return "active\n--rc\n--log\n" + strings.Join(steps[:min(n, len(steps)-1)], "\n") + "\n"
+	}
+	return "inactive\n--rc\n0\n--log\n" + strings.Join(steps, "\n") + "\n"
+}
+
 func (r *Runner) upgradeStatus() string {
 	if r.upgradeAt.IsZero() {
 		return "inactive\n--rc\n--log\n"
@@ -692,12 +734,24 @@ func (r *Runner) Run(_ context.Context, name string, args ...string) (string, er
 			return fmt.Sprintf("%d %d %d\n", 4000*gib, 1310*gib, 2690*gib), nil
 		}
 		return "", fmt.Errorf("findmnt: exit status 1")
+	case "dpkg":
+		return "amd64\n", nil
 	case "systemd-run":
+		if len(args) > 0 && args[0] == "--unit=pk95-local-pbs" {
+			r.pbsAt, r.pbsRemove = time.Now(), strings.Contains(args[len(args)-1], "purge proxmox-backup-server")
+			return "Running as unit: pk95-local-pbs.service", nil
+		}
 		if len(args) > 0 && args[0] == "--unit=pk95-apt-upgrade" {
 			r.upgradeAt, r.upgradeDone = time.Now(), false
 			return "Running as unit: pk95-apt-upgrade.service", nil
 		}
 	case "systemctl":
+		if len(args) == 2 && args[1] == "pk95-local-pbs" {
+			if args[0] == "is-active" && r.pbsStep() {
+				return "active\n", nil
+			}
+			return "inactive\n", nil
+		}
 		if len(args) == 2 && args[1] == "pk95-apt-upgrade" {
 			if args[0] == "is-active" && !r.upgradeAt.IsZero() && time.Since(r.upgradeAt) < UpgradeDuration {
 				return "active\n", nil
@@ -778,6 +832,9 @@ func (r *Runner) Run(_ context.Context, name string, args ...string) (string, er
 		if len(args) == 2 && strings.Contains(args[1], "pk95-apt-upgrade") {
 			return r.upgradeStatus(), nil
 		}
+		if len(args) == 2 && strings.Contains(args[1], "pk95-local-pbs") {
+			return r.pbsStatus(), nil
+		}
 		// datastore scan of a partition: sh -c <script> sh <device>
 		if len(args) == 4 && strings.Contains(args[1], ".chunks") {
 			out, ok := r.scans[args[3]]
@@ -792,6 +849,12 @@ func (r *Runner) Run(_ context.Context, name string, args ...string) (string, er
 		}
 		return "0\n", nil
 	case "proxmox-backup-manager":
+		if len(args) >= 2 && args[0] == "user" && args[1] == "generate-token" {
+			return `Result: {"tokenid": "root@pam!pk95proxbackup", "value": "demo"}`, nil
+		}
+		if len(args) >= 1 && (args[0] == "acl" || args[0] == "user") {
+			return "", nil
+		}
 		return "proxmox-backup-server 4.0.18-1 running version: 4.0.18", nil
 	}
 	return "", nil

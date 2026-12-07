@@ -936,6 +936,7 @@ function every(ms, token, fn) {
 async function loadConn() {
   const [p, c] = await Promise.all([GET("/api/pbs"), GET("/api/pve")]);
   state.servers = p.servers; state.sshKey = p.ssh_key; state.localPBS = p.local_pbs;
+  state.hasLocal = p.local_pbs || p.servers.some((s) => s.local);
   state.clusters = c.clusters;
 }
 const serverName = (id) => (state.servers.find((s) => s.id === id) || {}).name || id;
@@ -1140,10 +1141,11 @@ PAGES["/"] = async (el, token) => {
         `<button class="btn sm" type="button" data-maint-open>${icon("wrench")} Ansehen</button>`);
     }
     if (!servers.length || !clusters.length) {
+      if (state.hasLocal === undefined) await loadConn().catch(() => {});
       callouts += `<div class="panel"><div class="panel-head"><div class="panel-title">Erste Schritte</div></div><ol class="steps">
         <li><span><b>Proxmox VE verbinden</b> – API-Token anlegen und unter <a href="/proxmox-ve" data-go>Proxmox VE</a> eintragen. ${clusters.length ? pill("erledigt", "green") : ""}</span></li>
-        <li><span><b>Backup-Server</b> – der PBS dieser Appliance wird automatisch eingetragen; einen vorhandenen PBS fügst du unter <a href="/backup-server" data-go>Backup-Server</a> hinzu. ${servers.length ? pill("erledigt", "green") : ""}</span></li>
-        <li><span><b>Datastore anlegen</b> – auf einer zweiten virtuellen Platte, einer NFS/SMB-Freigabe oder einer USB-Platte.</span></li>
+        <li><span><b>Backup-Server</b> – ${state.hasLocal ? "der PBS dieser Appliance wird automatisch eingetragen; einen vorhandenen PBS fügst du" : "diese Appliance hat keinen eigenen PBS: vorhandene Backup-Server trägst du"} unter <a href="/backup-server" data-go>Backup-Server</a> ${state.hasLocal ? "hinzu" : "ein"}. ${servers.length ? pill("erledigt", "green") : ""}</span></li>
+        <li><span><b>Datastore anlegen</b> – ${state.hasLocal ? "auf einer zweiten virtuellen Platte, einer NFS/SMB-Freigabe oder einer USB-Platte" : "auf dem Backup-Server, falls er noch keinen hat (NFS/SMB, freie Platte oder USB)"}.</span></li>
         <li><span><b>In Proxmox VE eintragen</b> und einen <a href="/jobs" data-go>Sicherungsjob</a> anlegen.</span></li>
         <li><span><b>Wechselplatten</b> einrichten, damit eine Kopie außer Haus liegt.</span></li></ol></div>`;
     }
@@ -1538,7 +1540,7 @@ async function pveStoragesDialog(cl) {
 
 // ---------- server picker ----------
 function noServer(el, title) {
-  el.innerHTML = pageHead(title) + empty("Kein Backup-Server verbunden", "Unter Backup-Server den PBS dieser Appliance prüfen oder einen vorhandenen PBS hinzufügen.", `<a class="btn" href="/backup-server" data-go>Backup-Server</a>`, "server");
+  el.innerHTML = pageHead(title) + empty("Kein Backup-Server verbunden", state.hasLocal ? "Unter Backup-Server den PBS dieser Appliance prüfen oder einen vorhandenen PBS hinzufügen." : "Diese Appliance hat keinen eigenen PBS. Unter Backup-Server einen vorhandenen PBS mit API-Token eintragen.", `<a class="btn" href="/backup-server" data-go>Backup-Server</a>`, "server");
 }
 
 // ---------- Datastores ----------
@@ -2574,7 +2576,7 @@ PAGES["/wechselplatten"] = async (el, token) => {
     lastSig = sig; lastDraw = Date.now();
     const rots = r.rotations, archives = ar.archives;
     el.innerHTML = pageHead("Wechselplatten", "USB-Platten, die sich abwechseln: Eine steckt am Backup-Server und bekommt die Kopie, die andere liegt sicher außer Haus. Getauscht wird täglich oder wöchentlich.",
-      `<button class="btn gray" type="button" data-usb>${icon("usb")} USB an diese VM durchreichen</button><button class="btn gray" type="button" data-archive>${icon("archive")} Archiv-Sicherung</button><button class="btn" type="button" data-add>${icon("plus")} Satz anlegen</button>`) +
+      `${state.hasLocal ? `<button class="btn gray" type="button" data-usb>${icon("usb")} USB an diese VM durchreichen</button>` : ""}<button class="btn gray" type="button" data-archive>${icon("archive")} Archiv-Sicherung</button><button class="btn" type="button" data-add>${icon("plus")} Satz anlegen</button>`) +
       (rots.length ? rots.map((x) => `
       <div class="panel">
         <div class="panel-head"><div><div class="panel-title">${esc(x.name)}</div>
@@ -2619,13 +2621,13 @@ PAGES["/wechselplatten"] = async (el, token) => {
       </div>`).join("") :
       empty("Noch kein Wechselplatten-Satz", "Ein Satz sind zwei oder mehr USB-Platten (z. B. „Montag“ bis „Freitag“ oder „Woche A“ und „Woche B“). Jede Platte wird ein eigener Wechsel-Datastore; die Appliance kopiert die Sicherungen darauf, räumt auf, hängt die Platte aus und meldet, wann gewechselt werden kann.", `<button class="btn" type="button" data-add2>${icon("plus")} Satz anlegen</button>`, "disk")) +
       archivePanel(archives) +
-      `<div class="grid"><div class="panel"><div class="panel-head"><div class="panel-title">So läuft ein Wechsel</div></div><ol class="steps">
-        <li><span>Platte anstecken – am Backup-Server oder (über USB-Durchreichung) an dieser VM.</span></li>
+      `<div class="${state.hasLocal ? "grid" : ""}"><div class="panel"><div class="panel-head"><div class="panel-title">So läuft ein Wechsel</div></div><ol class="steps">
+        <li><span>${state.hasLocal ? "Platte anstecken – am Backup-Server oder (über USB-Durchreichung) an dieser VM." : "Platte am Backup-Server anstecken."}</span></li>
         <li><span>Der Backup-Server hängt sie ein, die Appliance startet die Kopie (sofort oder zur eingestellten Uhrzeit).</span></li>
         <li><span>Danach wird auf der Platte nach den Aufbewahrungsregeln aufgeräumt und sie wird ausgehängt.</span></li>
         <li><span>„Fertig – abziehen“ erscheint, optional kommt eine Benachrichtigung. Platte abziehen und außer Haus bringen.</span></li></ol></div>
-       <div class="panel"><div class="panel-head"><div class="panel-title">Platte an dieser VM</div></div><p class="muted" style="font-size:14px">Steckt die Platte am Proxmox-Host, reicht die Appliance den <b>USB-Anschluss</b> an diese VM durch (nicht das Gerät). So erscheint jede Platte, die später in diesem Anschluss steckt, automatisch – ideal zum Wechseln. Voraussetzung: Proxmox VE ist unter „Proxmox VE“ eingetragen.</p>
-        <div class="mt"><button class="btn gray" type="button" data-usb2>${icon("usb")} USB-Anschluss durchreichen</button></div></div></div>`;
+       ${state.hasLocal ? `<div class="panel"><div class="panel-head"><div class="panel-title">Platte an dieser VM</div></div><p class="muted" style="font-size:14px">Steckt die Platte am Proxmox-Host, reicht die Appliance den <b>USB-Anschluss</b> an diese VM durch (nicht das Gerät). So erscheint jede Platte, die später in diesem Anschluss steckt, automatisch – ideal zum Wechseln. Voraussetzung: Proxmox VE ist unter „Proxmox VE“ eingetragen.</p>
+        <div class="mt"><button class="btn gray" type="button" data-usb2>${icon("usb")} USB-Anschluss durchreichen</button></div></div>` : ""}</div>`;
     drawRunning();
     // Space per disk: estimated by the appliance, fetched once in a few minutes per set.
     for (const x of rots.filter((y) => y.disks.length)) {
@@ -6003,13 +6005,131 @@ SET_PAGES.system = async (box) => {
   box.innerHTML = `<div class="settings-narrow"><div class="panel"><div class="panel-head"><div class="panel-title">Appliance</div></div>
       <table class="kv"><tr><td>Version</td><td>PK95 ProxBackup ${esc(sys.version)} <a class="small" href="/einstellungen/aktualisierung" data-go>Aktualisierung</a></td></tr>
         <tr><td>Hostname</td><td class="mono">${esc(sys.hostname)}</td></tr>
-        <tr><td>Adressen</td><td class="mono">${(sys.ips || []).map(esc).join("<br>") || "—"}</td></tr>
-        <tr><td>Backup-Server</td><td>${sys.local_pbs ? "Proxmox Backup Server ist in dieser VM installiert (Weboberfläche: Port 8007, Anmeldung root)" : "kein lokaler PBS"}</td></tr></table>
-      ${sys.local_pbs && (sys.ips || []).length ? `<div class="mt"><a class="btn gray" href="https://${esc(sys.ips[0])}:8007" target="_blank" rel="noopener">${icon("external")} PBS-Oberfläche öffnen</a></div>` : ""}</div>
+        <tr><td>Adressen</td><td class="mono">${(sys.ips || []).map(esc).join("<br>") || "—"}</td></tr></table></div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">Eigener Backup-Server</div></div><div data-localpbs><div class="flex"><span class="spinner"></span> Lade …</div></div></div>
     <div class="panel"><div class="panel-head"><div class="panel-title">SSH-Schlüssel der Appliance</div></div>
       <p class="panel-intro">Für NFS/SMB-Freigaben auf einem externen PBS. Auf dem PBS eintragen:</p>${codeBlock(`mkdir -p /root/.ssh && echo '${sys.ssh_key}' >> /root/.ssh/authorized_keys`)}</div></div>`;
   bindCopy(box);
+  await localPBSPanel(qs("[data-localpbs]", box), sys);
 };
+
+// localPBSPanel: the Proxmox Backup Server inside the appliance – install it later or take it
+// away again (only when nothing uses it any more); both run in the background with a log.
+async function localPBSPanel(box, sys) {
+  const admin = can("admin");
+  let v, following = false;
+  const load = async () => { v = await GET("/api/localpbs"); draw(); };
+  const verb = (op) => op.action === "remove" ? "entfernt" : "installiert";
+  const last = (op) => {
+    if (op.state === "failed") return `<div class="mt">${callout("red", op.action === "remove" ? "Backup-Server nicht entfernt" : "Backup-Server nicht installiert", esc(op.error || "") + ` <span class="muted">(${esc(fmtTime(op.finished, true))}, ${esc(op.by)})</span>`)}</div>
+      ${op.log.length ? `<details class="sys-pkgs mt"><summary>Protokoll</summary><pre class="log">${op.log.map(esc).join("\n")}</pre></details>` : ""}`;
+    if (op.state === "ok" && op.error) return `<div class="mt">${callout("yellow", "Installiert, aber noch nicht eingetragen", esc(op.error))}</div>`;
+    if (op.state === "ok") return `<p class="small muted mt">${op.action === "remove" ? "Entfernt" : "Installiert"} ${esc(fmtTime(op.finished, true))} von ${esc(op.by)}.</p>`;
+    return "";
+  };
+  const draw = () => {
+    if (!box.isConnected) return;
+    const op = v.op, running = op.state === "running";
+    const ip = (sys.ips || [])[0];
+    let html;
+    if (running) {
+      html = `<div class="phase-line"><span class="spinner"></span><span>Proxmox Backup Server wird ${verb(op)} – gestartet ${esc(fmtAgo(op.started))} von ${esc(op.by)}</span></div>
+        <pre class="log mt" data-log>${op.log.length ? op.log.map(esc).join("\n") : "Startet …"}</pre>
+        <p class="small muted mt">Das dauert einige Minuten. Die Seite darf geschlossen werden – es läuft im Hintergrund weiter.</p>`;
+    } else if (v.installed) {
+      html = `<p class="panel-intro">Proxmox Backup Server läuft in dieser VM${v.server ? ` und ist als <a href="/backup-server" data-go>${esc(v.server)}</a> eingetragen` : ""}. Weboberfläche auf Port 8007, Anmeldung als root.</p>
+        ${last(op)}
+        <div class="flex mt">${ip ? `<a class="btn gray" href="https://${esc(ip)}:8007" target="_blank" rel="noopener">${icon("external")} PBS-Oberfläche öffnen</a>` : ""}
+          ${admin ? `<button class="btn gray" type="button" data-remove>${icon("trash")} Entfernen …</button>` : ""}</div>`;
+    } else {
+      html = `<p class="panel-intro">Diese Appliance hat keinen eigenen Backup-Server und sichert auf die verbundenen. Bei Bedarf lässt sich Proxmox Backup Server nachträglich in dieser VM installieren.</p>
+        ${last(op)}
+        ${v.can_install ? `<p class="small muted mt">${esc(v.can_install)}</p>` : admin ? `<div class="flex mt"><button class="btn" type="button" data-install>${icon("download")} Backup-Server installieren</button></div>` : ""}`;
+    }
+    box.innerHTML = html;
+    const ins = qs("[data-install]", box), rem = qs("[data-remove]", box);
+    if (ins) ins.onclick = async () => {
+      if (!await confirmDialog({ title: "Eigenen Backup-Server installieren?", tone: "", ic: "download", button: "Installieren",
+        text: "Proxmox Backup Server kommt aus dem Paketarchiv von Proxmox (pbs-no-subscription) in diese VM. Das dauert einige Minuten; danach trägt die Appliance ihn selbst ein. " +
+          "Für die Sicherungen braucht er einen Datastore – am besten auf einer eigenen Platte der VM. Debian-Updates spielt danach die Appliance ein (Aktualisierung), nicht mehr Debian selbst." })) return;
+      run(ins, async () => { await POST("/api/localpbs/install"); await load(); }, "Installation gestartet.");
+    };
+    if (rem) rem.onclick = () => localPBSRemoveDialog(load);
+    if (running) follow();
+  };
+  const follow = async () => {
+    if (following) return;
+    following = true;
+    try {
+      while (box.isConnected) {
+        await sleep(2000);
+        const n = await GET("/api/localpbs");
+        if (n.op.state !== "running") {
+          const op = n.op;
+          toast(op.state === "ok" ? `Backup-Server ${verb(op)}.` : op.error, op.state === "ok" ? "ok" : "error");
+          state.hasLocal = undefined; // menus and the overview ask again
+          v = n; draw();
+          break;
+        }
+        const log = qs("[data-log]", box);
+        if (log && n.op.log.length) { const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8; log.textContent = n.op.log.join("\n"); if (atEnd) log.scrollTop = log.scrollHeight; }
+      }
+    } catch (e) { /* page left or appliance busy: the next visit picks it up */ }
+    following = false;
+  };
+  try { await load(); } catch (e) { box.innerHTML = `<p class="bad small">${esc(e.message)}</p>`; }
+}
+
+// localPBSRemoveDialog shows what still uses the Backup Server of the appliance; only when
+// nothing does, it can be taken away – with the host name typed and the password.
+async function localPBSRemoveDialog(done) {
+  const d = openDialog(`${dlgHead({ ic: "trash", tone: "red", title: "Eigenen Backup-Server entfernen", text: "Proxmox Backup Server wird aus dieser VM deinstalliert. Die Appliance arbeitet danach nur noch mit den verbundenen Backup-Servern." })}
+    <form class="dlg-body" data-form novalidate><div data-body><div class="flex"><span class="spinner"></span> Prüfe, was ihn noch nutzt …</div></div></form>
+    <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Abbrechen</button><button class="btn red" type="button" data-go-del disabled>Backup-Server entfernen</button></div>`, "wide");
+  qs("[data-form]", d).addEventListener("submit", (e) => e.preventDefault());
+  const body = qs("[data-body]", d), btn = qs("[data-go-del]", d);
+  let r;
+  try { r = await GET("/api/localpbs/removal"); }
+  catch (e) { body.innerHTML = `<div class="form-error">${esc(e.message)}</div>`; return; }
+  const notes = r.notes.length ? `<ul class="small muted mt">${r.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : "";
+  if (r.blockers.length) {
+    btn.hidden = true;
+    body.innerHTML = callout("yellow", "Wird noch gebraucht", "Erst diese Dinge entfernen oder auf einen anderen Backup-Server umstellen, dann lässt er sich entfernen:") +
+      `<ul class="block-list mt">${r.blockers.map((b) => `<li>${b.link ? `<a href="${esc(b.link)}" data-go>${esc(b.what)}</a>` : esc(b.what)}</li>`).join("")}</ul>` + notes;
+    qsa("a[data-go]", body).forEach((a) => a.addEventListener("click", () => d.close()));
+    return;
+  }
+  const stores = r.stores.length ? r.stores.map((s) => `<b>${esc(s)}</b>`).join(", ") : "";
+  body.innerHTML = (r.stores.length ? callout("red", "Die Sicherungen darauf sind danach nicht mehr erreichbar",
+      `${r.stores.length === 1 ? "Datastore" : "Datastores"} ${stores} mit ${r.snapshots} ${r.snapshots === 1 ? "Sicherung" : "Sicherungen"} von ${r.groups} ${r.groups === 1 ? "Server" : "Servern"}. Die Dateien bleiben auf der Platte, nutzen lassen sie sich aber nur mit einem Backup-Server.`)
+      : callout("blue", "Keine Datastores", "Auf diesem Backup-Server liegen keine Sicherungen.")) + notes +
+    `<div class="field mt"><label class="fl" for="pbs-confirm">Zur Bestätigung den Hostnamen <b class="mono">${esc(r.confirm)}</b> eintippen</label><input type="text" id="pbs-confirm" class="mono" data-confirm autocomplete="off"></div>
+     <div class="field"><label class="fl" for="pbs-pw">Und dein Passwort</label><input type="password" id="pbs-pw" data-pw autocomplete="current-password"><span class="err" data-err hidden></span></div>`;
+  const update = () => { btn.disabled = qs("[data-confirm]", d).value.trim() !== r.confirm || !qs("[data-pw]", d).value; };
+  body.addEventListener("input", update);
+  update();
+  btn.onclick = async () => {
+    const errBox = qs("[data-err]", d);
+    errBox.hidden = true;
+    btn.disabled = true;
+    d.dataset.busy = "1";
+    try {
+      const tok = (await POST("/api/account/confirm", { password: qs("[data-pw]", d).value })).token;
+      await POST("/api/localpbs/remove", { confirm: qs("[data-confirm]", d).value.trim() }, confirmHeader(tok));
+    } catch (e) {
+      delete d.dataset.busy;
+      errBox.hidden = false;
+      errBox.textContent = e.fields?.confirm || e.message;
+      qs("[data-pw]", d).select();
+      update();
+      return;
+    }
+    delete d.dataset.busy;
+    d.close();
+    toast("Backup-Server wird entfernt.");
+    done();
+  };
+}
 
 SET_PAGES.konto = async (box) => {
   const [sys, tf] = await Promise.all([GET("/api/system"), GET("/api/account/totp")]);
@@ -6479,6 +6599,7 @@ async function selfBackupPanel(box) {
       box.innerHTML = `<table class="kv">
           <tr><td>Status</td><td>${sb.enabled ? pill("Täglich", "green", true) : pill("Ausgeschaltet", "amber", true)}${sb.running ? " " + pill("Läuft", "blue", true, true) : ""}</td></tr>
           <tr><td>Letzte Sicherung</td><td>${sb.last_ok ? `${esc(fmtTime(sb.last_ok, true))} <span class="muted">(${esc(fmtAgo(sb.last_ok))})</span>` : '<span class="muted">noch keine</span>'}${sb.last_error ? `<div class="t-sub bad">${esc(sb.last_error)}</div>` : ""}</td></tr>
+          <tr><td>Ziel</td><td>${(sb.dest_names || []).length ? sb.dest_names.map(esc).join("<br>") : '<span class="muted">Automatisch</span>'}${can("admin") ? ` <button class="link-btn" type="button" data-sbdest>Ändern</button>` : ""}</td></tr>
           ${(sb.targets || []).length ? `<tr><td>Abgelegt in</td><td>${sb.targets.map(esc).join("<br>")}<div class="t-sub">Gruppe host/pk95proxbackup, die letzten 14 Stände${sb.last_size ? " · " + esc(fmtBytes(sb.last_size)) : ""}</div></td></tr>` : ""}</table>
         <label class="check mt"><input type="checkbox" data-sbon ${sb.enabled ? "checked" : ""}><span class="ct"><span>Täglich sichern</span><small>Die Wechselplatten-Sätze kopieren die Sicherung automatisch mit.</small></span></label>
         <div class="flex mt">
@@ -6486,7 +6607,9 @@ async function selfBackupPanel(box) {
           <a class="btn gray" href="/api/selfbackup/download" download>${icon("download")} Als Datei laden</a>
           <button class="btn gray" type="button" data-sbpw>${icon("key")} Passwort ändern</button>
           <button class="btn gray" type="button" data-sbrestore>${icon("restore")} Wiederherstellen …</button></div>
-        ${!ok && sb.enabled && !sb.running && !sb.last_ok ? `<p class="muted small mt">Die erste Sicherung läuft gleich nach dem Einschalten; Voraussetzung ist ein Datastore auf dieser Appliance.</p>` : ""}`;
+        ${!ok && sb.enabled && !sb.running && !sb.last_ok ? `<p class="muted small mt">Die erste Sicherung läuft gleich nach dem Einschalten; Voraussetzung ist ein Datastore auf einem Backup-Server.</p>` : ""}`;
+      const dst = qs("[data-sbdest]", box);
+      if (dst) dst.onclick = () => selfBackupDestDialog((x) => { draw(x); follow(); });
       qs("[data-sbon]", box).onchange = async (e) => { try { draw(await PUT("/api/selfbackup", { enabled: e.target.checked })); } catch (err) { toastErr(err); draw(sb); } };
       qs("[data-sbrun]", box).onclick = (e) => run(e.currentTarget, async () => draw(await POST("/api/selfbackup/run")), "Konfiguration gesichert.");
       qs("[data-sbpw]", box).onclick = () => formDialog({ title: "Wiederherstellungs-Passwort ändern", ic: "key",
@@ -6497,7 +6620,43 @@ async function selfBackupPanel(box) {
     qs("[data-sbrestore]", box).onclick = () => restoreConfigDialog();
   };
   const reload = async () => { try { draw(await GET("/api/selfbackup")); } catch (e) { /* keep */ } };
+  // after a change that starts a run: show where it landed once it is done
+  const follow = async () => {
+    for (let i = 0; i < 60 && box.isConnected; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      try { const x = await GET("/api/selfbackup"); draw(x); if (!x.running) return; } catch (e) { return; }
+    }
+  };
   try { draw(await GET("/api/selfbackup")); } catch (e) { box.innerHTML = `<p class="bad small">${esc(e.message)}</p>`; }
+}
+
+// selfBackupDestDialog chooses the datastores the backup of the appliance goes to.
+async function selfBackupDestDialog(draw) {
+  let r;
+  try { r = await GET("/api/selfbackup/targets"); } catch (e) { return toastErr(e); }
+  const auto = r.choices.filter((c) => c.auto).map((c) => `${c.server}: ${c.store}`);
+  const list = r.choices.length ? r.choices.map((c) => `<label class="check"><input type="checkbox" value="${esc(c.id)}" ${r.dest.includes(c.id) ? "checked" : ""}><span class="ct"><span>${esc(c.store)}</span><small>${esc(c.server)}</small></span></label>`).join("")
+    : '<p class="muted small">Kein Datastore gefunden. Wechsel- und Archiv-Platten kommen nicht in Frage, sie kopieren die Sicherung ohnehin mit.</p>';
+  formDialog({
+    title: "Ziel der Sicherung", ic: "archive", button: "Speichern",
+    text: "Wohin die verschlüsselte Konfiguration der Appliance täglich geschrieben wird. Mehrere Ziele sind möglich.",
+    fields: [
+      { name: "mode", type: "radio", label: "Ziel", value: r.dest.length ? "pick" : "auto", options: [["auto", "Automatisch"], ["pick", "Selbst wählen"]],
+        hint: auto.length ? `Automatisch: ${auto.join(", ")}` : "Automatisch: alle festen Datastores." },
+      { type: "html", name: "dest", wide: true, html: `<div class="check-list">${list}</div><span class="err" hidden></span>` },
+    ],
+    onMount: (d) => {
+      const show = () => { qs('[data-field="dest"]', d).hidden = formValues(qs("form", d)).mode !== "pick"; };
+      qsa('[name="mode"]', d).forEach((i) => i.addEventListener("change", show));
+      show();
+    },
+    submit: async (v, d) => {
+      const dest = v.mode === "pick" ? qsa('[data-field="dest"] input:checked', d).map((i) => i.value) : [];
+      if (v.mode === "pick" && !dest.length) throw new Error("Mindestens einen Datastore wählen.");
+      draw(await PUT("/api/selfbackup/targets", { dest }));
+      toast(dest.length ? "Ziel gespeichert – die Sicherung läuft." : "Ziel: automatisch.");
+    },
+  });
 }
 
 // restoreConfigDialog replaces the configuration with a backup from a datastore or a file.

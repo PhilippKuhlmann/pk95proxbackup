@@ -176,6 +176,11 @@ func (p *PVE) SetSMBIOS(id int, uuid string) { p.smbios[id] = uuid }
 // AddStorage adds a storage definition.
 func (p *PVE) AddStorage(s prox.Storage) { p.storages = append(p.storages, s) }
 
+// RemoveStorage takes a storage out of the cluster.
+func (p *PVE) RemoveStorage(id string) {
+	p.storages = slices.DeleteFunc(p.storages, func(s prox.Storage) bool { return s.Storage == id })
+}
+
 // StorageList returns the storage definitions (for tests).
 func (p *PVE) StorageList() []prox.Storage {
 	p.mu.Lock()

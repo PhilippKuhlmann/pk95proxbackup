@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,7 +64,8 @@ type SelfBackupSettings struct {
 	LastOK    int64    `json:"last_ok"`
 	LastError string   `json:"last_error,omitempty"`
 	LastSize  int64    `json:"last_size"`
-	Targets   []string `json:"targets"` // "server name: store"
+	Targets   []string `json:"targets"`        // "server name: store", where the last run wrote
+	Dest      []string `json:"dest,omitempty"` // chosen datastores "server id/store"; none: automatic
 }
 
 // SelfBackupInfo is what the settings page shows.
@@ -75,7 +77,17 @@ type SelfBackupInfo struct {
 	LastError string   `json:"last_error,omitempty"`
 	LastSize  int64    `json:"last_size"`
 	Targets   []string `json:"targets"`
+	Dest      []string `json:"dest"`
+	DestNames []string `json:"dest_names"` // "server name: store" of the chosen datastores
 	Running   bool     `json:"running"`
+}
+
+// SelfBackupChoice is a datastore the backup can go to.
+type SelfBackupChoice struct {
+	ID     string `json:"id"` // "server id/store"
+	Server string `json:"server"`
+	Store  string `json:"store"`
+	Auto   bool   `json:"auto"` // part of the automatic choice
 }
 
 type selfBackupRuntime struct {
@@ -105,11 +117,26 @@ func (c *Core) SelfBackup() SelfBackupInfo {
 	if s.Targets == nil {
 		s.Targets = []string{}
 	}
+	if s.Dest == nil {
+		s.Dest = []string{}
+	}
+	servers, _ := c.Servers()
+	names := []string{}
+	for _, d := range s.Dest {
+		id, st, _ := strings.Cut(d, "/")
+		name := id
+		for _, srv := range servers {
+			if srv.ID == id {
+				name = srv.Name
+			}
+		}
+		names = append(names, name+": "+st)
+	}
 	c.selfBackup.mu.Lock()
 	busy := c.selfBackup.busy
 	c.selfBackup.mu.Unlock()
 	return SelfBackupInfo{Enabled: s.Enabled, HasKey: len(s.Key) == 32, LastRun: s.LastRun, LastOK: s.LastOK, LastError: s.LastError,
-		LastSize: s.LastSize, Targets: s.Targets, Running: busy}
+		LastSize: s.LastSize, Targets: s.Targets, Dest: s.Dest, DestNames: names, Running: busy}
 }
 
 // ValidRecoveryPassword checks a new recovery password.
@@ -305,38 +332,112 @@ func (c *Core) scheduleSelfBackup(now time.Time) {
 	}()
 }
 
-// selfBackupTargets are the datastores that receive the backup: the fixed (not removable)
-// datastores of this appliance's PBS, or of all Backup Servers when there is none.
-func (c *Core) selfBackupTargets(ctx context.Context) ([]PBSServer, [][]string) {
-	servers, _ := c.Servers()
-	var local []PBSServer
-	for _, s := range servers {
-		if s.Local {
-			local = append(local, s)
+// fixedStores lists the fixed (not removable, not in maintenance) datastores of a server.
+func (c *Core) fixedStores(ctx context.Context, s PBSServer) ([]string, error) {
+	cfgs, err := c.PBSClient(s).Datastores(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var stores []string
+	for _, d := range cfgs {
+		if d.BackingDevice == "" && d.Maintenance == "" {
+			stores = append(stores, d.Name)
 		}
 	}
-	if len(local) > 0 {
-		servers = local
-	}
-	var outS []PBSServer
-	var outT [][]string
+	sort.Strings(stores)
+	return stores, nil
+}
+
+// SelfBackupChoices lists the datastores the backup can go to; Auto marks the automatic
+// choice: the fixed datastores of this appliance's PBS, or of all Backup Servers when there is none.
+func (c *Core) SelfBackupChoices(ctx context.Context) []SelfBackupChoice {
+	servers, _ := c.Servers()
+	hasLocal := slices.ContainsFunc(servers, func(s PBSServer) bool { return s.Local })
+	out := []SelfBackupChoice{}
 	for _, s := range servers {
-		cfgs, err := c.PBSClient(s).Datastores(ctx)
+		stores, err := c.fixedStores(ctx, s)
 		if err != nil {
 			continue
 		}
-		var stores []string
-		for _, d := range cfgs {
-			if d.BackingDevice == "" && d.Maintenance == "" {
-				stores = append(stores, d.Name)
-			}
-		}
-		sort.Strings(stores)
-		if len(stores) > 0 {
-			outS, outT = append(outS, s), append(outT, stores)
+		for _, st := range stores {
+			out = append(out, SelfBackupChoice{ID: s.ID + "/" + st, Server: s.Name, Store: st, Auto: s.Local || !hasLocal})
 		}
 	}
-	return outS, outT
+	return out
+}
+
+// SetSelfBackupDest stores the chosen datastores (none: automatic).
+func (c *Core) SetSelfBackupDest(ctx context.Context, dest []string) error {
+	known := map[string]bool{}
+	for _, ch := range c.SelfBackupChoices(ctx) {
+		known[ch.ID] = true
+	}
+	var clean []string
+	for _, d := range dest {
+		if !known[d] {
+			return fmt.Errorf("Datastore „%s“ gibt es nicht (mehr).", d)
+		}
+		if !slices.Contains(clean, d) {
+			clean = append(clean, d)
+		}
+	}
+	s := c.selfBackupSettings()
+	s.Dest = clean
+	return c.St.SetSetting("selfbackup", s)
+}
+
+// selfBackupTargets are the datastores that receive the backup: the chosen ones, or else the
+// automatic choice (see SelfBackupChoices). Missing names chosen datastores that are gone.
+func (c *Core) selfBackupTargets(ctx context.Context, dest []string) (servers []PBSServer, stores [][]string, missing []string) {
+	all, _ := c.Servers()
+	if len(dest) > 0 {
+		for _, s := range all {
+			var want []string
+			for _, d := range dest {
+				if strings.HasPrefix(d, s.ID+"/") {
+					want = append(want, strings.TrimPrefix(d, s.ID+"/"))
+				}
+			}
+			if len(want) == 0 {
+				continue
+			}
+			have, err := c.fixedStores(ctx, s)
+			if err != nil {
+				for _, w := range want {
+					missing = append(missing, s.Name+": "+w+" (Server nicht erreichbar)")
+				}
+				continue
+			}
+			var ok []string
+			for _, w := range want {
+				if slices.Contains(have, w) {
+					ok = append(ok, w)
+				} else {
+					missing = append(missing, s.Name+": "+w+" (Datastore nicht gefunden)")
+				}
+			}
+			if len(ok) > 0 {
+				servers, stores = append(servers, s), append(stores, ok)
+			}
+		}
+		for _, d := range dest {
+			id, _, _ := strings.Cut(d, "/")
+			if !slices.ContainsFunc(all, func(s PBSServer) bool { return s.ID == id }) {
+				missing = append(missing, d+" (Backup-Server nicht mehr eingetragen)")
+			}
+		}
+		return servers, stores, missing
+	}
+	local := slices.ContainsFunc(all, func(s PBSServer) bool { return s.Local })
+	for _, s := range all {
+		if local && !s.Local {
+			continue
+		}
+		if st, err := c.fixedStores(ctx, s); err == nil && len(st) > 0 {
+			servers, stores = append(servers, s), append(stores, st)
+		}
+	}
+	return servers, stores, nil
 }
 
 // RunSelfBackup writes the encrypted configuration into the datastores now.
@@ -385,8 +486,11 @@ func (c *Core) runSelfBackup(ctx context.Context, s *SelfBackupSettings) error {
 		return err
 	}
 	s.LastSize = int64(len(sealed))
-	servers, stores := c.selfBackupTargets(ctx)
+	servers, stores, missing := c.selfBackupTargets(ctx, s.Dest)
 	if len(servers) == 0 {
+		if len(missing) > 0 {
+			return errors.New("Gewähltes Ziel nicht erreichbar: " + strings.Join(missing, "; "))
+		}
 		return errors.New("Kein Datastore gefunden, in den die Konfiguration geschrieben werden kann.")
 	}
 	upload := c.UploadSelfBackup
@@ -395,6 +499,9 @@ func (c *Core) runSelfBackup(ctx context.Context, s *SelfBackupSettings) error {
 	}
 	s.Targets = []string{}
 	var errs []string
+	for _, m := range missing {
+		errs = append(errs, "nicht erreichbar: "+m)
+	}
 	for i, srv := range servers {
 		pbs := c.PBSClient(srv)
 		for _, st := range stores[i] {
@@ -408,6 +515,10 @@ func (c *Core) runSelfBackup(ctx context.Context, s *SelfBackupSettings) error {
 	}
 	if len(s.Targets) == 0 {
 		return errors.New(strings.Join(errs, "; "))
+	}
+	if len(errs) > 0 && len(s.Dest) > 0 {
+		// A chosen target was missed: say so, although the others have the backup.
+		return errors.New("Nicht überall gesichert – " + strings.Join(errs, "; "))
 	}
 	if len(errs) > 0 {
 		log.Printf("selfbackup: %s", strings.Join(errs, "; "))
@@ -671,7 +782,7 @@ func (c *Core) applySystemFiles(ctx context.Context, files map[string]archFile) 
 		}
 		rel := strings.TrimPrefix(n, "root/")
 		if strings.HasPrefix(rel, "etc/proxmox-backup/") {
-			if SystemRoot == "/" && !HasLocalPBS() {
+			if SystemRoot == "/" && !c.HasPBS() {
 				continue // no PBS here: its configuration has no use
 			}
 			pbs = true

@@ -215,6 +215,8 @@ textarea { resize: vertical; min-height: 80px; }
 .check input { margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--c600); flex: none; }
 .check .ct { display: grid; gap: 1px; }
 .check .ct small { color: var(--muted); font-size: 12px; }
+.check-list { display: grid; gap: 10px; }
+.block-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; }
 .radio-cards { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .radio-card { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); cursor: pointer; }
 .radio-card:has(input:checked) { border-color: var(--c500); background: var(--c50); box-shadow: 0 0 0 1px var(--c500); }

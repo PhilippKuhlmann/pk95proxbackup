@@ -20,6 +20,14 @@ func HasLocalPBS() bool {
 	return err == nil
 }
 
+// HasPBS reports whether Proxmox Backup Server is installed on this machine.
+func (c *Core) HasPBS() bool {
+	if c.LocalPBS != nil {
+		return c.LocalPBS()
+	}
+	return HasLocalPBS()
+}
+
 // EnsureLocalServer registers the PBS of this appliance with its own API token once.
 func (c *Core) EnsureLocalServer(ctx context.Context) error {
 	servers, err := c.Servers()
@@ -31,10 +39,10 @@ func (c *Core) EnsureLocalServer(ctx context.Context) error {
 			return nil
 		}
 	}
-	if !HasLocalPBS() {
+	if !c.HasPBS() {
 		return nil
 	}
-	fp, err := prox.FetchFingerprint(ctx, "127.0.0.1", 8007)
+	fp, err := prox.FetchFingerprint(ctx, c.LocalPBSHost, c.LocalPBSPort)
 	if err != nil {
 		return fmt.Errorf("lokaler PBS noch nicht bereit: %w", err)
 	}
@@ -61,7 +69,7 @@ func (c *Core) EnsureLocalServer(ctx context.Context) error {
 	}
 	host, _ := os.Hostname()
 	s := PBSServer{
-		ID: "local", Name: "Diese Appliance (" + host + ")", Local: true, Host: "127.0.0.1", Port: 8007,
+		ID: "local", Name: "Diese Appliance (" + host + ")", Local: true, Host: c.LocalPBSHost, Port: c.LocalPBSPort,
 		PublicHost: PrimaryIP(), AuthID: tok.TokenID, Secret: tok.Value, Fingerprint: fp,
 	}
 	if err := c.St.Put(KindPBS, s.ID, s); err != nil {

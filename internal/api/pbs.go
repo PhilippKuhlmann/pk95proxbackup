@@ -57,7 +57,7 @@ func (s *Server) listPBS(w http.ResponseWriter, r *http.Request) {
 	for i := range list {
 		list[i].Secret = ""
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"servers": list, "ssh_key": hostexec.PublicKey(s.C.Signer), "local_pbs": core.HasLocalPBS()})
+	writeJSON(w, http.StatusOK, map[string]any{"servers": list, "ssh_key": hostexec.PublicKey(s.C.Signer), "local_pbs": s.C.HasPBS()})
 }
 
 func (s *Server) savePBS(w http.ResponseWriter, r *http.Request) {
