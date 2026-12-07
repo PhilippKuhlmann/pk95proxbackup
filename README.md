@@ -175,6 +175,11 @@ Installationsbefehl aus [Aktualisieren](#aktualisieren) setzen.
    pveum user token add root@pam pk95 --privsep 0
    ```
 
+   Bei einem Cluster genügt ein Knoten. Die übrigen findet die Appliance selbst (mit den Fingerabdrücken ihrer
+   Zertifikate, abgefragt über den eingetragenen Knoten). Antwortet der eingetragene Knoten nicht, arbeitet sie über den
+   nächsten weiter und meldet das; sobald er wieder antwortet, kehrt sie zurück. Die Sicherungsjobs selbst laufen in
+   Proxmox VE ohnehin auf jedem Knoten, auch ohne die Appliance.
+
 4. **Backup-Server:** Der PBS in der VM ist schon eingetragen. Einen vorhandenen PBS trägst du unter Verbindungen →
    Backup-Server ein; den Token legst du in seiner Shell an:
 

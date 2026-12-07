@@ -1338,12 +1338,12 @@ const connPage = (kind) => async (el, token) => {
       </div>`;
     const pvePanel = `
       <div class="panel flush"><div class="panel-head"><div class="panel-title">Verbundene Systeme</div><div class="actions"><button class="btn" type="button" data-add-pve>${icon("plus")} Proxmox VE hinzufügen</button></div></div>
-        <p class="panel-intro">Ein Knoten genügt, auch bei einem Cluster. Darüber legt die Appliance Sicherungsjobs an, startet Sicherungen und stellt wieder her.</p>
+        <p class="panel-intro">Ein Knoten genügt, auch bei einem Cluster: Die anderen Knoten findet die Appliance selbst und arbeitet über sie weiter, wenn dieser nicht antwortet. Darüber legt sie Sicherungsjobs an, startet Sicherungen und stellt wieder her.</p>
         ${state.clusters.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Name</th><th>Adresse</th><th>Status</th><th>Gäste</th><th></th></tr></thead><tbody>
         ${state.clusters.map((c) => { const x = cst[c.id] || {}; return `<tr>
           <td data-l="Name"><div class="t-main">${esc(c.name)}</div><div class="t-sub mono">${esc(c.token_id)}</div></td>
-          <td data-l="Adresse"><span class="mono small">${esc(c.host)}:${c.port || 8006}</span></td>
-          <td data-l="Status">${x.online ? pill("Online", "green", true) + `<div class="t-sub">PVE ${esc(x.version)} · ${x.nodes} Knoten</div>` : pill("Offline", "rose") + `<div class="t-sub">${esc(x.error || "")}</div>`}</td>
+          <td data-l="Adresse"><span class="mono small">${esc(c.host)}:${c.port || 8006}</span>${(c.peers || []).length ? `<div class="t-sub" title="${esc(c.peers.map((p) => `${p.node}: ${p.host}`).join(", "))}">Ausweichen auf ${esc(c.peers.map((p) => p.node).join(", "))}</div>` : ""}</td>
+          <td data-l="Status">${x.online && x.via ? pill(`Über ${x.via}`, "amber", true) + `<div class="t-sub">${esc(c.host)} antwortet nicht${x.via_why ? ": " + esc(x.via_why) : ""}</div>` : x.online ? pill("Online", "green", true) + `<div class="t-sub">PVE ${esc(x.version)} · ${x.nodes} Knoten</div>` : pill("Offline", "rose") + `<div class="t-sub">${esc(x.error || "")}</div>`}</td>
           <td data-l="Gäste">${x.online ? ((x.missing || []).length ? '<span class="bad small">keine Rechte</span>' : `${x.guests} ${x.not_backed_up ? `<div class="t-sub bad">${x.not_backed_up} ohne Job</div>` : ""}`) : "—"}</td>
           <td class="act"><div class="row-actions"><button class="btn gray sm" type="button" data-storages="${c.id}">${icon("database")} Backup-Speicher</button><button class="ib" type="button" title="Bearbeiten" aria-label="Bearbeiten" data-edit-pve="${c.id}">${icon("pencil")}</button><button class="ib red" type="button" title="Entfernen" aria-label="Entfernen" data-del-pve="${c.id}">${icon("trash")}</button></div></td></tr>`; }).join("")}
         </tbody></table></div>` : `<div class="flush-pad">${empty("Noch kein Proxmox VE verbunden", "Unten steht, wie du den API-Token anlegst.", "", "server")}</div>`}

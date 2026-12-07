@@ -83,7 +83,12 @@ func (s *Server) savePVE(w http.ResponseWriter, r *http.Request) {
 	req.Fingerprint = prox.FormatFingerprint(req.Fingerprint)
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	pve := s.C.PVEClient(req)
+	// the learned nodes stay while the entered one stays; the address is checked itself
+	req.Peers, req.PeersAt = nil, 0
+	if id != "" && req.Host == cur.Host && req.Port == cur.Port {
+		req.Peers, req.PeersAt = cur.Peers, cur.PeersAt
+	}
+	pve := s.C.PrimaryPVEClient(req)
 	if _, err := pve.Version(ctx); err != nil {
 		fieldErrs(w, map[string]string{"secret": "Verbindung fehlgeschlagen: " + err.Error()})
 		return
@@ -104,6 +109,7 @@ func (s *Server) savePVE(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	s.C.ResetPVERoute(req.ID)
 	s.C.RequestRefresh()
 	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID})
 }

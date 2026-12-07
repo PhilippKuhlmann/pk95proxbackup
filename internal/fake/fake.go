@@ -451,7 +451,8 @@ func Setup(c *core.Core) (func(), error) {
 	notify.TelegramAPI = tg.URL
 	ls, lfp := startTLS(local)
 	os_, ofp := startTLS(offsite)
-	ps, pfp := startTLS(pve)
+	ps, pfp := startTLS(pve.Node("pve1"))
+	ps2, pfp2 := startTLS(pve.Node("pve2"))
 	pve.storageFingerprints = map[string]string{"local": lfp}
 
 	runner := NewRunner()
@@ -491,6 +492,9 @@ func Setup(c *core.Core) (func(), error) {
 	c.LocalPBSHost, c.LocalPBSPort = lh, lp
 	oh, op := host(os_)
 	ph, pp := host(ps)
+	pve.SetNodeEndpoint("pve1", ps.Listener.Addr().String(), pfp)
+	pve.SetNodeEndpoint("pve2", ps2.Listener.Addr().String(), pfp2)
+	c.PVEPeerAddr = func(node, _ string) (string, int) { return pve.NodeAddr(node) }
 	// The ports change on every start: always (re)write the connections.
 	_ = c.St.Put(core.KindPBS, "local", core.PBSServer{ID: "local", Name: "Diese Appliance (pk95-backup)", Local: true, Host: lh, Port: lp,
 		PublicHost: "192.168.10.20", AuthID: "root@pam!pk95proxbackup", Secret: "demo", Fingerprint: lfp})
@@ -588,7 +592,14 @@ func Setup(c *core.Core) (func(), error) {
 	local.updateDatastore("backup", url.Values{"gc-schedule": {"daily"}, "comment": {"Hauptspeicher (2 TB virtuelle Disk)"}})
 	local.updateDatastore("nas-backup", url.Values{"gc-schedule": {"sun 06:00"}, "comment": {"Synology per NFS"}})
 
-	return func() { ls.Close(); os_.Close(); ps.Close(); tg.Close(); gh.Close() }, nil
+	return func() {
+		ls.Close()
+		os_.Close()
+		ps.Close()
+		ps2.Close()
+		tg.Close()
+		gh.Close()
+	}, nil
 }
 
 // ---- runner ----

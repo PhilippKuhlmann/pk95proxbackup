@@ -67,6 +67,10 @@ type PVECluster struct {
 	TokenID     string `json:"token_id"`
 	Secret      string `json:"secret,omitempty"`
 	Fingerprint string `json:"fingerprint"`
+	// Peers are the other nodes of the cluster, learned over the API with their certificates:
+	// the appliance falls back to them when the entered node does not answer.
+	Peers   []PVEPeer `json:"peers,omitempty"`
+	PeersAt int64     `json:"peers_at,omitempty"`
 }
 
 // Core is the appliance logic shared by the API and the monitor.
@@ -82,6 +86,9 @@ type Core struct {
 	LocalPBS     func() bool
 	LocalPBSHost string
 	LocalPBSPort int
+	// PVEPeerAddr maps a node of /cluster/status to where its API answers (demo mode: the
+	// simulated nodes; nil: the address of the node with the port of the connection).
+	PVEPeerAddr func(node, ip string) (string, int)
 	// SSHRunner replaces the SSH connection to a Backup Server (demo mode; nil = real SSH).
 	SSHRunner func(s PBSServer) hostexec.Runner
 	// SelfUUID returns the SMBIOS UUID of this VM (for USB passthrough).
@@ -124,6 +131,7 @@ type Core struct {
 	ovMu        sync.Mutex
 	refresh     chan struct{}
 	health      healthRuntime
+	pveRoute    pveRouteRuntime
 	update      updateRuntime
 	upgrades    upgradeRuntime
 	selfBackup  selfBackupRuntime
@@ -199,8 +207,17 @@ func (c *Core) PBS(id string) (*prox.PBS, PBSServer, error) {
 	return c.PBSClient(s), s, nil
 }
 
-// PVEClient returns an API client for a Proxmox VE connection.
+// PVEClient returns an API client for a Proxmox VE connection – over another node of the
+// cluster while the entered one does not answer (see pveroute.go).
 func (c *Core) PVEClient(s PVECluster) *prox.PVE {
+	if p, ok := c.pveVia(s); ok {
+		return prox.NewPVE(p.Host, p.port(s), p.Fingerprint, s.TokenID, s.Secret)
+	}
+	return c.PrimaryPVEClient(s)
+}
+
+// PrimaryPVEClient returns an API client for the entered node itself.
+func (c *Core) PrimaryPVEClient(s PVECluster) *prox.PVE {
 	port := s.Port
 	if port == 0 {
 		port = 8006

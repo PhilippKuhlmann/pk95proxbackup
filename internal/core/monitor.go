@@ -34,6 +34,8 @@ type ClusterState struct {
 	PVECluster
 	Online      bool   `json:"online"`
 	Error       string `json:"error,omitempty"`
+	Via         string `json:"via,omitempty"`     // node used while the entered one does not answer
+	ViaWhy      string `json:"via_why,omitempty"` // what the entered one did
 	Version     string `json:"version,omitempty"`
 	Nodes       int    `json:"nodes"`
 	Guests      int    `json:"guests"`
@@ -183,14 +185,18 @@ func (c *Core) serverState(ctx context.Context, s PBSServer) (ServerState, []Tas
 
 func (c *Core) clusterState(ctx context.Context, cl PVECluster) (ClusterState, []TaskInfo) {
 	st := ClusterState{PVECluster: cl}
-	pve := c.PVEClient(cl)
-	v, err := pve.Version(ctx)
+	pve, v, err := c.reachPVE(ctx, cl)
 	if err != nil {
 		st.Error = err.Error()
 		return st, nil
 	}
 	st.Online = true
 	st.Version = v.Version
+	if node, why, _ := c.PVERoute(cl.ID); node != "" {
+		st.Via, st.ViaWhy = node, why
+	} else if time.Since(time.Unix(cl.PeersAt, 0)) > pvePeersEvery {
+		c.learnPVEPeers(ctx, pve, cl) // only over the entered node: its certificate is pinned
+	}
 	if perms, err := pve.Permissions(ctx); err == nil {
 		st.Missing = prox.MissingPrivs(perms)
 	}

@@ -3,6 +3,7 @@ package fake
 import (
 	"fmt"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -49,6 +50,64 @@ type PVE struct {
 	// It fails when the datastore cannot take it (a USB disk that is not mounted).
 	OnBackup func(datastore, owner, typ, id string, t time.Time, size int64) error
 	failNext map[string]int // path → requests still to fail (a slow or broken answer)
+	// every node answers on its own address with its own certificate; a node that is down
+	// drops the connection
+	nodeAddr map[string]string
+	nodeFP   map[string]string
+	down     map[string]bool
+}
+
+// Node serves the API as the given node (it is down after SetDown).
+func (p *PVE) Node(name string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		down := p.down[name]
+		p.mu.Unlock()
+		if down {
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					conn.Close()
+					return
+				}
+			}
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		p.ServeHTTP(w, r)
+	})
+}
+
+// SetNodeEndpoint records where a node answers (host:port) and the fingerprint of its certificate.
+func (p *PVE) SetNodeEndpoint(name, addr, fingerprint string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.nodeAddr == nil {
+		p.nodeAddr, p.nodeFP = map[string]string{}, map[string]string{}
+	}
+	p.nodeAddr[name], p.nodeFP[name] = addr, fingerprint
+}
+
+// NodeAddr returns where the simulated node answers (host and port).
+func (p *PVE) NodeAddr(name string) (string, int) {
+	p.mu.Lock()
+	a := p.nodeAddr[name]
+	p.mu.Unlock()
+	h, ps, err := net.SplitHostPort(a)
+	if err != nil {
+		return "", 0
+	}
+	n, _ := strconv.Atoi(ps)
+	return h, n
+}
+
+// SetDown switches a node off (connections are dropped) or on again.
+func (p *PVE) SetDown(name string, down bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.down == nil {
+		p.down = map[string]bool{}
+	}
+	p.down[name] = down
 }
 
 // FailNext lets the next n requests to path fail (500), like a Proxmox VE that answers late.
@@ -326,6 +385,16 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			out = append(out, prox.ClusterMember{Type: "node", Name: n, IP: fmt.Sprintf("192.168.10.%d", 11+i), Online: 1, Local: map[bool]int{true: 1}[i == 0]})
 		}
 		data(w, out)
+	case len(seg) == 4 && seg[0] == "nodes" && seg[2] == "certificates" && seg[3] == "info":
+		if p.down[seg[1]] {
+			apiErr(w, 595, "no route to host")
+			return
+		}
+		fp := p.nodeFP[seg[1]]
+		if fp == "" {
+			fp = prox.FormatFingerprint(fmt.Sprintf("%064x", len(seg[1])))
+		}
+		data(w, []prox.NodeCertificate{{Filename: "pve-root-ca.pem", Fingerprint: "AA:BB"}, {Filename: "pve-ssl.pem", Fingerprint: fp}})
 	case path == "/cluster/resources":
 		data(w, p.guests)
 	case path == "/cluster/backup-info/not-backed-up":

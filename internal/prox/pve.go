@@ -98,6 +98,34 @@ func (p *PVE) ClusterStatus(ctx context.Context) ([]ClusterMember, error) {
 	return out, err
 }
 
+// NodeCertificate is an entry of /nodes/{node}/certificates/info.
+type NodeCertificate struct {
+	Filename    string `json:"filename"` // pve-ssl.pem, pveproxy-ssl.pem (custom, served instead)
+	Fingerprint string `json:"fingerprint"`
+}
+
+// NodeCertificates lists the certificates of a node (Proxmox VE asks the node itself).
+func (p *PVE) NodeCertificates(ctx context.Context, node string) ([]NodeCertificate, error) {
+	var out []NodeCertificate
+	err := p.Do(ctx, http.MethodGet, "/nodes/"+url.PathEscape(node)+"/certificates/info", nil, &out)
+	return out, err
+}
+
+// ServedFingerprint picks the fingerprint of the certificate the web interface (port 8006)
+// presents: a custom one (pveproxy-ssl.pem) wins over the one of the cluster CA.
+func ServedFingerprint(certs []NodeCertificate) string {
+	fp := ""
+	for _, c := range certs {
+		switch c.Filename {
+		case "pveproxy-ssl.pem":
+			return FormatFingerprint(c.Fingerprint)
+		case "pve-ssl.pem":
+			fp = FormatFingerprint(c.Fingerprint)
+		}
+	}
+	return fp
+}
+
 // Guest is a VM or container from /cluster/resources.
 type Guest struct {
 	VMID     int     `json:"vmid"`
