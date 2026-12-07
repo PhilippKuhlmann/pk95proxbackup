@@ -96,6 +96,52 @@ type DiskHealthState struct {
 	Present bool   `json:"present"`
 }
 
+// DiskWatch says which disks the appliance watches. Either part can be left to another
+// monitoring: built-in disks (Backup Servers, Proxmox VE nodes) and USB disks (rotation and
+// archive disks, anything behind USB).
+type DiskWatch struct {
+	Internal bool `json:"internal"`
+	USB      bool `json:"usb"`
+}
+
+// stored as "off" flags so that an appliance without the setting watches everything
+type diskWatchStored struct {
+	InternalOff bool `json:"internal_off"`
+	USBOff      bool `json:"usb_off"`
+}
+
+// DiskWatchSettings returns which disks are watched.
+func (c *Core) DiskWatchSettings() DiskWatch {
+	var s diskWatchStored
+	_ = c.St.GetSetting("diskwatch", &s)
+	return DiskWatch{Internal: !s.InternalOff, USB: !s.USBOff}
+}
+
+// SetDiskWatch stores which disks are watched; a part switched on again is checked right away.
+func (c *Core) SetDiskWatch(w DiskWatch) error {
+	old := c.DiskWatchSettings()
+	if err := c.St.SetSetting("diskwatch", diskWatchStored{InternalOff: !w.Internal, USBOff: !w.USB}); err != nil {
+		return err
+	}
+	if (w.Internal && !old.Internal) || (w.USB && !old.USB) {
+		go c.scanDiskHealth(context.Background(), time.Now(), true)
+	}
+	return nil
+}
+
+// Removable tells a USB disk: one behind USB or one used as rotation or archive disk.
+func (h DiskHealth) Removable() bool {
+	return h.Type == "usb" || h.Rotation != "" || h.Archive != ""
+}
+
+// Watches tells whether the appliance watches this disk.
+func (w DiskWatch) Watches(h DiskHealth) bool {
+	if h.Removable() {
+		return w.USB
+	}
+	return w.Internal
+}
+
 type healthRuntime struct {
 	mu     sync.Mutex
 	busy   bool
@@ -111,8 +157,12 @@ func (c *Core) DiskHealths() []DiskHealthState {
 		listed[k] = v
 	}
 	c.health.mu.Unlock()
+	watch := c.DiskWatchSettings()
 	out := make([]DiskHealthState, 0, len(list))
 	for _, h := range list {
+		if !watch.Watches(h) {
+			continue
+		}
 		if h.Problems == nil {
 			h.Problems = []string{}
 		}
@@ -164,6 +214,10 @@ func (c *Core) scanDiskHealth(ctx context.Context, now time.Time, force bool) {
 		c.health.busy = false
 		c.health.mu.Unlock()
 	}()
+	watch := c.DiskWatchSettings()
+	if !watch.Internal && !watch.USB {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
@@ -201,11 +255,15 @@ func (c *Core) scanDiskHealth(ctx context.Context, now time.Time, force bool) {
 			h.Virtual = isVirtualDisk(h.Vendor, h.Model)
 			h.Relevant = !h.Virtual
 			name := d.Name
-			c.updateHealth(known, h, uses, now, prevList, force, func() (prox.SmartReport, error) { return pbs.Smart(ctx, name) })
+			c.updateHealth(known, h, uses, now, prevList, force, watch, func() (prox.SmartReport, error) { return pbs.Smart(ctx, name) })
 		}
 		c.setListed(src, now.Unix())
 	}
-	clusters, _ := c.Clusters()
+	// the nodes of Proxmox VE hold built-in disks only
+	var clusters []PVECluster
+	if watch.Internal {
+		clusters, _ = c.Clusters()
+	}
 	var nodeUses map[string]string
 	nodeUsesKnown, nodeUsesRead := false, false
 	for _, cl := range clusters {
@@ -249,7 +307,7 @@ func (c *Core) scanDiskHealth(ctx context.Context, now time.Time, force bool) {
 				h.Relevant = !nodeUsesKnown || under
 				h.NodeUse = use
 				node, disk := n.Node, d
-				c.updateHealth(known, h, uses, now, prevList, force, func() (prox.SmartReport, error) { return pve.NodeSmart(ctx, node, disk) })
+				c.updateHealth(known, h, uses, now, prevList, force, watch, func() (prox.SmartReport, error) { return pve.NodeSmart(ctx, node, disk) })
 			}
 		}
 		if listedAll {
@@ -341,7 +399,7 @@ func (c *Core) diskUses(ctx context.Context) map[string]diskUse {
 
 // updateHealth records a listed disk and reads its SMART values when due.
 func (c *Core) updateHealth(known map[string]DiskHealth, h DiskHealth, uses map[string]diskUse,
-	now time.Time, prevList int64, force bool, smart func() (prox.SmartReport, error)) {
+	now time.Time, prevList int64, force bool, watch DiskWatch, smart func() (prox.SmartReport, error)) {
 	old, had := known[h.ID]
 	h.FirstSeen, h.LastSeen, h.MediaGrewAt, h.MediaLog = old.FirstSeen, now.Unix(), old.MediaGrewAt, old.MediaLog
 	if !had {
@@ -358,6 +416,16 @@ func (c *Core) updateHealth(known map[string]DiskHealth, h DiskHealth, uses map[
 	// Plugged in again (it was not there at the previous listing): check right away.
 	replugged := had && prevList > 0 && old.LastSeen < prevList
 	due := force || !had || old.LastCheck == 0 || replugged || now.Unix()-old.LastCheck >= int64(healthCheckEvery.Seconds())
+	if !watch.Watches(h) {
+		// left to another monitoring: only remember that it was there (when an archive disk was
+		// last plugged in), no SMART values, no messages
+		h.LastCheck, h.Smart, h.Status, h.Problems, h.Note, h.Info = old.LastCheck, old.Smart, old.Status, old.Problems, old.Note, old.Info
+		if h.Status == "" {
+			h.Status, h.Smart = "unknown", prox.NewSmartReport()
+		}
+		_ = c.St.Put(KindDiskHealth, h.ID, h)
+		return
+	}
 	if !due || h.Virtual {
 		h.LastCheck, h.Smart, h.Status, h.Problems, h.Note, h.Info = old.LastCheck, old.Smart, old.Status, old.Problems, old.Note, old.Info
 		if h.Virtual {
@@ -625,6 +693,9 @@ type healthIdx struct{ rotation, archive map[string]*HealthBrief }
 
 func (c *Core) healthIndex() healthIdx {
 	idx := healthIdx{rotation: map[string]*HealthBrief{}, archive: map[string]*HealthBrief{}}
+	if !c.DiskWatchSettings().USB {
+		return idx
+	}
 	list, _ := store.List[DiskHealth](c.St, KindDiskHealth)
 	for _, h := range list {
 		if h.LastCheck == 0 {

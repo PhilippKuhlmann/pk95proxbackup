@@ -17,15 +17,32 @@ import (
 
 // ---- disk health ----
 
+func (s *Server) healthView() map[string]any {
+	return map[string]any{"disks": s.C.DiskHealths(), "map": s.C.DiskMapInfo(), "watch": s.C.DiskWatchSettings()}
+}
+
 func (s *Server) listHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"disks": s.C.DiskHealths(), "map": s.C.DiskMapInfo()})
+	writeJSON(w, http.StatusOK, s.healthView())
 }
 
 func (s *Server) checkHealth(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	s.C.CheckDisksNow(ctx)
-	writeJSON(w, http.StatusOK, map[string]any{"disks": s.C.DiskHealths(), "map": s.C.DiskMapInfo()})
+	writeJSON(w, http.StatusOK, s.healthView())
+}
+
+// putHealthWatch chooses which disks the appliance watches (the rest is left to another monitoring).
+func (s *Server) putHealthWatch(w http.ResponseWriter, r *http.Request) {
+	var req core.DiskWatch
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := s.C.SetDiskWatch(req); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.healthView())
 }
 
 func (s *Server) forgetHealth(w http.ResponseWriter, r *http.Request) {

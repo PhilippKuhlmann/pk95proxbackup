@@ -5427,11 +5427,32 @@ function healthCell(h) {
 PAGES["/festplatten"] = async (el, token) => {
   let showAll = false;
   try { showAll = localStorage.getItem("pk95pb-disks-all") === "1"; } catch (e) { /* ignore */ }
-  let last = [], lastMap = null;
-  const draw = (all, map) => {
+  let last = [], lastMap = null, watch = { internal: true, usb: true };
+  const admin = can("admin");
+  const watchDialog = () => formDialog({ title: "Festplatten überwachen", ic: "cog", button: "Speichern",
+    text: "Was hier aus ist, prüft die Appliance nicht mehr und meldet dazu nichts – sinnvoll, wenn ein anderes Monitoring (z. B. Checkmk oder Zabbix) die Platten schon im Blick hat.",
+    fields: [
+      { name: "internal", label: "Eingebaute Platten überwachen", type: "checkbox", value: watch.internal, wide: true, hint: "Platten der Backup-Server und der Proxmox-VE-Knoten unter dieser Appliance – täglich." },
+      { name: "usb", label: "USB-Platten überwachen", type: "checkbox", value: watch.usb, wide: true, hint: "Wechsel- und Archiv-Platten und alles, was per USB angeschlossen ist – gleich nach dem Einstecken und täglich." },
+    ],
+    submit: async (v) => {
+      const r = await PUT("/api/health/watch", { internal: !!v.internal, usb: !!v.usb });
+      draw(r.disks, r.map, r.watch);
+      toast(v.internal || v.usb ? "Überwachung gespeichert." : "Festplatten-Überwachung ausgeschaltet.");
+    } });
+  const draw = (all, map, w) => {
     if (token !== pageToken) return;
     last = all;
     if (map) lastMap = map;
+    if (w) watch = w;
+    const watchBtn = admin ? `<button class="btn gray" type="button" data-watch>${icon("cog")} Überwachung</button>` : "";
+    if (!watch.internal && !watch.usb) {
+      el.innerHTML = pageHead("Festplatten", "SMART-Werte der Platten, auf denen die Sicherungen liegen.", watchBtn) +
+        `<div class="panel">${empty("Festplatten-Überwachung ausgeschaltet", "Die Appliance liest keine SMART-Werte und meldet nichts zu den Platten – das übernimmt ein anderes Monitoring." + (admin ? "" : " Einschalten kann ein Administrator."), "", "heart")}</div>`;
+      if (admin) qs("[data-watch]", el).onclick = watchDialog;
+      return;
+    }
+    const off = !watch.internal ? "Eingebaute Platten (Backup-Server, Proxmox-VE-Knoten)" : !watch.usb ? "USB-Platten (Wechsel- und Archiv-Platten)" : "";
     // Only what matters for the backup: real disks of the backup servers, USB disks and the
     // disks of a Proxmox VE node under this appliance. Virtual disks have no values of their own.
     const hidden = all.filter((d) => !d.relevant).length;
@@ -5466,7 +5487,8 @@ PAGES["/festplatten"] = async (el, token) => {
     const bad = n("error"), warn = n("warning");
     const order = [...groups.keys()].sort((a, b) => (a.includes("(Proxmox VE)") - b.includes("(Proxmox VE)")) || a.localeCompare(b, "de"));
     el.innerHTML = pageHead("Festplatten", "SMART-Werte der Platten, auf denen die Sicherungen liegen: Backup-Server, Wechsel- und Archiv-Platten und die Platten der Proxmox-VE-Knoten unter dieser Appliance. Geprüft wird täglich und gleich nach dem Einstecken.",
-      `${hidden ? `<label class="check"><input type="checkbox" data-all ${showAll ? "checked" : ""}><span>Alle Platten (${hidden} weitere)</span></label>` : ""}<button class="btn gray" type="button" data-check>${icon("refresh")} Jetzt prüfen</button>`) +
+      `${hidden ? `<label class="check"><input type="checkbox" data-all ${showAll ? "checked" : ""}><span>Alle Platten (${hidden} weitere)</span></label>` : ""}<button class="btn gray" type="button" data-check>${icon("refresh")} Jetzt prüfen</button>${watchBtn}`) +
+      (off ? `<p class="small muted watch-off">${icon("info", "sm")}<span>${esc(off)} überwacht die Appliance nicht – das übernimmt ein anderes Monitoring.${admin ? ` <button class="link-btn small" type="button" data-watch>ändern</button>` : ""}</span></p>` : "") +
       (bad ? callout("red", `${bad} ${bad === 1 ? "Platte sollte" : "Platten sollten"} bald ersetzt werden`, "Unlesbare oder schwebende Sektoren, neue Lesefehler einer SSD bzw. ein nicht bestandener Selbsttest: Die Platte kann jederzeit ausfallen. Liegt eine Wechselplatte darauf, aus dem Satz nehmen und eine neue hinzufügen.") : "") +
       (!bad && warn ? callout("yellow", `${warn} ${warn === 1 ? "Platte zeigt" : "Platten zeigen"} erste Verschleißspuren`, "Noch kein Grund zur Sorge, aber im Blick behalten. Wächst die Zahl der ersetzten Sektoren oder der Lesefehler, kommt eine neue Meldung.") : "") +
       (disks.length ? order.map((host) => [host, groups.get(host)]).map(([host, list]) => `<div class="panel flush"><div class="panel-head"><div class="panel-title">${esc(host)}</div><span class="muted small">${list.length} ${list.length === 1 ? "Platte" : "Platten"}</span></div>
@@ -5479,11 +5501,12 @@ PAGES["/festplatten"] = async (el, token) => {
     if (cb) cb.onchange = () => { showAll = cb.checked; try { localStorage.setItem("pk95pb-disks-all", showAll ? "1" : "0"); } catch (e) { /* ignore */ } draw(last); };
     const det = qs(".diskmap", el);
     if (det) { det.open = !!draw.mapOpen; det.ontoggle = () => { draw.mapOpen = det.open; }; }
-    qs("[data-check]", el).onclick = (e) => run(e.currentTarget, async () => { const r = await POST("/api/health/check"); draw(r.disks, r.map); }, "Alle Platten geprüft.");
-    qsa("[data-forget]", el).forEach((b) => b.onclick = () => run(b, async () => { await DEL("/api/health?id=" + enc(b.dataset.forget)); const r = await GET("/api/health"); draw(r.disks, r.map); }));
+    qs("[data-check]", el).onclick = (e) => run(e.currentTarget, async () => { const r = await POST("/api/health/check"); draw(r.disks, r.map, r.watch); }, "Alle Platten geprüft.");
+    qsa("[data-forget]", el).forEach((b) => b.onclick = () => run(b, async () => { await DEL("/api/health?id=" + enc(b.dataset.forget)); const r = await GET("/api/health"); draw(r.disks, r.map, r.watch); }));
+    qsa("[data-watch]", el).forEach((b) => b.onclick = watchDialog);
   };
   el.innerHTML = pageHead("Festplatten", "Lade …");
-  const load = async () => { const r = await GET("/api/health"); draw(r.disks, r.map); };
+  const load = async () => { const r = await GET("/api/health"); draw(r.disks, r.map, r.watch); };
   await load();
   every(60000, token, load);
 };

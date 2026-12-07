@@ -193,6 +193,7 @@ var actionNames = map[string]string{
 	"PUT /api/hostbackup/{cluster}": "Host-Sicherung eingestellt", "POST /api/hostbackup/{cluster}/run": "Host-Sicherung gestartet",
 	"POST /api/hostbackup/{cluster}/check": "SSH-Zugang zu Proxmox VE geprüft",
 	"PUT /api/selfbackup":                  "Sicherung der Appliance eingestellt", "PUT /api/selfbackup/targets": "Ziel der Sicherung der Appliance geändert",
+	"PUT /api/health/watch":      "Festplatten-Überwachung eingestellt",
 	"POST /api/localpbs/install": "Eigenen Backup-Server installiert", "POST /api/localpbs/remove": "Eigenen Backup-Server entfernt", "POST /api/selfbackup/run": "Sicherung der Appliance gestartet",
 	"GET /api/selfbackup/download": "Sicherung der Appliance heruntergeladen", "POST /api/selfbackup/restore": "Appliance wiederhergestellt",
 	"POST /api/pbs": "Backup-Server verbunden", "PUT /api/pbs/{id}": "Backup-Server geändert", "DELETE /api/pbs/{id}": "Backup-Server entfernt",

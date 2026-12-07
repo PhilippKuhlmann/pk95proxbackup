@@ -130,6 +130,7 @@ func (s *Server) routes() {
 	a("GET /api/health", s.listHealth)
 	a("POST /api/health/check", s.checkHealth)
 	a("DELETE /api/health", s.forgetHealth)
+	a("PUT /api/health/watch", s.putHealthWatch)
 	a("GET /api/update", s.getUpdate)
 	a("PUT /api/update", s.putUpdate)
 	a("POST /api/update/check", s.checkUpdate)

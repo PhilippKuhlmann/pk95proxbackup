@@ -320,7 +320,8 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
   (nur ein Hinweis im Befund); neu hinzugekommene oder ab drei sind gelb (beobachten); ab 10 oder fünf neue in
   30 Tagen sind rot (bald tauschen).
   Wird eine Platte schlechter, kommt eine Meldung. Archiv-Platten, die über ein Jahr nicht angesteckt waren, erscheinen
-  als Hinweis in der Übersicht.
+  als Hinweis in der Übersicht. Überwacht ein anderes Monitoring die Platten schon, lässt sich die Prüfung unter
+  Festplatten → „Überwachung“ abschalten – für eingebaute Platten und USB-Platten getrennt.
 - **Abgezogen ohne Aushängen:** Wird eine Wechsel- oder Archiv-Platte im eingehängten Zustand gezogen, meldet die
   Appliance das, entfernt den verwaisten Mount und liest die Platte nach der nächsten Kopie zur Kontrolle zurück.
   Bleibt ein Mount zurück, obwohl der Backup-Server den Datastore schon als ausgehängt meldet, löst sie ihn ebenfalls
