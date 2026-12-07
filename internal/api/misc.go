@@ -89,6 +89,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out["disk_health"] = map[string]any{"counts": counts, "issues": disks}
+	pools := []map[string]string{}
+	for _, z := range s.C.ZPools() {
+		if z.Status != "ok" && len(z.Problems) > 0 {
+			pools = append(pools, map[string]string{"status": z.Status, "host": z.Host, "name": z.Name, "health": z.Health, "problem": z.Problems[0]})
+		}
+	}
+	out["zpools"] = pools
 	stale := []map[string]any{}
 	if list, err := s.C.Archives(); err == nil {
 		for _, a := range list {

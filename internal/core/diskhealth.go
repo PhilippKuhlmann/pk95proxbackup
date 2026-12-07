@@ -38,6 +38,7 @@ type DiskHealth struct {
 	Node     string   `json:"node,omitempty"`
 	Disk     string   `json:"disk"` // sdc, /dev/nvme0n1
 	Serial   string   `json:"serial"`
+	WWN      string   `json:"wwn,omitempty"` // 0x5000… / eui.… – how ZFS names the disk (wwn-0x…)
 	Vendor   string   `json:"vendor"`
 	Model    string   `json:"model"`
 	Type     string   `json:"type"` // hdd, ssd, nvme, usb
@@ -244,7 +245,7 @@ func (c *Core) scanDiskHealth(ctx context.Context, now time.Time, force bool) {
 		}
 		prevList := c.listedAt(src)
 		for _, d := range disks {
-			h := DiskHealth{Source: src, Host: s.Name, Disk: d.Name, Serial: strings.TrimSpace(d.Serial), Vendor: strings.TrimSpace(d.Vendor),
+			h := DiskHealth{Source: src, Host: s.Name, Disk: d.Name, Serial: strings.TrimSpace(d.Serial), WWN: strings.TrimSpace(d.WWN), Vendor: strings.TrimSpace(d.Vendor),
 				Model: strings.TrimSpace(d.Model), Type: d.DiskType, Size: d.Size, UUIDs: []string{}}
 			for _, p := range d.Partitions {
 				if p.UUID != "" {
@@ -256,6 +257,9 @@ func (c *Core) scanDiskHealth(ctx context.Context, now time.Time, force bool) {
 			h.Relevant = !h.Virtual
 			name := d.Name
 			c.updateHealth(known, h, uses, now, prevList, force, watch, func() (prox.SmartReport, error) { return pbs.Smart(ctx, name) })
+		}
+		if watch.Internal {
+			c.scanZPools(ctx, src, s.Name, "", pbs.ZPools, pbs.ZPoolStatus, now)
 		}
 		c.setListed(src, now.Unix())
 	}
@@ -298,7 +302,7 @@ func (c *Core) scanDiskHealth(ctx context.Context, now time.Time, force bool) {
 				continue
 			}
 			for _, d := range disks {
-				h := DiskHealth{Source: src, Host: n.Node, Node: n.Node, Disk: d.DevPath, Serial: strings.TrimSpace(d.Serial), Vendor: strings.TrimSpace(d.Vendor),
+				h := DiskHealth{Source: src, Host: n.Node, Node: n.Node, Disk: d.DevPath, Serial: strings.TrimSpace(d.Serial), WWN: strings.TrimSpace(d.WWN), Vendor: strings.TrimSpace(d.Vendor),
 					Model: strings.TrimSpace(d.Model), Type: d.Type, Size: d.Size, UUIDs: []string{}}
 				h.ID = diskHealthID(src, n.Node, h.Serial, d.DevPath)
 				h.Virtual = isVirtualDisk(h.Vendor, h.Model)
@@ -309,6 +313,11 @@ func (c *Core) scanDiskHealth(ctx context.Context, now time.Time, force bool) {
 				node, disk := n.Node, d
 				c.updateHealth(known, h, uses, now, prevList, force, watch, func() (prox.SmartReport, error) { return pve.NodeSmart(ctx, node, disk) })
 			}
+			node := n.Node
+			c.scanZPools(ctx, src, node, node, func(ctx context.Context) ([]prox.ZPool, error) { return pve.NodeZPools(ctx, node) },
+				func(ctx context.Context, name string) (prox.ZPoolStatus, error) {
+					return pve.NodeZPoolStatus(ctx, node, name)
+				}, now)
 		}
 		if listedAll {
 			c.setListed(src, now.Unix())

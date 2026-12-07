@@ -327,6 +327,14 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
   Wird eine Platte schlechter, kommt eine Meldung. Archiv-Platten, die über ein Jahr nicht angesteckt waren, erscheinen
   als Hinweis in der Übersicht. Überwacht ein anderes Monitoring die Platten schon, lässt sich die Prüfung unter
   Festplatten → „Überwachung“ abschalten – für eingebaute Platten und USB-Platten getrennt.
+- **ZFS-Pools:** die Pools der Backup-Server und Proxmox-VE-Knoten stehen unter Festplatten bei ihrem Server – Zustand,
+  Fehlerzähler je Platte (Lesen/Schreiben/Prüfsumme), laufender Resilver oder Scrub mit Fortschritt, letzter Scrub.
+  Eine Meldung kommt, wenn ein Pool nicht mehr ONLINE ist (der monatliche Scrub von Debian überspringt solche Pools
+  stillschweigend – ein Pool kann so monatelang ohne Redundanz laufen), wenn ZFS neue Fehler zählt, Daten beschädigt
+  sind oder seit 40 Tagen kein Scrub lief, und wenn der Pool wieder vollständig ist. „Platte tauschen“ führt durch den
+  Tausch: die alte Platte mit Seriennummer (sdX-Namen wandern nach einem Neustart), die freien Platten als Ersatz, auf
+  Backup-Servern das Leeren einer gebrauchten Platte (mit Passwort) und der fertige `zpool replace`-Befehl. Den führt
+  man in der Shell aus – Proxmox bietet den Tausch über seine Schnittstelle nicht an.
 - **Abgezogen ohne Aushängen:** Wird eine Wechsel- oder Archiv-Platte im eingehängten Zustand gezogen, meldet die
   Appliance das, entfernt den verwaisten Mount und liest die Platte nach der nächsten Kopie zur Kontrolle zurück.
   Bleibt ein Mount zurück, obwohl der Backup-Server den Datastore schon als ausgehängt meldet, löst sie ihn ebenfalls

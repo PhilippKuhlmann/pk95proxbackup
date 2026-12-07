@@ -1210,6 +1210,7 @@ PAGES["/"] = async (el, token) => {
       issue("warning", `${x.name}: heute ist „${x.plan_today}“ dran – ${x.plan_state === "swap" ? "es steckt die falsche Platte" : "nicht angesteckt"}`, "/wechselplatten");
     for (const d of stores.filter((d) => d.total && d.used / d.total >= 0.9)) issue("warning", `Datastore ${d.store} ist zu ${pct(d.used, d.total)} % voll`, "/datastores");
     if (rt && rt.status === "warning") issue("warning", `Letzter Restore-Test: ${rt.ok} von ${rt.total} Servern in Ordnung`, "/restoretests");
+    for (const z of r.zpools || []) issue(z.status, `ZFS-Pool ${z.name} auf ${z.host}: ${z.problem}`, "/festplatten");
     for (const d of (r.disk_health || {}).issues || []) {
       if (d.status === "error") issue("error", `Festplatte ${d.label} bald tauschen: ${d.problem}`, "/festplatten");
       else issue("warning", `Festplatte ${d.label}: ${d.problem}`, "/festplatten");
@@ -5439,6 +5440,115 @@ PAGES["/ereignisse"] = async (el, token) => {
 // ---------- Festplatten ----------
 const HEALTH = { ok: ["In Ordnung", "green"], warning: ["Beobachten", "amber"], error: ["Bald tauschen", "rose"], unknown: ["Keine Werte", ""] };
 const DISK_KIND = { hdd: "Festplatte", ssd: "SSD", nvme: "NVMe-SSD", usb: "USB-Platte" };
+
+// ---------- ZFS pools ----------
+const ZSTATE = { ONLINE: ["In Ordnung", "green"], DEGRADED: ["Eingeschränkt", "amber"], FAULTED: ["Ausgefallen", "rose"], UNAVAIL: ["Fehlt", "rose"],
+  REMOVED: ["Entfernt", "rose"], OFFLINE: ["Offline", "amber"], SUSPENDED: ["Angehalten", "rose"], AVAIL: ["Ersatz bereit", "green"], INUSE: ["Ersatz im Einsatz", "amber"] };
+const zstatePill = (s) => { const [l, t] = ZSTATE[s] || [s || "—", ""]; return pill(l, t, true); };
+const zdevName = (n) => n.replace(/^\/dev\/disk\/by-id\//, "");
+const zpoolKey = (z) => z.host + (z.source.startsWith("pve:") ? " (Proxmox VE)" : "");
+
+// zscanLine: the running scrub/resilver with its progress, or when the last scrub ran.
+function zscanLine(z) {
+  const s = z.scan || {};
+  if (s.running) {
+    const what = s.kind === "resilver" ? "Resilver läuft – ZFS kopiert die Daten auf die neue Platte" : "Scrub läuft – ZFS prüft alle Daten";
+    const known = s.percent > 0;
+    const rest = known ? `${String(s.percent).replace(".", ",")} %${s.eta ? ` · noch ${esc(s.eta)}` : ""}` : "liest den Pool erst ein";
+    return `<div class="zscan"><div class="flex small"><span class="grow">${esc(what)}${s.paused ? " (pausiert)" : ""}</span><b class="mono">${rest}</b></div>
+      <div class="pbar ${known ? "" : "indet"}"><span style="${known ? `width:${s.percent}%` : ""}"></span></div></div>`;
+  }
+  const parts = [];
+  if (z.last_scrub) parts.push(`Letzter Scrub: ${fmtTime(z.last_scrub, true)}`);
+  else parts.push("Noch kein Scrub gesehen");
+  if (s.kind === "resilver" && s.done_at) parts.push(`Resilver fertig: ${fmtTime(s.done_at, true)}${s.errors ? `, ${s.errors} Fehler` : ""}`);
+  return `<div class="zscan small muted">${parts.map(esc).join(" · ")}</div>`;
+}
+
+function zpoolBlock(z, admin) {
+  const rows = z.devices.map((d) => {
+    const pad = `style="padding-left:${d.depth * 18}px"`;
+    if (!d.leaf) {
+      return `<tr class="zgroup"><td data-l="Gerät"><div ${pad}><span class="t-main">${esc(d.name)}</span></div></td><td data-l="Zustand">${zstatePill(d.state)}</td><td data-l="Fehler"></td><td class="act"></td></tr>`;
+    }
+    const guid = /^\d{6,}$/.test(d.name);
+    const where = d.present ? esc(d.disk) : "nicht angeschlossen";
+    const notes = [];
+    if (d.msg) notes.push(esc(d.msg.replace(/^was /, "war ").replace("/dev/disk/by-id/", "")));
+    if (d.in_replace) notes.push("wird gerade ersetzt");
+    if (d.smart === "error" && d.state === "ONLINE") notes.push("SMART: bald tauschen");
+    const errs = d.read + d.write + d.cksum;
+    return `<tr class="${d.present ? "" : "dim"}"><td data-l="Gerät"><div ${pad}>
+        <div class="t-main">${esc(d.label || (guid ? "Fehlende Platte" : zdevName(d.name)))}</div>
+        <div class="t-sub mono">${where}${d.serial ? " · " + esc(d.serial) : ""}${d.size ? " · " + esc(fmtBytes(d.size)) : ""}</div>
+        ${d.label || guid ? `<div class="t-sub mono zdev">${esc(guid ? "GUID " + d.name : zdevName(d.name))}</div>` : ""}</div></td>
+      <td data-l="Zustand">${zstatePill(d.state)}${notes.map((n) => `<div class="t-sub">${n}</div>`).join("")}</td>
+      <td data-l="Fehler" class="mono nowrap ${errs ? "bad" : "muted"}" title="Lesen / Schreiben / Prüfsumme">${d.read} / ${d.write} / ${d.cksum}</td>
+      <td class="act">${admin && d.replace ? `<button class="btn gray sm" type="button" data-zreplace="${esc(d.name)}" data-pool="${esc(z.id)}">${icon("refresh")} Platte tauschen</button>` : ""}</td></tr>`;
+  }).join("");
+  const probs = z.problems.map((p) => `<div class="${z.status === "error" ? "bad" : "warnc"} small">${esc(p)}</div>`).join("");
+  return `<div class="zpool"><div class="zpool-head"><div class="grow"><div class="t-main">ZFS-Pool ${esc(z.name)}</div>
+      <div class="t-sub">${esc(fmtBytes(z.alloc))} von ${esc(fmtBytes(z.size))} belegt</div></div>${zstatePill(z.health)}</div>
+    ${probs ? `<div class="zprobs">${probs}</div>` : ""}${zscanLine(z)}
+    <div class="table-wrap"><table class="resp zpool-table"><thead><tr><th>Gerät</th><th>Zustand</th><th title="Lesen / Schreiben / Prüfsumme">Fehler L / S / P</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
+// zreplaceDialog guides through replacing a disk of a pool: identify the old disk by its serial
+// number, pick the new one, clear it if needed and copy the command for the shell.
+async function zreplaceDialog(poolID, dev, onDone) {
+  let info;
+  try { info = await GET(`/api/health/replace?pool=${enc(poolID)}&dev=${enc(dev)}`); }
+  catch (e) { toast(e.message, "error"); return; }
+  const d = openDialog(`<div data-body></div>`, "wide");
+  let pick = "";
+  const draw = () => {
+    const o = info.old;
+    const cands = info.candidates;
+    if (!cands.some((c) => c.name === pick && !c.too_small)) pick = (cands.find((c) => !c.too_small) || {}).name || "";
+    const c = cands.find((x) => x.name === pick);
+    const host = info.local ? `${location.hostname}:8007` : info.address;
+    const shell = info.kind === "pbs" ? "Proxmox Backup Server: Administration → Shell" : `Proxmox VE: Knoten ${esc(info.host)} → Shell`;
+    const candList = cands.length ? `<div class="pick-list zcands">${cands.map((x) => `<label class="check"><input type="radio" name="zc" value="${esc(x.name)}" ${x.name === pick ? "checked" : ""} ${x.too_small ? "disabled" : ""}>
+        <span class="ct"><span><b>${esc(x.label)}</b> · Seriennummer <b class="mono">${esc(x.serial || "—")}</b></span>
+        <small class="mono">${esc(x.name)} · ${esc(fmtBytes(x.size))}</small>
+        <small>${x.too_small ? `<span class="bad">zu klein – die alte Platte hat ${esc(fmtBytes(o.size))}</span>` : x.empty ? "leer" : `<span class="warnc">enthält noch ${esc(x.content)}</span>`}${x.stable ? "" : " · ohne WWN: der Befehl nennt sie /dev/" + esc(x.name) + " – dieser Name kann sich nach einem Neustart ändern"}</small></span></label>`).join("")}</div>`
+      : `<p class="small muted">Keine freie Platte gefunden. Die neue Platte einbauen bzw. anschließen und dann „Neu suchen“.</p>`;
+    const steps = [];
+    steps.push(`<div><b>Alte Platte finden</b>
+      <p class="small">${esc(o.label || "Unbekannte Platte")} mit der Seriennummer <b class="mono">${esc(o.serial || "unbekannt")}</b>${o.present ? ` – steckt gerade als ${esc(o.disk)}` : " – ist nicht mehr angeschlossen"}. Die Seriennummer steht auf dem Etikett der Platte; sdX-Namen ändern sich nach einem Neustart.</p>
+      ${info.offline ? `<p class="small">Hat der Server einen freien Anschluss, die neue Platte zusätzlich einbauen – ZFS liest beim Tausch dann noch von der alten, das ist sicherer. Sonst die alte erst aus dem Pool nehmen und dann ausbauen:</p>${codeBlock(info.offline)}` : ""}</div>`);
+    steps.push(`<div><div class="flex"><b>Neue Platte wählen</b><button class="link-btn small" type="button" data-rescan>Neu suchen</button></div>${candList}</div>`);
+    if (c && !c.empty) {
+      steps.push(`<div><b>Neue Platte leeren</b>
+        <p class="small">Auf ${esc(c.label)} (${esc(c.serial)}) liegen noch ${esc(c.content)}. ZFS nimmt die Platte so nicht. Beim Leeren geht alles darauf verloren.</p>
+        ${info.can_wipe ? `<div class="flex"><button class="btn red sm" type="button" data-wipe>${icon("trash")} Platte leeren</button><span class="small muted">oder in der Shell:</span></div>` : `<p class="small">In der Shell:</p>`}
+        ${codeBlock(c.wipe)}</div>`);
+    }
+    steps.push(`<div><b>Tauschen</b>
+      <p class="small">Den Befehl in der Shell ausführen – ${shell}${host ? ` (<a href="https://${esc(host)}" target="_blank" rel="noopener">Oberfläche öffnen</a>)` : ""}.</p>
+      ${c ? (c.empty ? codeBlock(c.command) : `<p class="small muted">Erst nach dem Leeren.</p>`) : `<p class="small muted">Erst eine neue Platte wählen.</p>`}</div>`);
+    steps.push(`<div><b>Warten und prüfen</b>
+      <p class="small">ZFS kopiert jetzt alles auf die neue Platte (Resilver) – das dauert Stunden. Den Fortschritt zeigt diese Seite; ist er fertig, meldet die Appliance „ZFS-Pool wieder vollständig“. Dann einmal alles prüfen lassen:</p>${codeBlock(info.scrub)}</div>`);
+    qs("[data-body]", d).innerHTML = `${dlgHead({ ic: "disk", title: `Platte tauschen – ${esc(info.pool)}`, text: `${esc(info.host)}. Proxmox bietet den Tausch nicht über seine Schnittstelle an: die Appliance sucht die Platten heraus, der Befehl läuft in der Shell.` })}
+      <div class="dlg-body">${info.resilver ? callout("blue", "Es läuft schon ein Resilver", "Ein Tausch jetzt startet ihn neu – sinnvoll, wenn er auf eine Platte läuft, die raus soll.") : ""}<ol class="steps zsteps">${steps.map((s) => `<li>${s}</li>`).join("")}</ol></div>
+      <div class="dlg-foot"><span class="spacer"></span><button class="btn" type="button" data-close>Fertig</button></div>`;
+    qs("[data-close]", d).onclick = () => d.close();
+    bindCopy(d);
+    qsa('input[name="zc"]', d).forEach((r) => r.onchange = () => { pick = r.value; draw(); });
+    qs("[data-rescan]", d).onclick = (e) => run(e.currentTarget, async () => { info = await GET(`/api/health/replace?pool=${enc(poolID)}&dev=${enc(dev)}`); draw(); });
+    const wipe = qs("[data-wipe]", d);
+    if (wipe) wipe.onclick = async () => {
+      const token = await askPassword({ title: "Platte leeren", text: `${esc(c.label)} · Seriennummer <b>${esc(c.serial)}</b> (${esc(c.name)}): alles darauf geht verloren.`, button: "Leeren" });
+      if (!token) return;
+      await run(qs("[data-wipe]", d), async () => {
+        info = await POST("/api/health/replace/wipe", { pool: poolID, dev, disk: c.name, serial: c.serial }, confirmHeader(token));
+        draw();
+      }, "Platte geleert.");
+    };
+  };
+  draw();
+  d.addEventListener("close", () => onDone && onDone());
+}
 const fmtYears = (h) => h < 0 ? "—" : h < 8766 ? `${Math.round(h / 730)} Monate` : `${(h / 8766).toFixed(1).replace(".", ",")} Jahre`;
 
 // healthLine is the short health of a rotation or archive disk.
@@ -5460,7 +5570,7 @@ function healthCell(h) {
 PAGES["/festplatten"] = async (el, token) => {
   let showAll = false;
   try { showAll = localStorage.getItem("pk95pb-disks-all") === "1"; } catch (e) { /* ignore */ }
-  let last = [], lastMap = null, watch = { internal: true, usb: true };
+  let last = [], lastMap = null, watch = { internal: true, usb: true }, lastPools = [];
   const admin = can("admin");
   const watchDialog = () => formDialog({ title: "Festplatten überwachen", ic: "cog", button: "Speichern",
     text: "Was hier aus ist, prüft die Appliance nicht mehr und meldet dazu nichts – sinnvoll, wenn ein anderes Monitoring (z. B. Checkmk oder Zabbix) die Platten schon im Blick hat.",
@@ -5470,14 +5580,15 @@ PAGES["/festplatten"] = async (el, token) => {
     ],
     submit: async (v) => {
       const r = await PUT("/api/health/watch", { internal: !!v.internal, usb: !!v.usb });
-      draw(r.disks, r.map, r.watch);
+      draw(r.disks, r.map, r.watch, r.pools);
       toast(v.internal || v.usb ? "Überwachung gespeichert." : "Festplatten-Überwachung ausgeschaltet.");
     } });
-  const draw = (all, map, w) => {
+  const draw = (all, map, w, pl) => {
     if (token !== pageToken) return;
     last = all;
     if (map) lastMap = map;
     if (w) watch = w;
+    if (pl) lastPools = pl;
     const watchBtn = admin ? `<button class="btn gray" type="button" data-watch>${icon("cog")} Überwachung</button>` : "";
     if (!watch.internal && !watch.usb) {
       el.innerHTML = pageHead("Festplatten", "SMART-Werte der Platten, auf denen die Sicherungen liegen.", watchBtn) +
@@ -5497,6 +5608,18 @@ PAGES["/festplatten"] = async (el, token) => {
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(d);
     }
+    // ZFS pools sit with the disks of their server; one with a problem always shows
+    const pools = new Map();
+    for (const z of lastPools) {
+      const k = zpoolKey(z);
+      if (!groups.has(k) && z.status === "ok" && !showAll) continue;
+      if (!groups.has(k)) groups.set(k, []);
+      if (!pools.has(k)) pools.set(k, []);
+      pools.get(k).push(z);
+    }
+    const badPools = lastPools.filter((z) => z.status === "error");
+    const inPool = new Map();
+    for (const z of lastPools) for (const dv of z.devices) if (dv.disk_id) inPool.set(dv.disk_id, z.name);
     const state1 = (d) => {
       if (d.status === "unknown") return `<span class="muted small">${esc(d.note || "Keine SMART-Werte")}</span>`;
       const p = (d.problems || []).map((x) => `<div class="${d.status === "error" ? "bad" : "warnc"} small">${esc(x)}</div>`).join("");
@@ -5510,7 +5633,7 @@ PAGES["/festplatten"] = async (el, token) => {
       return `<tr class="${d.present ? "" : "dim"}">
         <td data-l="Zustand">${pill(l, t, true)}${d.present ? "" : `<div class="t-sub">nicht angeschlossen</div>`}${d.relevant ? "" : `<div class="t-sub">ohne Bezug zur Sicherung, keine Meldungen</div>`}</td>
         <td data-l="Platte"><div class="t-main">${esc(d.label)}</div><div class="t-sub mono">${esc(d.disk.replace("/dev/", ""))} · ${esc(fmtBytes(d.size))}${d.serial ? " · " + esc(d.serial) : ""}</div></td>
-        <td data-l="Verwendung"><span class="small">${esc(d.use || (d.virtual ? "Virtuelle Platte" : DISK_KIND[d.type] || d.type || "—"))}</span></td>
+        <td data-l="Verwendung"><span class="small">${esc(d.use || (inPool.has(d.id) ? "ZFS-Pool " + inPool.get(d.id) : "") || (d.virtual ? "Virtuelle Platte" : DISK_KIND[d.type] || d.type || "—"))}</span></td>
         <td data-l="Befund">${state1(d)}</td>
         <td data-l="In Betrieb" class="nowrap">${s.power_on_hours >= 0 ? esc(fmtYears(s.power_on_hours)) + `<div class="t-sub">${s.power_on_hours.toLocaleString("de-DE")} Std.</div>` : "—"}</td>
         <td data-l="Temperatur" class="nowrap">${s.temperature >= 0 ? `<span class="${s.temperature >= 60 ? "bad" : ""}">${s.temperature} °C</span>` : "—"}</td>
@@ -5522,10 +5645,12 @@ PAGES["/festplatten"] = async (el, token) => {
     el.innerHTML = pageHead("Festplatten", "SMART-Werte der Platten, auf denen die Sicherungen liegen: Backup-Server, Wechsel- und Archiv-Platten und die Platten der Proxmox-VE-Knoten unter dieser Appliance. Geprüft wird täglich und gleich nach dem Einstecken.",
       `${hidden ? `<label class="check"><input type="checkbox" data-all ${showAll ? "checked" : ""}><span>Alle Platten (${hidden} weitere)</span></label>` : ""}<button class="btn gray" type="button" data-check>${icon("refresh")} Jetzt prüfen</button>${watchBtn}`) +
       (off ? `<p class="small muted watch-off">${icon("info", "sm")}<span>${esc(off)} überwacht die Appliance nicht – das übernimmt ein anderes Monitoring.${admin ? ` <button class="link-btn small" type="button" data-watch>ändern</button>` : ""}</span></p>` : "") +
+      badPools.map((z) => callout("red", `ZFS-Pool ${z.name} auf ${z.host}: ${ZSTATE[z.health]?.[0] || z.health}`, esc(z.problems.join(" ")) + " Fällt jetzt noch eine Platte aus, sind die Daten verloren." + (admin && z.devices.some((d) => d.replace) ? " „Platte tauschen“ unten am Pool führt Schritt für Schritt durch den Tausch." : ""))).join("") +
       (bad ? callout("red", `${bad} ${bad === 1 ? "Platte sollte" : "Platten sollten"} bald ersetzt werden`, "Unlesbare oder schwebende Sektoren, neue Lesefehler einer SSD bzw. ein nicht bestandener Selbsttest: Die Platte kann jederzeit ausfallen. Liegt eine Wechselplatte darauf, aus dem Satz nehmen und eine neue hinzufügen.") : "") +
       (!bad && warn ? callout("yellow", `${warn} ${warn === 1 ? "Platte zeigt" : "Platten zeigen"} erste Verschleißspuren`, "Noch kein Grund zur Sorge, aber im Blick behalten. Wächst die Zahl der ersetzten Sektoren oder der Lesefehler, kommt eine neue Meldung.") : "") +
-      (disks.length ? order.map((host) => [host, groups.get(host)]).map(([host, list]) => `<div class="panel flush"><div class="panel-head"><div class="panel-title">${esc(host)}</div><span class="muted small">${list.length} ${list.length === 1 ? "Platte" : "Platten"}</span></div>
-        <div class="table-wrap"><table class="resp health-table"><thead><tr><th>Zustand</th><th>Platte</th><th>Verwendung</th><th>Befund</th><th>In Betrieb</th><th>Temp.</th><th>Geprüft</th><th></th></tr></thead><tbody>${list.map(row).join("")}</tbody></table></div></div>`).join("") :
+      (groups.size ? order.map((host) => [host, groups.get(host)]).map(([host, list]) => `<div class="panel flush"><div class="panel-head"><div class="panel-title">${esc(host)}</div><span class="muted small">${list.length} ${list.length === 1 ? "Platte" : "Platten"}${pools.get(host) ? ` · ${pools.get(host).length} ${pools.get(host).length === 1 ? "ZFS-Pool" : "ZFS-Pools"}` : ""}</span></div>
+        ${list.length ? `<div class="table-wrap"><table class="resp health-table"><thead><tr><th>Zustand</th><th>Platte</th><th>Verwendung</th><th>Befund</th><th>In Betrieb</th><th>Temp.</th><th>Geprüft</th><th></th></tr></thead><tbody>${list.map(row).join("")}</tbody></table></div>` : ""}
+        ${(pools.get(host) || []).map((z) => zpoolBlock(z, admin)).join("")}</div>`).join("") :
         `<div class="panel">${empty("Noch keine Platte geprüft", "Die erste Prüfung läuft wenige Minuten nach dem Start. Mit „Jetzt prüfen“ geht es sofort.", "", "heart")}</div>`) +
       `<p class="muted small">Virtuelle Platten haben keine SMART-Werte – die echten Platten darunter findet und prüft die Appliance über Proxmox VE (Recht Sys.Audit): bei ihrer eigenen VM und bei Backup-Servern, die als VM laufen. Andere Platten der Knoten erscheinen nur unter „Alle Platten“ und lösen keine Meldung aus. Manche USB-Gehäuse geben keine Werte weiter.</p>` +
       (lastMap && lastMap.lines.length ? `<details class="panel diskmap"><summary>So wurden die Platten unter den Sicherungen gefunden${lastMap.at ? ` <span class="muted small">(${esc(fmtAgo(lastMap.at))})</span>` : ""}</summary>
@@ -5534,12 +5659,13 @@ PAGES["/festplatten"] = async (el, token) => {
     if (cb) cb.onchange = () => { showAll = cb.checked; try { localStorage.setItem("pk95pb-disks-all", showAll ? "1" : "0"); } catch (e) { /* ignore */ } draw(last); };
     const det = qs(".diskmap", el);
     if (det) { det.open = !!draw.mapOpen; det.ontoggle = () => { draw.mapOpen = det.open; }; }
-    qs("[data-check]", el).onclick = (e) => run(e.currentTarget, async () => { const r = await POST("/api/health/check"); draw(r.disks, r.map, r.watch); }, "Alle Platten geprüft.");
-    qsa("[data-forget]", el).forEach((b) => b.onclick = () => run(b, async () => { await DEL("/api/health?id=" + enc(b.dataset.forget)); const r = await GET("/api/health"); draw(r.disks, r.map, r.watch); }));
+    qs("[data-check]", el).onclick = (e) => run(e.currentTarget, async () => { const r = await POST("/api/health/check"); draw(r.disks, r.map, r.watch, r.pools); }, "Alle Platten geprüft.");
+    qsa("[data-forget]", el).forEach((b) => b.onclick = () => run(b, async () => { await DEL("/api/health?id=" + enc(b.dataset.forget)); const r = await GET("/api/health"); draw(r.disks, r.map, r.watch, r.pools); }));
+    qsa("[data-zreplace]", el).forEach((b) => b.onclick = () => zreplaceDialog(b.dataset.pool, b.dataset.zreplace, load));
     qsa("[data-watch]", el).forEach((b) => b.onclick = watchDialog);
   };
   el.innerHTML = pageHead("Festplatten", "Lade …");
-  const load = async () => { const r = await GET("/api/health"); draw(r.disks, r.map, r.watch); };
+  const load = async () => { const r = await GET("/api/health"); draw(r.disks, r.map, r.watch, r.pools); };
   await load();
   every(60000, token, load);
 };

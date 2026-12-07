@@ -616,6 +616,18 @@ button.radio-card:hover { border-color: var(--c300); background: var(--c50); }
 tr.dim td { opacity: 0.62; }
 tr.dim td.act { opacity: 1; }
 .health-table td { vertical-align: top; }
+/* ZFS pools under the disks of a server */
+.zpool { border-top: 1px solid var(--line); }
+.zpool-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 0; }
+.zprobs { display: grid; gap: 2px; padding: 8px 16px 0; }
+.zscan { padding: 8px 16px 4px; }
+.zscan .pbar { margin-top: 6px; max-width: 520px; }
+.zpool-table td { vertical-align: middle; }
+.zpool-table tr.zgroup td { padding-top: 8px; padding-bottom: 8px; background: var(--panel-2); }
+.zpool-table .zdev { opacity: 0.8; }
+.zsteps > li > div { display: grid; gap: 6px; min-width: 0; }
+.zsteps p { margin: 0; }
+.zcands { max-height: 220px; }
 @media (min-width: 900px) {
   .health-table { table-layout: fixed; }
   .health-table th:nth-child(1) { width: 140px; } .health-table th:nth-child(2) { width: 21%; } .health-table th:nth-child(3) { width: 17%; }

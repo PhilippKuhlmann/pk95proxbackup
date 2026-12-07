@@ -94,6 +94,7 @@ type PBS struct {
 	bootAt   time.Time // last simulated reboot (zero: up for ten days)
 	apt      aptState
 	remotePw map[string]string
+	zpools   map[string]ZPool
 }
 
 type aptState struct {
@@ -1030,6 +1031,7 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data(w, p.tasks.start(p.node, "aptupdate", "", time.Second, []string{"starting apt-get update"}, nil))
 	case path == "/nodes/localhost/apt/update":
 		data(w, p.apt.updates)
+	case strings.HasPrefix(path, "/nodes/localhost/disks/zfs") && p.serveZFS(w, path):
 	case path == "/nodes/localhost/disks/smart":
 		p.serveSmart(w, f.Get("disk"))
 	case path == "/nodes/localhost/disks/list":

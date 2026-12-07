@@ -655,9 +655,17 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		kids := []map[string]any{}
 		for _, d := range devs {
-			kids = append(kids, map[string]any{"name": d, "leaf": 1})
+			kids = append(kids, map[string]any{"name": d, "leaf": 1, "state": "ONLINE", "read": 0, "write": 0, "cksum": 0})
 		}
-		data(w, map[string]any{"name": seg[4], "state": "ONLINE", "children": []map[string]any{{"name": seg[4], "children": kids}}})
+		scrubbed := time.Now().AddDate(0, 0, -6).Format("Mon Jan 2 15:04:05 2006")
+		data(w, map[string]any{"name": seg[4], "state": "ONLINE", "errors": "No known data errors", "scan": "scrub repaired 0B in 01:12:40 with 0 errors on " + scrubbed,
+			"children": []map[string]any{{"name": seg[4], "state": "ONLINE", "children": kids}}})
+	case len(seg) == 4 && seg[0] == "nodes" && seg[2] == "disks" && seg[3] == "zfs":
+		out := []map[string]any{}
+		for name := range p.layout[seg[1]].ZFS {
+			out = append(out, map[string]any{"name": name, "health": "ONLINE", "size": 3900 * gib, "alloc": 1200 * gib, "free": 2700 * gib, "frag": 4})
+		}
+		data(w, out)
 	case len(seg) == 4 && seg[0] == "nodes" && seg[2] == "disks" && seg[3] == "directory":
 		out := []prox.NodeDirectory{}
 		out = append(out, p.layout[seg[1]].Dirs...)

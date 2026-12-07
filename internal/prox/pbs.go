@@ -401,7 +401,8 @@ type Disk struct {
 	Model      string      `json:"model"`
 	Vendor     string      `json:"vendor"`
 	Serial     string      `json:"serial"`
-	DiskType   string      `json:"disk-type"` // hdd, ssd, usb, unknown
+	WWN        string      `json:"wwn,omitempty"` // 0x5000… or eui.… – the by-id names ZFS uses
+	DiskType   string      `json:"disk-type"`     // hdd, ssd, usb, unknown
 	Used       string      `json:"used"`
 	GPT        bool        `json:"gpt"`
 	Partitions []Partition `json:"partitions"`

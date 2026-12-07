@@ -254,6 +254,9 @@ func Setup(c *core.Core) (func(), error) {
 	// The office PBS runs as VM 130 on pve2 (system and datastore disk on the ZFS pool there).
 	offsite.AddDisk("sda", "QEMU", "QEMU HARDDISK", "hdd", 32*gib, "filesystem", "")
 	offsite.AddDisk("sdb", "QEMU", "QEMU HARDDISK", "hdd", 3500*gib, "filesystem", "")
+	if SeedHistory {
+		DemoZFS(offsite)
+	}
 
 	pve := NewPVE([]string{"pve1", "pve2"})
 	pve.OnBackup = local.BackupOnto

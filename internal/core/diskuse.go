@@ -164,6 +164,12 @@ func matchDisk(name string, disks []prox.NodeDisk) (prox.NodeDisk, bool) {
 			return d, true
 		}
 	}
+	return matchDiskID(name, disks)
+}
+
+// matchDiskID finds a disk by what stays with it: the serial number or the WWN/EUI in a by-id
+// name. Unlike sdc, these never point at another disk after a reboot or a swap.
+func matchDiskID(name string, disks []prox.NodeDisk) (prox.NodeDisk, bool) {
 	for _, d := range disks {
 		if s := strings.TrimSpace(d.Serial); len(s) >= 6 && strings.Contains(name, s) {
 			return d, true

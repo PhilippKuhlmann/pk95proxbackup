@@ -18,7 +18,50 @@ import (
 // ---- disk health ----
 
 func (s *Server) healthView() map[string]any {
-	return map[string]any{"disks": s.C.DiskHealths(), "map": s.C.DiskMapInfo(), "watch": s.C.DiskWatchSettings()}
+	return map[string]any{"disks": s.C.DiskHealths(), "map": s.C.DiskMapInfo(), "watch": s.C.DiskWatchSettings(), "pools": s.C.ZPools()}
+}
+
+// zpoolReplace gathers what the guided replacement of a pool disk needs: the old disk, the
+// disks that could take its place (read live) and the commands for the shell.
+func (s *Server) zpoolReplace(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	q := r.URL.Query()
+	info, err := s.C.ZReplaceInfo(ctx, q.Get("pool"), q.Get("dev"))
+	if errors.Is(err, core.ErrNoSuchDev) {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+// zpoolWipe clears the disk chosen to take the place of a pool disk (password once more).
+func (s *Server) zpoolWipe(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Pool   string `json:"pool"`
+		Dev    string `json:"dev"`
+		Disk   string `json:"disk"`
+		Serial string `json:"serial"`
+	}
+	if !decode(w, r, &req) || !s.takeConfirm(w, r) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
+	defer cancel()
+	info, err := s.C.WipeForReplace(ctx, req.Pool, req.Dev, req.Disk, req.Serial)
+	if errors.Is(err, core.ErrNoSuchDev) {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, info)
 }
 
 func (s *Server) listHealth(w http.ResponseWriter, r *http.Request) {
