@@ -323,7 +323,9 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
   Einstecken geprüft – schwebende oder unlesbare Sektoren, ersetzte Sektoren, Selbsttest, SSD-Verschleiß, Temperatur.
   Lesefehler im Flash-Speicher einer SSD: ein oder zwei alte, zu denen seit 30 Tagen keiner dazukam, sind in Ordnung
   (nur ein Hinweis im Befund); neu hinzugekommene oder ab drei sind gelb (beobachten); ab 10 oder fünf neue in
-  30 Tagen sind rot (bald tauschen).
+  30 Tagen sind rot (bald tauschen). Durch Reserve ersetzte Sektoren einer Festplatte ebenso: ein paar, die nicht mehr
+  werden, sind normaler Verschleiß (nur ein Hinweis); kommen neue dazu oder sind es 100 und mehr, gelb; zehn neue in
+  30 Tagen rot.
   Wird eine Platte schlechter, kommt eine Meldung. Archiv-Platten, die über ein Jahr nicht angesteckt waren, erscheinen
   als Hinweis in der Übersicht. Überwacht ein anderes Monitoring die Platten schon, lässt sich die Prüfung unter
   Festplatten → „Überwachung“ abschalten – für eingebaute Platten und USB-Platten getrennt.

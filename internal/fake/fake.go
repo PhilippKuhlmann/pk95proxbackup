@@ -380,7 +380,17 @@ func Setup(c *core.Core) (func(), error) {
 		disk := map[bool]string{true: "pk95r-demo-a1", false: "pk95r-demo-b2"}[t.Day()%2 == 0]
 		local.tasks.seed("pbs-appliance", "syncjob", "-:backup:usb-"+map[bool]string{true: "a", false: "b"}[t.Day()%2 == 0]+"::"+disk, "OK", t.Add(90*time.Minute), 18*time.Minute)
 	}
-	pve.tasks.seed("pve2", "vzdump", "112", "ERROR: VM 112 - unable to find configuration file", now.Add(-20*time.Hour), time.Minute)
+	// A backup of VM 112 started by hand failed about 20 hours ago – kept 4 hours away from the
+	// nightly run at 21:00, or it would count as a part of that run.
+	failed := now.Add(-20 * time.Hour)
+	night := time.Date(failed.Year(), failed.Month(), failed.Day(), 21, 0, 0, 0, failed.Location())
+	if failed.Hour() < 12 {
+		night = night.AddDate(0, 0, -1)
+	}
+	if d := failed.Sub(night); d > -4*time.Hour && d < 4*time.Hour {
+		failed = night.Add(4 * time.Hour)
+	}
+	pve.tasks.seed("pve2", "vzdump", "112", "ERROR: VM 112 - unable to find configuration file", failed, time.Minute)
 	// Two failed verifications: on "backup" only a snapshot the retention removed meanwhile
 	// (harmless), on "offsite" a backup of VM 101 whose data is damaged.
 	seedVerify := func(p *PBS, typ, id, store string, start time.Time, items [][2]string) {

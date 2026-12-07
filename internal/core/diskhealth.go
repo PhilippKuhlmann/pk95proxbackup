@@ -63,8 +63,23 @@ type DiskHealth struct {
 	MediaGrewAt int64 `json:"media_grew_at,omitempty"`
 	// MediaLog records the count of read errors whenever it changes (for "new within 30 days").
 	MediaLog []MediaPoint `json:"media_log,omitempty"`
+	// ReallocGrewAt/ReallocLog: the same for sectors replaced by the reserve of a hard disk.
+	ReallocGrewAt int64        `json:"realloc_grew_at,omitempty"`
+	ReallocLog    []MediaPoint `json:"realloc_log,omitempty"`
 	// Info is a remark on a healthy disk (e.g. one old read error that stayed alone).
 	Info string `json:"info,omitempty"`
+}
+
+// SmartHistory is how the error counts of a disk developed.
+type SmartHistory struct {
+	MediaLog      []MediaPoint
+	MediaGrewAt   int64
+	ReallocLog    []MediaPoint
+	ReallocGrewAt int64
+}
+
+func (h DiskHealth) history() SmartHistory {
+	return SmartHistory{MediaLog: h.MediaLog, MediaGrewAt: h.MediaGrewAt, ReallocLog: h.ReallocLog, ReallocGrewAt: h.ReallocGrewAt}
 }
 
 // MediaPoint is the count of read errors of the flash memory at a time.
@@ -411,6 +426,7 @@ func (c *Core) updateHealth(known map[string]DiskHealth, h DiskHealth, uses map[
 	now time.Time, prevList int64, force bool, watch DiskWatch, smart func() (prox.SmartReport, error)) {
 	old, had := known[h.ID]
 	h.FirstSeen, h.LastSeen, h.MediaGrewAt, h.MediaLog = old.FirstSeen, now.Unix(), old.MediaGrewAt, old.MediaLog
+	h.ReallocGrewAt, h.ReallocLog = old.ReallocGrewAt, old.ReallocLog
 	if !had {
 		h.FirstSeen = now.Unix()
 	}
@@ -447,7 +463,7 @@ func (c *Core) updateHealth(known map[string]DiskHealth, h DiskHealth, uses map[
 		// Rate the last values again: a new read error is "new" only for 30 days, and the rules
 		// may have changed since the last check.
 		if !h.Virtual && h.Status != "unknown" && h.LastCheck > 0 {
-			h.Status, h.Problems, h.Info = EvaluateSmartAt(h.Smart, h.MediaLog, h.MediaGrewAt, now)
+			h.Status, h.Problems, h.Info = EvaluateSmartHist(h.Smart, h.history(), now)
 		}
 		_ = c.St.Put(KindDiskHealth, h.ID, h)
 		return
@@ -463,7 +479,15 @@ func (c *Core) updateHealth(known map[string]DiskHealth, h DiskHealth, uses map[
 		since = h.FirstSeen
 	}
 	h.MediaLog = recordMedia(h.MediaLog, rep.MediaErrors, since, now)
-	h.Status, h.Problems, h.Info = EvaluateSmartAt(rep, h.MediaLog, h.MediaGrewAt, now)
+	if had && old.Smart.Reallocated >= 0 && rep.Reallocated > old.Smart.Reallocated {
+		h.ReallocGrewAt = now.Unix()
+	}
+	since = h.ReallocGrewAt
+	if since == 0 {
+		since = h.FirstSeen
+	}
+	h.ReallocLog = recordMedia(h.ReallocLog, rep.Reallocated, since, now)
+	h.Status, h.Problems, h.Info = EvaluateSmartHist(rep, h.history(), now)
 	h.Note = ""
 	nothing := rep.Health == "unknown" && rep.Reallocated < 0 && rep.Pending < 0 && rep.MediaErrors < 0 && rep.Wearout < 0
 	if (err != nil || nothing) && h.Status == "ok" {
@@ -501,6 +525,10 @@ const (
 	mediaErrorsWatch = 3                   // this many, even if they stay put: watch it
 	mediaErrorsFresh = 30 * 24 * time.Hour // read errors that came up within this time are new
 	mediaLogKeep     = 90 * 24 * time.Hour
+	// Sectors a hard disk replaced by its reserve: a few that stay put are normal wear, new
+	// ones are worth watching, many new ones within 30 days mean the surface is failing.
+	reallocMany  = 100
+	reallocBurst = 10
 )
 
 // recordMedia adds the count of read errors to the log when it changed. The first entry dates
@@ -543,6 +571,12 @@ func mediaCountAt(log []MediaPoint, t int64, now int64) int64 {
 // for concern; new ones are worth watching; many, or many new ones, mean the flash is failing.
 // It returns status, problems and a remark for a healthy disk.
 func EvaluateSmartAt(r prox.SmartReport, log []MediaPoint, grewAt int64, now time.Time) (string, []string, string) {
+	return EvaluateSmartHist(r, SmartHistory{MediaLog: log, MediaGrewAt: grewAt}, now)
+}
+
+// EvaluateSmartHist rates a SMART report knowing how its error counts developed.
+func EvaluateSmartHist(r prox.SmartReport, hist SmartHistory, now time.Time) (string, []string, string) {
+	log, grewAt := hist.MediaLog, hist.MediaGrewAt
 	status := "ok"
 	problems := []string{}
 	info := ""
@@ -591,8 +625,34 @@ func EvaluateSmartAt(r prox.SmartReport, log []MediaPoint, grewAt int64, now tim
 			}
 		}
 	}
-	if r.Reallocated > 0 {
-		bad("warning", "%d %s schon durch Reserve ersetzt.", r.Reallocated, plural(int(r.Reallocated), "defekter Sektor wurde", "defekte Sektoren wurden"))
+	if n := r.Reallocated; n > 0 {
+		what := fmt.Sprintf("%d %s durch Reserve ersetzt", n, plural(int(n), "defekter Sektor wurde", "defekte Sektoren wurden"))
+		newer := n - mediaCountAt(hist.ReallocLog, now.Add(-mediaErrorsFresh).Unix(), n)
+		day := ""
+		if hist.ReallocGrewAt > 0 {
+			day = time.Unix(hist.ReallocGrewAt, 0).Format("02.01.2006")
+		}
+		switch {
+		case newer >= reallocBurst:
+			bad("error", "%s, %d davon in den letzten 30 Tagen – die Oberfläche der Platte zerfällt.", what, newer)
+		case newer > 0 && day != "":
+			bad("warning", "%s, zuletzt am %s dazugekommen – beobachten: kommen weitere dazu, die Platte tauschen.", what, day)
+		case n >= reallocMany:
+			bad("warning", "%s – viele: beobachten, kommen weitere dazu, die Platte tauschen.", what)
+		default:
+			ref := hist.ReallocGrewAt
+			if ref == 0 && len(hist.ReallocLog) > 0 {
+				ref = hist.ReallocLog[0].At
+			}
+			note := what + " – kein Grund zur Sorge, solange keiner dazukommt."
+			if ref > 0 {
+				note = fmt.Sprintf("%s, seit %s keiner dazugekommen – kein Grund zur Sorge.", what, time.Unix(ref, 0).Format("02.01.2006"))
+			}
+			if info != "" {
+				info += " "
+			}
+			info += note
+		}
 	}
 	if r.Wearout >= 0 && r.Wearout <= 10 {
 		bad("warning", "Die SSD ist abgenutzt: noch %d %% Lebensdauer.", r.Wearout)

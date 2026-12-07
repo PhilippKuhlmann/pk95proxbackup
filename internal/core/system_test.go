@@ -52,9 +52,19 @@ func TestDiskHealth(t *testing.T) {
 	if a.Rotation != "demo/a1" || !strings.Contains(a.Use, "Platte A") {
 		t.Fatalf("disk A must be recognised as rotation disk: %q %q", a.Rotation, a.Use)
 	}
+	// 8 replaced sectors that were there when the appliance first saw the disk: normal wear
 	spare := findHealth(t, c, "sdd")
-	if spare.Status != "warning" || spare.Smart.Reallocated != 8 || len(spare.Problems) != 1 {
+	if spare.Status != "ok" || spare.Smart.Reallocated != 8 || len(spare.Problems) != 0 || !strings.Contains(spare.Info, "8 defekte Sektoren wurden durch Reserve ersetzt, seit") {
 		t.Fatalf("spare disk: %+v", spare)
+	}
+	// two more: watch it
+	fake.Current.Local.SetSmart("sdd", fake.SmartATA("passed", 10, 0, 21505, 38))
+	c.CheckDisksNow(ctx)
+	if spare = findHealth(t, c, "sdd"); spare.Status != "warning" || spare.ReallocGrewAt == 0 || !strings.Contains(spare.Problems[0], "dazugekommen") {
+		t.Fatalf("spare disk with new replaced sectors: %+v", spare)
+	}
+	if !strings.Contains(eventTitles(t, c), "Festplatte zeigt erste Fehler: Seagate Expansion HDD") {
+		t.Fatalf("new replaced sectors not reported:\n%s", eventTitles(t, c))
 	}
 	if v := findHealth(t, c, "sdb"); v.Status != "unknown" || !v.Virtual {
 		t.Fatalf("virtual disk: %+v", v)
@@ -109,7 +119,7 @@ func TestDiskHealth(t *testing.T) {
 	}
 
 	// The spare disk gets worse: unreadable sectors → replace it.
-	fake.Current.Local.SetSmart("sdd", fake.SmartATA("passed", 8, 3, 21510, 38))
+	fake.Current.Local.SetSmart("sdd", fake.SmartATA("passed", 10, 3, 21510, 38))
 	c.CheckDisksNow(ctx)
 	if spare = findHealth(t, c, "sdd"); spare.Status != "error" || spare.Smart.Pending != 3 {
 		t.Fatalf("spare disk after more errors: %+v", spare)
@@ -155,8 +165,32 @@ func TestEvaluateSmart(t *testing.T) {
 	r = prox.NewSmartReport()
 	r.Reallocated, r.Temperature = 1, 65
 	s, p := core.EvaluateSmart(r)
-	if s != "warning" || len(p) != 2 || !strings.Contains(p[0], "1 defekter Sektor wurde") {
+	if s != "warning" || len(p) != 1 || !strings.Contains(p[0], "65 °C") {
 		t.Fatalf("got %s %v", s, p)
+	}
+}
+
+// Replaced sectors: a few that stay put are fine, new ones are worth watching, ten new ones
+// within 30 days or a hundred in all are not.
+func TestEvaluateReallocated(t *testing.T) {
+	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.Local)
+	day := func(d int) int64 { return now.AddDate(0, 0, -d).Unix() }
+	r := prox.NewSmartReport()
+	r.Reallocated = 30
+	if s, p, info := core.EvaluateSmartHist(r, core.SmartHistory{ReallocLog: []core.MediaPoint{{At: day(60), N: 30}}}, now); s != "ok" || len(p) != 0 || !strings.Contains(info, "seit 21.09.2026 keiner dazugekommen") {
+		t.Fatalf("old replaced sectors: %s %v %q", s, p, info)
+	}
+	hist := core.SmartHistory{ReallocLog: []core.MediaPoint{{At: day(60), N: 25}, {At: day(5), N: 30}}, ReallocGrewAt: day(5)}
+	if s, p, _ := core.EvaluateSmartHist(r, hist, now); s != "warning" || !strings.Contains(p[0], "15.11.2026 dazugekommen") {
+		t.Fatalf("new replaced sectors: %s %v", s, p)
+	}
+	hist = core.SmartHistory{ReallocLog: []core.MediaPoint{{At: day(60), N: 12}, {At: day(5), N: 30}}, ReallocGrewAt: day(5)}
+	if s, p, _ := core.EvaluateSmartHist(r, hist, now); s != "error" || !strings.Contains(p[0], "18 davon in den letzten 30 Tagen") {
+		t.Fatalf("many new replaced sectors: %s %v", s, p)
+	}
+	r.Reallocated = 150
+	if s, p, _ := core.EvaluateSmartHist(r, core.SmartHistory{ReallocLog: []core.MediaPoint{{At: day(60), N: 150}}}, now); s != "warning" || !strings.Contains(p[0], "viele") {
+		t.Fatalf("many replaced sectors: %s %v", s, p)
 	}
 }
 
