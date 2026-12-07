@@ -509,10 +509,34 @@ async function fillStores(sel, serverId, { value, fixedOnly = false, emptyText =
 }
 
 async function run(btn, fn, okText) {
-  if (btn) { btn.disabled = true; btn.dataset.html = btn.innerHTML; btn.innerHTML = `<span class="spinner"></span>` + (btn.classList.contains("ib") ? "" : " " + btn.textContent.trim()); }
+  if (btn) {
+    // keep the width: the spinner must not make the button (and the row around it) jump
+    btn.style.minWidth = btn.offsetWidth + "px";
+    btn.disabled = true; btn.dataset.html = btn.innerHTML; btn.innerHTML = `<span class="spinner"></span>` + (btn.classList.contains("ib") ? "" : " " + btn.textContent.trim());
+  }
   try { const r = await fn(); if (okText) toast(okText); kickRunning(); return r; }
   catch (e) { toastErr(e); }
-  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = btn.dataset.html; } }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = btn.dataset.html; btn.style.minWidth = ""; } }
+}
+
+// ---------- animations ----------
+// Pages and the bar of running tasks redraw parts of the page every few seconds. A redrawn
+// spinner, pulsing dot or moving bar would start over each time – it jumps and flickers. So all
+// endless animations run on the clock of the document: a redrawn one carries on exactly where
+// the one before it was. (getAnimations brings the styles up to date, so this happens before
+// the new element is painted.)
+const SYNC_ANIM = new Set(["spin", "pulse", "indet"]);
+let animSyncQueued = false;
+function syncAnimations() {
+  animSyncQueued = false;
+  for (const a of document.getAnimations()) {
+    if (SYNC_ANIM.has(a.animationName) && a.startTime !== 0) a.startTime = 0;
+  }
+}
+if (document.getAnimations) {
+  new MutationObserver(() => {
+    if (!animSyncQueued) { animSyncQueued = true; requestAnimationFrame(syncAnimations); }
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 }
 
 // ---------- state, router ----------
@@ -822,7 +846,13 @@ function drawRunning() {
   if (t.length) {
     const a = t[0], p = a.progress;
     txt.hidden = false;
-    txt.innerHTML = `<span class="run-title">${esc(a.label)}${p.percent >= 0 ? " · " + pctText(p) : ""}</span><span class="run-mini">${p.percent >= 0 ? `<span style="width:${p.percent}%"></span>` : ""}</span>`;
+    // changed in place: the bar glides to the new value, the button keeps its elements
+    if (!qs(".run-title", txt)) txt.innerHTML = `<span class="run-title"></span><span class="run-mini"><span></span></span>`;
+    const title = a.label + (p.percent >= 0 ? " · " + pctText(p) : "");
+    const tEl = qs(".run-title", txt), bar = qs(".run-mini span", txt);
+    if (tEl.textContent !== title) tEl.textContent = title;
+    bar.hidden = !(p.percent >= 0);
+    if (p.percent >= 0) bar.style.width = p.percent + "%";
     btn.title = t.length === 1 ? "1 Aufgabe läuft" : `${t.length} Aufgaben laufen`;
   } else { txt.hidden = true; btn.title = "Keine laufenden Aufgaben"; }
   // Live progress inside the disk cards of the rotation page.
@@ -838,15 +868,18 @@ function drawRunning() {
     qs("span", bar).style.width = p.percent >= 0 ? p.percent + "%" : "";
   });
   const panel = qs("[data-run-panel]");
-  if (!running.open) { panel.hidden = true; return; }
+  if (!running.open) { panel.hidden = true; running.panelHTML = ""; return; }
   panel.hidden = false;
-  panel.innerHTML = `<div class="run-panel-head"><span>Laufende Aufgaben</span><a class="btn gray sm" href="/aufgaben" data-go>Alle Aufgaben</a></div>` + (t.length ? t.map((a, i) => {
+  const html = `<div class="run-panel-head"><span>Laufende Aufgaben</span><a class="btn gray sm" href="/aufgaben" data-go>Alle Aufgaben</a></div>` + (t.length ? t.map((a, i) => {
     const p = a.progress;
     const sub = [a.server + (a.node ? " · " + a.node : ""), p.step, p.detail].filter(Boolean).map(esc).join(" · ");
     return `<button type="button" class="run-item" data-ri="${i}" ${a.upid ? "" : "disabled"}><div class="ri-top"><span class="ri-label">${esc(a.label)}${a.id && a.source !== "app" && !a.label.includes("Wechselplatte") ? ` <span class="muted small mono">${esc(a.id)}</span>` : ""}</span><span class="ri-pct">${pctText(p) || fmtElapsed(a.starttime)}</span></div>
       <div class="ri-sub">${sub}${p.percent >= 0 && a.starttime ? " · läuft seit " + fmtElapsed(a.starttime) : ""}</div>
       <div class="pbar ${p.percent >= 0 ? "" : "indet"}"><span style="${p.percent >= 0 ? `width:${p.percent}%` : ""}"></span></div></button>`;
   }).join("") : `<div class="run-empty">Gerade läuft nichts.</div>`);
+  if (html === running.panelHTML) return; // nothing changed: leave it (and the mouse hover) alone
+  running.panelHTML = html;
+  panel.innerHTML = html;
   qsa("[data-ri]", panel).forEach((b) => b.onclick = () => { const a = running.tasks[+b.dataset.ri]; if (a?.upid) { running.open = false; drawRunning(); showTask(a.source, a.upid, a.label); } });
 }
 

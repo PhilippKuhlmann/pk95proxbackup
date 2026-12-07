@@ -263,7 +263,7 @@ textarea { resize: vertical; min-height: 80px; }
 .pill .icon { width: 12px; height: 12px; stroke-width: 2; }
 .icon.sm { width: 14px; height: 14px; vertical-align: -2px; }
 .ib[aria-pressed="true"] { background: var(--blue-bg); color: var(--blue-ink); }
-.pill.pulse .d { animation: pulse 1.6s infinite; }
+.pill.pulse .d { animation: pulse 1.6s infinite; will-change: opacity; }
 @keyframes pulse { 50% { opacity: 0.25; } }
 .dot { width: 8px; height: 8px; border-radius: 999px; flex: none; display: inline-block; background: var(--faint); }
 .dot.green { background: var(--green-dot); } .dot.amber { background: var(--amber-dot); } .dot.rose { background: var(--rose-dot); } .dot.blue { background: var(--c500); }
@@ -274,7 +274,9 @@ textarea { resize: vertical; min-height: 80px; }
 .usage .pct { width: 40px; text-align: right; font-family: var(--mono); color: var(--ink-2); flex: none; }
 .tag { display: inline-block; font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: var(--r); background: var(--gray-bg); color: var(--gray-ink); vertical-align: 1px; white-space: nowrap; }
 .tag.mono { font-family: var(--mono); font-size: 10.5px; }
-.spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--c200); border-top-color: var(--c600); animation: spin 0.8s linear infinite; display: inline-block; flex: none; }
+/* will-change: drawn once into a layer of its own and only turned – no wobble or stutter with
+   Windows display scaling (125 %, 150 %) */
+.spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--c200); border-top-color: var(--c600); animation: spin 0.8s linear infinite; display: inline-block; flex: none; will-change: transform; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---- tables ---- */
@@ -457,7 +459,7 @@ dialog[data-busy] .dlg-x { display: none; }
 .run-btn.active { color: var(--c600); background: var(--c50); }
 :root[data-theme="dark"] .run-btn.active { background: #1f2937; color: var(--c400); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .run-btn.active { background: #1f2937; color: var(--c400); } }
-.run-btn.active .icon { animation: spin 1.6s linear infinite; }
+.run-btn.active .icon { animation: spin 1.6s linear infinite; will-change: transform; }
 .run-btn .run-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; line-height: 1.2; text-align: left; }
 .run-btn .run-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
 .run-btn .run-mini { width: 160px; height: 4px; margin-top: 4px; border-radius: 999px; background: var(--c100); overflow: hidden; position: relative; }
@@ -475,8 +477,9 @@ dialog[data-busy] .dlg-x { display: none; }
 .run-item .ri-sub { font-size: 12px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
 .pbar { position: relative; height: 6px; margin-top: 8px; border-radius: 999px; background: var(--bar-track); overflow: hidden; }
 .pbar span { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--c600); transition: width 0.6s; }
-.pbar.indet span { width: 35%; animation: indet 1.4s ease-in-out infinite; }
-@keyframes indet { from { left: -35%; } to { left: 100%; } }
+/* moves on the compositor (transform), not by layout (left): smooth even while the page works */
+.pbar.indet span { width: 35%; animation: indet 1.4s ease-in-out infinite; will-change: transform; }
+@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
 .run-empty { padding: 20px 16px; text-align: center; color: var(--muted); font-size: 14px; }
 @media (max-width: 900px) { .run-btn .run-text { display: none; } }
 
@@ -521,7 +524,7 @@ button.radio-card:hover { border-color: var(--c300); background: var(--c50); }
 .sdot.warning { background: var(--amber-dot); }
 .sdot.error { background: var(--rose-dot); }
 .sdot.blue { background: var(--c500); }
-.sdot.pulse { animation: pulse 1.6s infinite; }
+.sdot.pulse { animation: pulse 1.6s infinite; will-change: opacity; }
 
 .hero { margin: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px 32px;
   padding: 20px 24px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--green-dot);
