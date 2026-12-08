@@ -83,7 +83,12 @@ func (p *PVE) fileList(w http.ResponseWriter, volume, b64 string) {
 		apiErr(w, 400, "invalid filepath")
 		return
 	}
+	// Proxmox VE names the disks (and archives) at the top with a leading slash, everything
+	// below them without one ("drive-scsi0.img.fidx/part/3"); both come back as paths.
 	dir := strings.TrimSuffix(string(raw), "/")
+	if dir != "" && !strings.HasPrefix(dir, "/") {
+		dir = "/" + dir
+	}
 	isVM := strings.Contains(volume, ":backup/vm/")
 	isHost := strings.Contains(volume, ":backup/host/")
 	prefix := "/root.pxar.didx"
@@ -103,6 +108,9 @@ func (p *PVE) fileList(w http.ResponseWriter, volume, b64 string) {
 	bt := backupTime(volume)
 	mtime := time.Now().Add(-26 * time.Hour).Unix()
 	entry := func(full, text, typ string, size int64) map[string]any {
+		if dir != "" {
+			full = strings.TrimPrefix(full, "/")
+		}
 		return map[string]any{"filepath": base64.StdEncoding.EncodeToString([]byte(full)), "text": text, "type": typ,
 			"leaf": typ == "f", "size": size, "mtime": mtime}
 	}
@@ -114,7 +122,7 @@ func (p *PVE) fileList(w http.ResponseWriter, volume, b64 string) {
 			out = append(out, entry("/drive-scsi1.img.fidx", "drive-scsi1.img.fidx", "v", 500<<30))
 		}
 	case dir == "/drive-scsi0.img.fidx" || (isWin && dir == "/drive-scsi1.img.fidx"):
-		out = append(out, entry(dir+"/part", "part", "d", 0))
+		out = append(out, entry(dir+"/part", "part", "v", 0))
 	case dir == "/drive-scsi0.img.fidx/part" && isWin:
 		for i, size := range []int64{529 << 20, 100 << 20, 16 << 20, 64<<30 - 645<<20} {
 			n := string(rune('1' + i))

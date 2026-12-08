@@ -3877,7 +3877,7 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
   const go = () => { want.stack = stack.slice(); show(); };
   // A typed path starts at the root of a file system: the archive of a container or host
   // backup, or a partition (or LVM/ZFS volume) of a VM disk.
-  const fsRootRe = /^\/[^/]+\.m?pxar\.didx$|^\/[^/]+\.img\.fidx\/(?:part\/[^/]+|lvm\/[^/]+\/[^/]+|zpool\/[^/]+)$/;
+  const fsRootRe = /^\/?[^/]+\.m?pxar\.didx$|^\/?[^/]+\.img\.fidx\/(?:part\/[^/]+|lvm\/[^/]+\/[^/]+|zpool\/[^/]+)$/;
   const fsRoot = () => stack.findIndex((s2, i) => i > 0 && fsRootRe.test(unb64(s2.path)));
   // here is the open folder as a path in that file system ("" above it). Host archives hold
   // /etc and /root, so their path starts with that folder.
@@ -3897,7 +3897,7 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
   // A file system of a VM disk (partition, LVM or ZFS volume). Proxmox only numbers partitions,
   // so each one is looked into once and named after what is on it.
   const isRoot = (e) => fsRootRe.test(unb64(e.filepath));
-  const isBucket = (e) => /^\/[^/]+\.img\.fidx\/part$/.test(unb64(e.filepath)); // the "part" level, skipped
+  const isBucket = (e) => /^\/?[^/]+\.img\.fidx\/part$/.test(unb64(e.filepath)); // the "part" level, skipped
   const where = (e) => {
     const p = unb64(e.filepath);
     let m;
@@ -3906,7 +3906,7 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
     if ((m = /\/zpool\/([^/]+)$/.exec(p))) return "ZFS " + m[1];
     return e.text;
   };
-  const diskOf = (e) => "Platte " + unb64(e.filepath).split("/")[1].replace(/^drive-|\.img\.fidx$/g, "");
+  const diskOf = (e) => "Platte " + unb64(e.filepath).replace(/^\//, "").split("/")[0].replace(/^drive-|\.img\.fidx$/g, "");
   // classify names a file system by its top folders; sys marks the one with the system on it,
   // minor the small helpers next to it (start, recovery) nobody looks for files in.
   const classify = (kids) => {
