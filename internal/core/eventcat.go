@@ -29,7 +29,7 @@ var eventRules = []struct {
 			strings.HasPrefix(t, "Host-Sicherung")
 	}},
 	{"reach", func(s, t string) bool {
-		return strings.Contains(t, "nicht erreichbar") || strings.Contains(t, "wieder erreichbar") || strings.Contains(t, "eingehängt")
+		return s == notifySource || strings.Contains(t, "nicht erreichbar") || strings.Contains(t, "wieder erreichbar") || strings.Contains(t, "eingehängt")
 	}},
 	{"space", func(s, t string) bool {
 		return strings.HasPrefix(t, "Datastore") && (strings.Contains(t, " voll") || strings.Contains(t, "belegt"))

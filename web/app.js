@@ -1226,6 +1226,7 @@ PAGES["/"] = async (el, token) => {
     else if (hb.state === "changed") issue("warning", `Notfallhandbuch veraltet – geändert: ${hb.changed.join(", ")}`, "/notfallhandbuch");
     else if (hb.state === "old") issue("warning", "Notfallhandbuch seit über einem halben Jahr nicht neu ausgedruckt", "/notfallhandbuch");
     for (const h of r.host_issues || []) issue("warning", h.error ? `Host-Sicherung von ${h.node} fehlgeschlagen: ${h.error}` : `Host-Sicherung von ${h.node} zuletzt ${fmtAgo(h.last_ok)}`, `/hosts?cluster=${enc(h.cluster)}&node=${enc(h.node)}`);
+    for (const f of r.notify_failures || []) issue("warning", `${f.label}-Benachrichtigungen kommen nicht an: ${f.error}`, "/benachrichtigungen");
     for (const k of r.unsaved_keys || []) issue("warning", `Schlüssel „${k}“ hat noch keine Kopie außer Haus – ausdrucken oder als Datei sichern`, "/verschluesselung");
     const sb = r.selfbackup || {};
     if (servers.length && !sb.enabled) issue("warning", "Die Konfiguration der Appliance wird nicht gesichert", "/einstellungen/sicherung");
@@ -5789,11 +5790,17 @@ PAGES["/einstellungen"] = async (el) => {
 const SET_PAGES = {};
 const NOTIFY_PAGES = {};
 
+// notifyFailures warns about channels whose last message did not go out.
+const notifyFailures = (list) => (list || []).map((f) => callout("red", `${f.label}: Benachrichtigungen kommen nicht an`,
+  `${esc(f.error)}<br>${f.count === 1 ? `1 Fehlversuch ${fmtAgo(f.last)}` : `${f.count} Fehlversuche, der erste ${fmtAgo(f.since)}, der letzte ${fmtAgo(f.last)}`}<br>Nach dem Beheben eine Testnachricht schicken – klappt sie, verschwindet dieser Hinweis von selbst. Oder als behoben markieren: Schlägt der Versand weiter fehl, kommt der Hinweis mit der nächsten Nachricht zurück.`,
+  can("admin") ? `<button type="button" class="btn gray sm" data-nfail-clear="${esc(f.channel)}">${icon("check")} Als behoben markieren</button>` : "", "mb16")).join("");
+
 NOTIFY_PAGES[""] = async (box) => {
   const set = await GET("/api/settings");
   const n = set.notify;
   box.innerHTML = `<form class="settings-cols" data-notify novalidate>
     <div class="settings-main">
+      <div data-nfail>${notifyFailures(set.notify_failures)}</div>
       <div class="form-error" hidden></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">E-Mail</div></div><div class="form-grid">
         ${field({ name: "mail_enabled", label: "Per E-Mail benachrichtigen", type: "checkbox", value: n.mail_enabled, wide: true })}
@@ -5856,7 +5863,11 @@ NOTIFY_PAGES[""] = async (box) => {
     tgBox.innerHTML = `<div class="fl">Welcher Chat?</div><div class="radio-cards">${r.chats.map((c, i) => `<label class="radio-card"><input type="radio" name="tg_pick" value="${i}"><span><b>${esc(c.title || String(c.id))}</b><small>${esc(kind[c.type] || c.type)} · <span class="mono">${c.id}</span></small></span></label>`).join("")}</div>`;
     qsa('[name="tg_pick"]', tgBox).forEach((x) => x.onchange = () => set1(r.chats[+x.value]));
   });
-  qs("[data-test]", box).onclick = (e) => run(e.currentTarget, async () => { showErrors(nf, null); try { const to = qs("[name=test_to]", nf).value.trim(); await POST("/api/settings/test?status=" + qs("[data-test-status]", box).value + (to ? "&to=" + encodeURIComponent(to) : ""), nv()); toast(to ? "Testmail an " + to + " verschickt." : "Testnachricht verschickt."); } catch (err) { showErrors(nf, err); } });
+  qs("[data-test]", box).onclick = (e) => run(e.currentTarget, async () => { showErrors(nf, null); try { const to = qs("[name=test_to]", nf).value.trim(); const res = await POST("/api/settings/test?status=" + qs("[data-test-status]", box).value + (to ? "&to=" + encodeURIComponent(to) : ""), nv()); qs("[data-nfail]", nf).innerHTML = notifyFailures(res.notify_failures); toast(to ? "Testmail an " + to + " verschickt." : "Testnachricht verschickt."); } catch (err) { showErrors(nf, err); } });
+  qs("[data-nfail]", nf).onclick = (e) => {
+    const btn = e.target.closest("[data-nfail-clear]");
+    if (btn) run(btn, async () => { const res = await DEL("/api/settings/notify-failures/" + enc(btn.dataset.nfailClear)); qs("[data-nfail]", nf).innerHTML = notifyFailures(res.notify_failures); }, "Als behoben markiert.");
+  };
   qs("[name=test_to]", nf).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); qs("[data-test]", box).click(); } };
 };
 

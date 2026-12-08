@@ -92,26 +92,50 @@ var rank = map[string]int{"info": 0, "warning": 1, "error": 2, "critical": 2}
 
 // Send delivers the message to all enabled channels and joins their errors.
 func Send(ctx context.Context, s Settings, m Message) error {
-	var errs []error
+	return JoinResults(SendEach(ctx, s, m))
+}
+
+// SendEach delivers the message to all enabled channels and reports the result per channel
+// it tried (nil = delivered). Channels that do not want the message are left out.
+func SendEach(ctx context.Context, s Settings, m Message) map[string]error {
+	res := map[string]error{}
 	if s.MailEnabled {
 		// each address gets the kinds of messages chosen for it
 		if to := s.MailRecipients(m); len(to) > 0 || len(MailAddresses(s.MailTo)) == 0 {
-			if err := sendMail(s, m, to); err != nil {
-				errs = append(errs, fmt.Errorf("E-Mail: %w", err))
-			}
+			res[ChannelMail] = sendMail(s, m, to)
 		}
 	}
 	if s.HookEnabled && s.ChannelWants(ChannelHook, m) {
-		if err := sendHook(ctx, s, m); err != nil {
-			errs = append(errs, fmt.Errorf("Webhook: %w", err))
-		}
+		res[ChannelHook] = sendHook(ctx, s, m)
 	}
 	if s.TelegramEnabled && s.ChannelWants(ChannelTelegram, m) {
-		if err := sendTelegram(ctx, s, m); err != nil {
-			errs = append(errs, fmt.Errorf("Telegram: %w", err))
+		res[ChannelTelegram] = sendTelegram(ctx, s, m)
+	}
+	return res
+}
+
+// JoinResults joins the errors of SendEach, each named by its channel.
+func JoinResults(res map[string]error) error {
+	var errs []error
+	for _, ch := range []string{ChannelMail, ChannelHook, ChannelTelegram} {
+		if err := res[ch]; err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", ChannelLabel(ch), err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// ChannelLabel names a channel in messages.
+func ChannelLabel(ch string) string {
+	switch ch {
+	case ChannelMail:
+		return "E-Mail"
+	case ChannelHook:
+		return "Webhook"
+	case ChannelTelegram:
+		return "Telegram"
+	}
+	return ch
 }
 
 func sendMail(s Settings, m Message, to []string) error {

@@ -21,7 +21,7 @@ var Categories = []Category{
 	{"protection", "Auffällige Sicherungen und Löschschutz", "Ungewöhnlich viele neue Daten, viele Sicherungen auf einmal gelöscht"},
 	{"space", "Speicherplatz", "Datastore bald oder ganz voll"},
 	{"disks", "Festplatten", "SMART-Werte der Platten unter den Sicherungen"},
-	{"reach", "Erreichbarkeit", "Backup-Server, Proxmox VE oder Freigabe nicht erreichbar"},
+	{"reach", "Erreichbarkeit", "Backup-Server, Proxmox VE oder Freigabe nicht erreichbar, ein Benachrichtigungsweg gestört"},
 	{"tasks", "Andere fehlgeschlagene Aufgaben", "Fehler, die in keine andere Gruppe gehören"},
 	{"updates", "Updates und Neustarts", "Neue Versionen, eingespielte Updates, Neustarts"},
 	{"security", "Anmeldung, Konten und Schlüssel", "Zwei-Faktor-Anmeldung, Konten, Passwörter, Schlüssel"},

@@ -119,6 +119,7 @@ type Core struct {
 	// directBusy: disks of direct sets that Proxmox VE is backing up onto right now
 	directBusy map[string]bool
 	maint      *Maintenance         // cached setting "maintenance"
+	notifyMu   sync.Mutex           // setting "notify_health"
 	maintOp    sync.Mutex           // one start or end of a maintenance at a time
 	maintWrite sync.Mutex           // changes of the maintenance state, in order
 	planMu     sync.Mutex           // changes of the planned maintenance windows
@@ -399,7 +400,7 @@ func (c *Core) event(severity, source, title, body string, d *notify.Details, fi
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			if err := notify.Send(ctx, ns, msg); err != nil {
+			if err := c.deliver(ctx, ns, msg); err != nil {
 				log.Printf("notify: %v", err)
 			}
 		}()

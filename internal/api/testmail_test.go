@@ -28,4 +28,8 @@ func TestTestMailToOwnAddress(t *testing.T) {
 	if len(sink.mails) != 1 || strings.Join(sink.mails[0].to, " ") != "ich@example.org" {
 		t.Fatalf("mails %v, want one to ich@example.org only", sink.mails)
 	}
+	// Nothing failed: nothing to mark as fixed.
+	if code, _ := cl.do("DELETE", "/api/settings/notify-failures/mail", nil, true); code != 404 {
+		t.Fatalf("clear without failure: %d", code)
+	}
 }

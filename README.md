@@ -420,6 +420,12 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
   Datastore fast voll, Freigabe weg, Wechselplatte fertig oder überfällig. Telegram: Bot bei @BotFather anlegen,
   ihm schreiben (oder in die Gruppe aufnehmen), „Chat-ID ermitteln“ liest die Chat-ID aus; Screenshots und Berichte
   der Restore-Tests kommen als Bilder und Datei mit.
+- **Gestörter Benachrichtigungsweg:** Kommt eine Meldung über E-Mail, Telegram oder Push nicht an, steht das einmal
+  unter Ereignisse und geht über die Wege, die noch funktionieren; die Übersicht und die Seite Benachrichtigungen
+  zeigen den Fehler, bis der Weg wieder zustellt (eine erfolgreiche Testnachricht reicht) oder ein Administrator
+  ihn „Als behoben markieren“ lässt – das steht mit Namen unter Ereignisse. Bei Verschlüsselung
+  „keine“ meldet sich die Appliance auch ohne TLS am Mailserver an (interne Relays ohne STARTTLS); die Testmail
+  lässt sich an eine eigene Adresse schicken.
 - **Was wohin** (Benachrichtigungen → Was wohin): je Kanal (E-Mail, Telegram, Push) und Art – Sicherungen, Kopierjobs,
   USB- und Archiv-Platten, Prüfungen, Auffällige Sicherungen, Speicherplatz, Festplatten, Erreichbarkeit, Updates,
   Konten, Änderungen an der Einrichtung, Monatsbericht – **Alles**, **Nur Probleme** (Warnungen und Fehler, z. B.

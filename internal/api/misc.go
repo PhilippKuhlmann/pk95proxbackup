@@ -55,6 +55,8 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	// Damaged backups found by verifications of the last week.
 	out["damaged"] = s.C.RecentDamage(7 * 24 * time.Hour)
 	out["host_issues"] = s.C.HostBackupIssues()
+	// Notification channels that failed with their last message.
+	out["notify_failures"] = s.C.NotifyFailures()
 	out["handbook"] = s.C.HandbookStatusInfo()
 	// Encryption keys without a copy outside the appliance.
 	unsaved := []string{}
@@ -226,7 +228,8 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	hasPass, hasToken, hasTG := ns.SMTPPass != "", ns.HookToken != "", ns.TelegramToken != ""
 	ns.SMTPPass, ns.HookToken, ns.TelegramToken = "", "", ""
 	writeJSON(w, http.StatusOK, map[string]any{"notify": ns, "categories": notify.Categories, "has_smtp_password": hasPass, "has_hook_token": hasToken, "has_telegram_token": hasTG,
-		"access": s.C.Access(), "seen_proxy": s.C.SeenProxy(), "public_url": s.C.PublicURL(), "client_ip": s.clientIP(r), "remote_ip": remoteIP(r)})
+		"access": s.C.Access(), "seen_proxy": s.C.SeenProxy(), "public_url": s.C.PublicURL(), "client_ip": s.clientIP(r), "remote_ip": remoteIP(r),
+		"notify_failures": s.C.NotifyFailures()})
 }
 
 func (s *Server) putAccess(w http.ResponseWriter, r *http.Request) {
@@ -460,11 +463,22 @@ func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
 	status := r.URL.Query().Get("status")
-	if err := notify.Send(ctx, n, s.sampleMessage(status)); err != nil {
+	res := notify.SendEach(ctx, n, s.sampleMessage(status))
+	s.C.NoteTestDelivery(res) // a channel that delivered works again
+	if err := notify.JoinResults(res); err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	ok(w)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "notify_failures": s.C.NotifyFailures()})
+}
+
+// clearNotifyFailure marks a failing notification channel as fixed.
+func (s *Server) clearNotifyFailure(w http.ResponseWriter, r *http.Request) {
+	if !s.C.ClearNotifyFailure(r.PathValue("channel"), currentUser(r).Username) {
+		writeErr(w, http.StatusNotFound, "Für diesen Weg ist keine Störung vermerkt.")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "notify_failures": s.C.NotifyFailures()})
 }
 
 // sampleMessage is a backup report with made-up guests: for the test mail and the preview.
