@@ -441,6 +441,18 @@ func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) {
 	if !good {
 		return
 	}
+	// An own address sends only the test mail, to that address (not saved).
+	if to := strings.TrimSpace(r.URL.Query().Get("to")); to != "" {
+		if !mailRe.MatchString(to) {
+			fieldErrs(w, map[string]string{"test_to": "„" + to + "“ ist keine E-Mail-Adresse."})
+			return
+		}
+		if !n.MailEnabled {
+			fieldErrs(w, map[string]string{"test_to": "Zuerst „Per E-Mail benachrichtigen“ einschalten."})
+			return
+		}
+		n.MailTo, n.HookEnabled, n.TelegramEnabled = to, false, false
+	}
 	if !n.MailEnabled && !n.HookEnabled && !n.TelegramEnabled {
 		writeErr(w, http.StatusBadRequest, "Keinen Weg eingeschaltet.")
 		return

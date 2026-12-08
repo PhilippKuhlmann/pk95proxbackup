@@ -141,12 +141,19 @@ func sendMail(s Settings, m Message, to []string) error {
 	}
 	defer c.Close()
 	if s.SMTPSec == "starttls" {
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			return errors.New("der Server bietet kein STARTTLS an – Verschlüsselung „TLS (465)“ oder, bei einem internen Mailserver, „keine“ wählen")
+		}
 		if err := c.StartTLS(tlsCfg); err != nil {
 			return fmt.Errorf("STARTTLS: %w", err)
 		}
 	}
 	if s.SMTPUser != "" {
-		if err := c.Auth(smtp.PlainAuth("", s.SMTPUser, s.SMTPPass, s.SMTPHost)); err != nil {
+		auth, err := mailAuth(c, s)
+		if err != nil {
+			return err
+		}
+		if err := c.Auth(auth); err != nil {
 			return fmt.Errorf("Anmeldung: %w", err)
 		}
 	}
@@ -169,6 +176,70 @@ func sendMail(s Settings, m Message, to []string) error {
 		return err
 	}
 	return c.Quit()
+}
+
+// mailAuth picks PLAIN or LOGIN from what the server offers. Over an encrypted
+// connection it uses Go's PlainAuth. With security "none" the admin chose an
+// unencrypted connection on purpose (internal relay without STARTTLS), so the
+// credentials are sent anyway – Go's PlainAuth would refuse with
+// "unencrypted connection".
+func mailAuth(c *smtp.Client, s Settings) (smtp.Auth, error) {
+	ok, mechs := c.Extension("AUTH")
+	if !ok {
+		return nil, errors.New("der Server bietet keine Anmeldung an – Benutzer und Passwort leer lassen, wenn er Mails ohne Anmeldung annimmt")
+	}
+	offered := strings.Fields(strings.ToUpper(mechs))
+	has := func(m string) bool {
+		for _, o := range offered {
+			if o == m {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("PLAIN") && s.SMTPSec != "none":
+		return smtp.PlainAuth("", s.SMTPUser, s.SMTPPass, s.SMTPHost), nil
+	case has("PLAIN"):
+		return plainAuth{user: s.SMTPUser, pass: s.SMTPPass}, nil
+	case has("LOGIN"):
+		return loginAuth{user: s.SMTPUser, pass: s.SMTPPass}, nil
+	}
+	return nil, fmt.Errorf("der Server bietet nur %s an – unterstützt werden PLAIN und LOGIN", strings.Join(offered, ", "))
+}
+
+// plainAuth is AUTH PLAIN without the TLS check of smtp.PlainAuth.
+type plainAuth struct{ user, pass string }
+
+func (a plainAuth) Start(*smtp.ServerInfo) (string, []byte, error) {
+	return "PLAIN", []byte("\x00" + a.user + "\x00" + a.pass), nil
+}
+
+func (a plainAuth) Next(_ []byte, more bool) ([]byte, error) {
+	if more {
+		return nil, errors.New("unerwartete Rückfrage des Servers")
+	}
+	return nil, nil
+}
+
+// loginAuth is AUTH LOGIN (offered instead of PLAIN by e.g. Exchange).
+type loginAuth struct{ user, pass string }
+
+func (a loginAuth) Start(si *smtp.ServerInfo) (string, []byte, error) {
+	return "LOGIN", nil, nil
+}
+
+func (a loginAuth) Next(from []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	switch q := strings.ToLower(strings.TrimSpace(string(from))); {
+	case strings.HasPrefix(q, "user"):
+		return []byte(a.user), nil
+	case strings.HasPrefix(q, "pass"):
+		return []byte(a.pass), nil
+	}
+	return nil, fmt.Errorf("unerwartete Rückfrage des Servers: %q", from)
 }
 
 func mimeHeader(s string) string {

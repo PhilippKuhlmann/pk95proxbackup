@@ -5799,7 +5799,7 @@ NOTIFY_PAGES[""] = async (box) => {
         ${field({ name: "mail_enabled", label: "Per E-Mail benachrichtigen", type: "checkbox", value: n.mail_enabled, wide: true })}
         ${field({ name: "smtp_host", label: "SMTP-Server", value: n.smtp_host, mono: true, placeholder: "smtp.example.org" })}
         ${field({ name: "smtp_port", label: "Port", type: "number", value: n.smtp_port })}
-        ${field({ name: "smtp_security", label: "Verschlüsselung", type: "select", value: n.smtp_security, options: [["starttls", "STARTTLS (587)"], ["tls", "TLS (465)"], ["none", "keine"]] })}
+        ${field({ name: "smtp_security", label: "Verschlüsselung", type: "select", value: n.smtp_security, options: [["starttls", "STARTTLS (587)"], ["tls", "TLS (465)"], ["none", "keine"]], hint: "„keine“ nur für interne Mailserver ohne Verschlüsselung: Benutzer und Passwort gehen dann lesbar durchs Netz." })}
         ${field({ name: "smtp_user", label: "Benutzer", value: n.smtp_user })}
         ${field({ name: "smtp_password", label: "Passwort", type: "password", placeholder: set.has_smtp_password ? "unverändert" : "" })}
         ${field({ name: "mail_from", label: "Absender", value: n.mail_from, placeholder: "backup@example.org" })}
@@ -5824,6 +5824,7 @@ NOTIFY_PAGES[""] = async (box) => {
     <div class="settings-side">
       <div class="panel"><div class="panel-head"><div class="panel-title">Testen</div></div>
         <p class="panel-intro">Schickt eine Nachricht über alle eingeschalteten Wege – mit den Angaben im Formular, auch ungespeichert.</p>
+        ${field({ name: "test_to", label: "An andere Adresse (optional)", type: "email", placeholder: "du@example.org", hint: "Dann geht nur die Testmail an diese Adresse – ohne Telegram und Push. Wird nicht gespeichert." })}
         <select data-test-status aria-label="Art der Testnachricht"><option value="ok">Erfolg</option><option value="warning">Warnung</option><option value="error">Fehler</option><option value="usb">USB fertig</option><option value="restoretest">Restore-Test (mit Bildern und Bericht)</option></select>
         <div class="flex mt"><button class="btn gray" type="button" data-test>${icon("bell")} Testnachricht senden</button></div></div>
       <div class="panel"><div class="panel-head"><div class="panel-title">So sieht die Mail aus</div></div>
@@ -5836,7 +5837,7 @@ NOTIFY_PAGES[""] = async (box) => {
           <a href="/api/settings/preview?status=restoretest" target="_blank" rel="noopener"><span class="dot green"></span> Restore-Test</a></div></div>
     </div></form>`;
   const nf = qs("[data-notify]", box);
-  const nv = () => { const v = formValues(nf); v.smtp_port = Number(v.smtp_port) || 587; return { notify: v }; };
+  const nv = () => { const v = formValues(nf); delete v.test_to; v.smtp_port = Number(v.smtp_port) || 587; return { notify: v }; };
   nf.onsubmit = async (e) => { e.preventDefault(); try { showErrors(nf, null); await PUT("/api/settings", nv()); toast("Gespeichert."); } catch (err) { showErrors(nf, err); } };
   const tgBtn = qs('[data-fbtn="telegram_chat"]', box), tgBox = qs("[data-tg-chats]", box);
   tgBtn.onclick = () => run(tgBtn, async () => {
@@ -5855,7 +5856,8 @@ NOTIFY_PAGES[""] = async (box) => {
     tgBox.innerHTML = `<div class="fl">Welcher Chat?</div><div class="radio-cards">${r.chats.map((c, i) => `<label class="radio-card"><input type="radio" name="tg_pick" value="${i}"><span><b>${esc(c.title || String(c.id))}</b><small>${esc(kind[c.type] || c.type)} · <span class="mono">${c.id}</span></small></span></label>`).join("")}</div>`;
     qsa('[name="tg_pick"]', tgBox).forEach((x) => x.onchange = () => set1(r.chats[+x.value]));
   });
-  qs("[data-test]", box).onclick = (e) => run(e.currentTarget, async () => { showErrors(nf, null); try { await POST("/api/settings/test?status=" + qs("[data-test-status]", box).value, nv()); toast("Testnachricht verschickt."); } catch (err) { showErrors(nf, err); } });
+  qs("[data-test]", box).onclick = (e) => run(e.currentTarget, async () => { showErrors(nf, null); try { const to = qs("[name=test_to]", nf).value.trim(); await POST("/api/settings/test?status=" + qs("[data-test-status]", box).value + (to ? "&to=" + encodeURIComponent(to) : ""), nv()); toast(to ? "Testmail an " + to + " verschickt." : "Testnachricht verschickt."); } catch (err) { showErrors(nf, err); } });
+  qs("[name=test_to]", nf).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); qs("[data-test]", box).click(); } };
 };
 
 // Which kind of message goes to whom: one row per recipient (each mail address, Telegram, Push)
