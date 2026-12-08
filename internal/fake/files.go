@@ -110,19 +110,37 @@ func (p *PVE) fileList(w http.ResponseWriter, volume, b64 string) {
 	switch {
 	case dir == "" && isVM:
 		out = append(out, entry("/drive-scsi0.img.fidx", "drive-scsi0.img.fidx", "v", 64<<30))
-	case dir == "/drive-scsi0.img.fidx":
+		if isWin {
+			out = append(out, entry("/drive-scsi1.img.fidx", "drive-scsi1.img.fidx", "v", 500<<30))
+		}
+	case dir == "/drive-scsi0.img.fidx" || (isWin && dir == "/drive-scsi1.img.fidx"):
 		out = append(out, entry(dir+"/part", "part", "d", 0))
 	case dir == "/drive-scsi0.img.fidx/part" && isWin:
-		for _, n := range []string{"1", "2", "3", "4"} {
-			out = append(out, entry(dir+"/"+n, n, "d", 0))
+		for i, size := range []int64{529 << 20, 100 << 20, 16 << 20, 64<<30 - 645<<20} {
+			n := string(rune('1' + i))
+			out = append(out, entry(dir+"/"+n, n, "d", size))
 		}
-	case isWin && (dir == "/drive-scsi0.img.fidx/part/1" || dir == "/drive-scsi0.img.fidx/part/3"):
+	case isWin && dir == "/drive-scsi0.img.fidx/part/1":
+		out = append(out, entry(dir+"/Recovery", "Recovery", "d", 0))
+	case isWin && dir == "/drive-scsi0.img.fidx/part/1/Recovery":
+		out = append(out, entry(dir+"/WindowsRE", "WindowsRE", "d", 0))
+	case isWin && dir == "/drive-scsi0.img.fidx/part/3":
 		apiErr(w, 500, "unable to mount partition: no supported file system found")
 		return
 	case isWin && dir == "/drive-scsi0.img.fidx/part/2":
 		out = append(out, entry(dir+"/EFI", "EFI", "d", 0))
+	// The second disk of the file server is a data drive (D:) with a single partition.
+	case isWin && dir == "/drive-scsi1.img.fidx/part":
+		out = append(out, entry(dir+"/1", "1", "d", 500<<30-1<<20))
+	case isWin && dir == "/drive-scsi1.img.fidx/part/1":
+		out = append(out, entry(dir+"/$RECYCLE.BIN", "$RECYCLE.BIN", "d", 0), entry(dir+"/System Volume Information", "System Volume Information", "d", 0),
+			entry(dir+"/Freigaben", "Freigaben", "d", 0))
+	case isWin && dir == "/drive-scsi1.img.fidx/part/1/Freigaben":
+		out = append(out, entry(dir+"/Vertrieb", "Vertrieb", "d", 0), entry(dir+"/Preisliste 2026.xlsx", "Preisliste 2026.xlsx", "f", 48213))
+	case isWin && strings.HasPrefix(dir, "/drive-scsi") && !strings.HasPrefix(dir, prefix):
+		// other folders of the small partitions and the data drive are empty
 	case dir == "/drive-scsi0.img.fidx/part":
-		out = append(out, entry(dir+"/1", "1", "d", 0), entry(dir+"/2", "2", "d", 0))
+		out = append(out, entry(dir+"/1", "1", "d", 512<<20), entry(dir+"/2", "2", "d", 64<<30-513<<20))
 	case dir == "/drive-scsi0.img.fidx/part/1":
 		out = append(out, entry(dir+"/EFI", "EFI", "d", 0))
 	case dir == "" && isHost:

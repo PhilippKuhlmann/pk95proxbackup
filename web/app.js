@@ -3871,7 +3871,7 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
   const arch = (text) => { const a = text.replace(/\.pxar\.didx$/, ""); return typ === "host" ? ({ etc: "/etc", root: "/root", info: "Systeminfo" }[a] || a) : a; };
   const stack = want.stack.slice();
   const typeIcon = { d: "folder", v: "disk", f: "copy", l: "link", h: "link" };
-  const crumbName = (e) => e.type === "v" && e.text.startsWith("drive-") ? "Platte " + e.text.replace(/^drive-|\.img\.fidx$/g, "") : e.type === "v" ? arch(e.text) : e.text;
+  const crumbName = (e) => typ === "vm" && isRoot(e) ? named.get(e.filepath) || where(e) : e.type === "v" && e.text.startsWith("drive-") ? "Platte " + e.text.replace(/^drive-|\.img\.fidx$/g, "") : e.type === "v" ? arch(e.text) : e.text;
   let fresh = true, seek = false, typed = false;
   // go navigates on the user's behalf: the new folder becomes the wanted one.
   const go = () => { want.stack = stack.slice(); show(); };
@@ -3885,6 +3885,7 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
     const ri = fsRoot();
     if (ri < 0) return "";
     const base = unb64(stack[ri].path), rel = unb64(stack[stack.length - 1].path).slice(base.length);
+    if (typ === "vm" && (named.get(stack[ri].path) || stack[ri].name) === "Windows (C:)") return "C:" + (rel || "/").replace(/\//g, "\\");
     if (typ !== "host") return rel || "/";
     const top = arch(base.slice(1));
     return top.startsWith("/") ? top + rel : "";
@@ -3893,29 +3894,96 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
   const isDir = (e) => e.type === "d" || e.type === "v";
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const child = (path, name) => b64(unb64(path).replace(/\/$/, "") + "/" + name);
-  // findPartition walks the disks of a VM down to their file systems (partitions, LVM and ZFS
-  // volumes) and returns the crumbs to the first one that holds the folder first – so "/var/www"
-  // or "C:\Users" open without picking disk and partition by hand. Without a folder (just "C:\")
-  // it looks for Windows, else takes the first file system that opens.
-  const findPartition = async (first, windows) => {
+  // A file system of a VM disk (partition, LVM or ZFS volume). Proxmox only numbers partitions,
+  // so each one is looked into once and named after what is on it.
+  const isRoot = (e) => fsRootRe.test(unb64(e.filepath));
+  const isBucket = (e) => /^\/[^/]+\.img\.fidx\/part$/.test(unb64(e.filepath)); // the "part" level, skipped
+  const where = (e) => {
+    const p = unb64(e.filepath);
+    let m;
+    if ((m = /\/part\/([^/]+)$/.exec(p))) return "Partition " + m[1];
+    if ((m = /\/lvm\/([^/]+)\/([^/]+)$/.exec(p))) return `LVM ${m[1]}/${m[2]}`;
+    if ((m = /\/zpool\/([^/]+)$/.exec(p))) return "ZFS " + m[1];
+    return e.text;
+  };
+  const diskOf = (e) => "Platte " + unb64(e.filepath).split("/")[1].replace(/^drive-|\.img\.fidx$/g, "");
+  // classify names a file system by its top folders; sys marks the one with the system on it,
+  // minor the small helpers next to it (start, recovery) nobody looks for files in.
+  const classify = (kids) => {
+    const has = (n) => kids.some((k) => same(k.text, n));
+    if (has("Windows") && (has("Users") || has("Program Files"))) return { name: "Windows (C:)", sys: true, win: true };
+    if (has("etc") && (has("usr") || has("bin") || has("var"))) return { name: "Linux-System (/)", sys: true };
+    if (has("EFI") && kids.length <= 3) return { name: "EFI-Startpartition", minor: true };
+    if (has("Recovery") && !has("Users")) return { name: "Windows-Wiederherstellung", minor: true };
+    if (has("grub") || has("grub2") || kids.some((k) => /^vmlinuz/.test(k.text))) return { name: "Linux-Start (/boot)", minor: true };
+    if (has("System Volume Information") || has("$RECYCLE.BIN")) return { name: "Windows-Laufwerk" };
+    return { name: kids.length ? "Daten" : "Leer" };
+  };
+  const probes = new Map(), named = new Map(); // filepath → Promise of {ok, name, sys, minor, win, kids}; filepath → name
+  const probe = (e) => {
+    if (!probes.has(e.filepath)) {
+      probes.set(e.filepath, ls(e.filepath).then((kids) => ({ ok: true, kids, ...classify(kids) }),
+        () => ({ ok: false, name: "Nicht lesbar", kids: [] })) // no file system Proxmox can open (reserved, swap …)
+        .then((p) => { named.set(e.filepath, p.ok ? p.name : where(e)); return p; }));
+    }
+    return probes.get(e.filepath);
+  };
+  const rank = (p) => !p.ok ? 3 : p.sys ? 0 : p.minor ? 2 : 1;
+  // discover walks the disks of a VM down to their file systems and returns the chains of
+  // entries leading to each (once per backup).
+  let found = null;
+  const discover = () => found || (found = (async () => {
     const roots = [];
     let level = (await ls("")).filter(isDir).map((e) => [e]);
     for (let depth = 0; depth < 4 && level.length; depth++) {
       const next = [];
       for (const chain of level) {
         const e = chain[chain.length - 1];
-        if (fsRootRe.test(unb64(e.filepath))) { roots.push(chain); continue; }
+        if (isRoot(e)) { roots.push(chain); continue; }
         try { next.push(...(await ls(e.filepath)).filter(isDir).map((k) => [...chain, k])); } catch (err) { /* not readable */ }
       }
       level = next;
     }
+    return roots;
+  })().catch((err) => { found = null; throw err; }));
+  // findPartition returns the crumbs to the first file system that holds the folder first – so
+  // "/var/www" or "C:\Users" open without picking disk and partition by hand. Without a folder
+  // (just "C:\") it looks for Windows, else takes the first file system that opens.
+  const findPartition = async (first, windows) => {
+    const roots = await discover();
+    const infos = await Promise.all(roots.map((chain) => probe(chain[chain.length - 1])));
     const want1 = first || (windows ? "Windows" : "");
-    for (const chain of roots) {
-      let kids;
-      try { kids = await ls(chain[chain.length - 1].filepath); } catch (err) { continue; } // no file system Proxmox can read (MSR, swap …)
-      if (!want1 || kids.some((k) => isDir(k) && same(k.text, want1))) return chain;
-    }
-    return null;
+    const i = infos.findIndex((p) => p.ok && (!want1 || p.kids.some((k) => isDir(k) && same(k.text, want1))));
+    return i < 0 ? null : roots[i];
+  };
+  // openChain shows a file system found by discover; the "part" level is left out.
+  const openChain = (chain) => {
+    stack.length = 1;
+    chain.filter((e) => !isBucket(e)).forEach((e) => stack.push({ name: crumbName(e), path: e.filepath }));
+  };
+  let views = 0; // counts the views shown: an answer for an older one is dropped
+  // drives lists the file systems of all disks on top of the first level of a VM, the system
+  // first with a button to open it. A VM with just one file system worth looking into (next
+  // to start and recovery partitions) opens it directly on the first view.
+  const drives = async (view) => {
+    const el = qs("[data-drives]", box);
+    let roots, infos;
+    try {
+      roots = await discover();
+      infos = await Promise.all(roots.map((chain) => probe(chain[chain.length - 1])));
+    } catch (err) { el?.remove(); return; }
+    if (!el.isConnected || view !== views) return;
+    const all = roots.map((chain, i) => ({ chain, p: infos[i], e: chain[chain.length - 1] })).filter((d) => d.p.ok).sort((a, b) => rank(a.p) - rank(b.p));
+    const major = all.filter((d) => !d.p.minor);
+    if (!carried && view === 1 && major.length === 1) { openChain(major[0].chain); return go(); }
+    if (!all.length) return el.remove();
+    el.insertAdjacentHTML("beforebegin", `<div class="row row-label">Laufwerke</div>` + all.map((d, i) => `<div class="row${d.p.sys ? " hit" : ""}" style="align-items:center">${icon("disk")}
+        <div class="grow"><a href="#" data-drive="${i}"><b>${esc(d.p.name)}</b></a><div class="t-sub">${esc([diskOf(d.e), where(d.e), d.e.size ? fmtBytes(d.e.size) : ""].filter(Boolean).join(" · "))}</div></div>
+        ${d.p.sys ? `<button class="btn sm" type="button" data-drive="${i}">${icon("folder")} ${d.p.win ? "Laufwerk C: öffnen" : "System öffnen"}</button>` : ""}</div>`).join("") +
+      `<div class="row row-label">Alle Platten</div>`);
+    const rows = el.parentElement;
+    el.remove();
+    qsa("[data-drive]", rows).forEach((a) => a.onclick = (ev) => { ev.preventDefault(); openChain(all[+a.dataset.drive].chain); go(); });
   };
   // gotoPath opens a typed folder: "/…" or "C:\…" from the root of the file system, anything else
   // from the open folder. Windows paths and any letter case work: show corrects the case, and
@@ -3946,8 +4014,7 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
             chain = archives;
           }
         }
-        stack.length = 1;
-        chain.forEach((e) => stack.push({ name: crumbName(e), path: e.filepath }));
+        openChain(chain);
         ri = stack.length - 1;
       }
       stack.length = ri + 1;
@@ -3978,9 +4045,13 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
       try { await gotoPath(input.value, progress); }
       catch (e2) { btn.disabled = false; if (err.isConnected) err.innerHTML = `<div style="padding:0 16px 12px"><div class="form-error">${esc(e2.message)}</div></div>`; }
     };
+    const view = ++views;
     let r;
-    try { r = await GET(`/api/restore/files?${query}${cur.path ? "&path=" + enc(cur.path) : ""}`); }
-    catch (e) {
+    try {
+      r = await GET(`/api/restore/files?${query}${cur.path ? "&path=" + enc(cur.path) : ""}`);
+      // A disk that only holds partitions shows them right away, without the level "part".
+      if (typ === "vm" && r.entries.length === 1 && isBucket(r.entries[0])) r = { entries: await ls(r.entries[0].filepath) };
+    } catch (e) {
       if (!box.isConnected) return; // another backup was picked meanwhile
       // The carried-over or typed folder is not in this backup: try its parent.
       if (((carried && fresh) || seek) && stack.length > 1) { stack.pop(); return show(); }
@@ -4001,18 +4072,33 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
     }
     if (real && typedRest.length === 1) want.stack[want.stack.length - 1] = { ...typedRest[0], name: real.text };
     typed = false;
-    const list = r.entries.slice().sort((a, b) => (a.type === "f") - (b.type === "f") || a.text.localeCompare(b.text, "de"));
+    // Partitions: look into each first, to name them and put the system on top.
+    const roots = typ === "vm" ? r.entries.filter(isRoot) : [];
+    const info = new Map();
+    if (roots.length) {
+      qs("[data-entries]", box).innerHTML = `<div class="row flex"><span class="spinner"></span> Partitionen werden erkannt …</div>`;
+      const infos = await Promise.all(roots.map(probe));
+      if (!box.isConnected || view !== views) return;
+      roots.forEach((e, i) => info.set(e.filepath, infos[i]));
+    }
+    const rk = (e) => info.has(e.filepath) ? rank(info.get(e.filepath)) : 0;
+    const list = r.entries.slice().sort((a, b) => (a.type === "f") - (b.type === "f") || rk(a) - rk(b) || a.text.localeCompare(b.text, "de", { numeric: true }));
     const dl = (e) => `/api/restore/download?${query}&path=${enc(e.filepath)}&name=${enc(e.text)}${e.type === "f" ? "" : "&dir=1"}`;
-    qs("[data-entries]", box).innerHTML = (stack.length > 1 ? `<div class="row" style="cursor:pointer" data-up>${icon("back")} <span class="grow">Eine Ebene zurück</span></div>` : "") +
+    const drivesSlot = typ === "vm" && stack.length === 1 ? `<div class="row flex muted" data-drives><span class="spinner"></span> Laufwerke werden erkannt …</div>` : "";
+    qs("[data-entries]", box).innerHTML = (stack.length > 1 ? `<div class="row" style="cursor:pointer" data-up>${icon("back")} <span class="grow">Eine Ebene zurück</span></div>` : "") + drivesSlot +
       (list.map((e, i) => {
-        const folder = e.type !== "f" && e.type !== "l" && e.type !== "h";
-        const label = e.type === "v" ? (e.text.startsWith("drive-") ? "Platte " + e.text.replace(/^drive-|\.img\.fidx$/g, "") : arch(e.text)) : e.text;
-        return `<div class="row" style="align-items:center" data-row="${i}">${icon(typeIcon[e.type] || "copy")}
-          <div class="grow">${folder ? `<a href="#" data-open="${i}"><b>${esc(label)}</b></a>` : `<span>${esc(label)}</span>`}
-            <div class="t-sub">${e.type === "f" ? fmtBytes(e.size) + " · " : ""}${e.mtime ? fmtTime(e.mtime, true) : ""}</div></div>
+        const p = info.get(e.filepath);
+        const folder = e.type !== "f" && e.type !== "l" && e.type !== "h" && (!p || p.ok);
+        const label = p ? (p.ok ? p.name : "Nicht lesbar") : e.type === "v" ? (e.text.startsWith("drive-") ? "Platte " + e.text.replace(/^drive-|\.img\.fidx$/g, "") : arch(e.text)) : e.text;
+        const sub = p ? [where(e), e.size ? fmtBytes(e.size) : "", p.ok ? "" : "kein Dateisystem, das Proxmox öffnen kann (z. B. reservierter Bereich)"].filter(Boolean).join(" · ")
+          : `${e.type === "f" ? fmtBytes(e.size) + " · " : ""}${e.mtime ? fmtTime(e.mtime, true) : ""}`;
+        return `<div class="row${p?.sys ? " hit" : ""}" style="align-items:center" data-row="${i}">${icon(p ? "disk" : typeIcon[e.type] || "copy")}
+          <div class="grow">${folder ? `<a href="#" data-open="${i}"><b>${esc(label)}</b></a>` : `<span${p ? ' class="muted"' : ""}>${esc(label)}</span>`}
+            <div class="t-sub">${esc(sub)}</div></div>
           ${e.type === "f" && ver ? `<button class="btn gray sm" type="button" data-ver="${i}" title="In welchen Ständen es diese Datei gibt und wann sie sich geändert hat">${icon("clock")} Versionen</button>` : ""}
-          ${e.type === "v" ? "" : `<a class="btn gray sm" href="${dl(e)}" download>${icon("download")} ${folder ? "Ordner (ZIP)" : "Herunterladen"}</a>`}</div>`;
+          ${e.type === "v" || (p && !p.ok) ? "" : `<a class="btn gray sm" href="${dl(e)}" download>${icon("download")} ${folder ? "Ordner (ZIP)" : "Herunterladen"}</a>`}</div>`;
       }).join("") || `<div class="row muted">Dieser Ordner ist leer.</div>`);
+    if (drivesSlot) drives(view);
     const up = qs("[data-up]", box);
     if (up) up.onclick = () => { stack.pop(); go(); };
     qsa("[data-ver]", box).forEach((b) => b.onclick = () => versionsDialog(list[+b.dataset.ver], cur.path, typ, ver, time));
