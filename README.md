@@ -303,7 +303,9 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
   letzten Wochentag bzw. an einem Datum (auch Monatsletzter), jeden Monat oder alle 2, 3, 4, 6 oder 12 Monate ab einem
   Startmonat. Der Dialog zeigt den Plan in Klartext und die nächsten Termine. Fehlt in Proxmox VE ein Speicher für den
   Datastore, trägt die Appliance ihn für den Lauf ein und entfernt ihn danach samt seinem Zugang auf dem Backup-Server –
-  außer er wird inzwischen anders genutzt. Vorhandene Speicher und die Sicherungen bleiben unberührt.
+  außer er wird inzwischen anders genutzt. Vorhandene Speicher und die Sicherungen bleiben unberührt. Auf Wunsch prüft
+  der Test auch Dienste: Er schaut im Gast nach, ob die angegebenen TCP-Ports lauschen (VMs über den Gast-Agenten,
+  Container über SSH zum Knoten), und wartet darauf so lange, wie der Plan es erlaubt (5 Minuten, einstellbar bis 60).
 - **Datastore vergrößern:** Läuft ein Backup-Server als VM in einem verbundenen Proxmox VE (oder die Appliance
   selbst), vergrößert ein Klick beim Datastore die virtuelle Platte in Proxmox VE und danach Partition und Dateisystem
   (ext4, xfs) auf dem Backup-Server – im laufenden Betrieb. Braucht den SSH-Zugang zum Backup-Server und das Recht

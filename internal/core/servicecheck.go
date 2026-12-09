@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"pk95proxbackup/internal/hostexec"
 	"pk95proxbackup/internal/prox"
@@ -76,12 +77,14 @@ func listeningProc(text string) map[int]bool {
 	return out
 }
 
-// listeningNetstat reads the listening TCP ports from "netstat -an" of Windows.
+// listeningNetstat reads the listening TCP ports from "netstat -an" of Windows. The state is
+// translated (LISTENING, ABHÖREN, …, in the code page of the console), so the remote address
+// tells: only a listening socket has port 0 there.
 func listeningNetstat(text string) map[int]bool {
 	out := map[int]bool{}
 	for _, line := range strings.Split(text, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 4 || !strings.HasPrefix(f[0], "TCP") || !strings.EqualFold(f[3], "LISTENING") {
+		if len(f) < 3 || !strings.HasPrefix(f[0], "TCP") || !strings.HasSuffix(f[2], ":0") {
 			continue
 		}
 		i := strings.LastIndex(f[1], ":")
@@ -110,7 +113,11 @@ func (c *Core) listeningPorts(ctx context.Context, pve *prox.PVE, cl PVECluster,
 		if err != nil {
 			return nil, fmt.Errorf("Gast-Agent: %w", err)
 		}
-		return listeningNetstat(out), nil
+		ports := listeningNetstat(out)
+		if len(ports) == 0 { // Windows always listens somewhere (135): not an answer to go by
+			return nil, errors.New("netstat in der VM zeigt keinen einzigen offenen Port")
+		}
+		return ports, nil
 	}
 	run, err := c.nodeShell(ctx, pve, cl, node)
 	if err != nil {
@@ -123,6 +130,69 @@ func (c *Core) listeningPorts(ctx context.Context, pve *prox.PVE, cl PVECluster,
 	return listeningProc(out), nil
 }
 
+// serviceCheck is the outcome of waitServices.
+type serviceCheck struct {
+	missing []int        // wanted ports nobody listens on
+	open    map[int]bool // all listening ports at the last look
+	waited  time.Duration
+	err     error // the guest could not be looked into
+}
+
+// serviceErrWait is how long looking into a guest may fail (a busy system right after the
+// start) before the check gives up.
+const serviceErrWait = 90 * time.Second
+
+// waitServices looks into a test guest until it listens on all wanted ports or limit is over.
+// phase is told what is still missing.
+func waitServices(ctx context.Context, want []int, limit, every time.Duration, look func(context.Context) (map[int]bool, error), phase func(missing []int)) serviceCheck {
+	start := time.Now()
+	lastOK := start
+	res := serviceCheck{missing: want}
+	for {
+		have, err := look(ctx)
+		if err == nil {
+			lastOK = time.Now()
+			before := len(res.missing)
+			res.open, res.missing, res.err = have, nil, nil
+			for _, p := range want {
+				if !have[p] {
+					res.missing = append(res.missing, p)
+				}
+			}
+			if len(res.missing) > 0 && (before != len(res.missing) || res.waited == 0) {
+				phase(res.missing)
+			}
+		} else if res.open == nil {
+			res.err = err // a later failure does not undo what was seen
+		}
+		res.waited = time.Since(start)
+		if len(res.missing) == 0 || res.waited >= limit || ctx.Err() != nil ||
+			err != nil && (errors.Is(err, errNoAgent) || errors.Is(err, errNoNodeShell) || time.Since(lastOK) >= serviceErrWait) {
+			return res
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(every):
+		}
+	}
+}
+
+// openPorts lists the ports for the result: without the changing high ports Windows gives to
+// its own services (from 49152), 40 at most.
+func openPorts(have map[int]bool) []int {
+	out := []int{}
+	for p := range have {
+		if p < 49152 {
+			out = append(out, p)
+		}
+	}
+	sort.Ints(out)
+	return out[:min(len(out), 40)]
+}
+
+// errNoNodeShell: the SSH access to the nodes is not set up.
+var errNoNodeShell = errors.New("für Container braucht die Prüfung den SSH-Zugang zu den Knoten – unter Proxmox-VE-Hosts einrichten")
+
 // nodeShell is the SSH access to a node of a cluster – the one the host backup uses.
 func (c *Core) nodeShell(ctx context.Context, pve *prox.PVE, cl PVECluster, node string) (hostexec.Runner, error) {
 	conf := c.hostConfs()[cl.ID]
@@ -130,7 +200,7 @@ func (c *Core) nodeShell(ctx context.Context, pve *prox.PVE, cl PVECluster, node
 		return c.NodeRunner(cl, node), nil
 	}
 	if conf.User == "" {
-		return nil, errors.New("für Container braucht die Prüfung den SSH-Zugang zu den Knoten – unter Proxmox-VE-Hosts einrichten")
+		return nil, errNoNodeShell
 	}
 	addr := conf.Addrs[node]
 	if addr == "" {

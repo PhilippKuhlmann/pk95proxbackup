@@ -4557,7 +4557,7 @@ function rtTable(x, live) {
       <td data-l="Sicherung vom" class="small nowrap">${fmtTime(r.backup_time, true)}</td>
       <td data-l="Dauer" class="small nowrap">${r.restore_secs ? "Restore " + fmtSecs(r.restore_secs) : ""}${r.boot_secs ? "<br>Start " + fmtSecs(r.boot_secs) : ""}</td>
       <td data-l="Ergebnis" class="small"><div class="${r.status === "error" ? "bad" : ""}">${esc(r.info || "")}${can("admin") && /braucht die Prüfung den SSH-Zugang/.test(r.info || "") ? ` <a href="/hosts?ssh=${enc(x.cluster || "")}" data-go data-close>SSH-Zugang einrichten</a>` : ""}</div>${r.hostname ? `<div class="t-sub">Hostname ${esc(r.hostname)}</div>` : ""}
-        ${(r.services || []).length ? `<div class="t-sub svc-pills">Dienste: ${r.services.map((s) => `<span title="Port ${s.port} ${s.ok ? "lauscht" : "lauscht nicht"}">${pill(String(s.port), s.ok ? "green" : "rose")}</span>`).join(" ")}</div>` : ""}${r.notes ? `<div class="t-sub">Isoliert: ${esc(r.notes)}</div>` : ""}</td>
+        ${(r.services || []).length ? `<div class="t-sub svc-pills">Dienste: ${r.services.map((s) => `<span title="Port ${s.port} ${s.ok ? "lauscht" : "lauscht nicht"}">${pill(String(s.port), s.ok ? "green" : "rose")}</span>`).join(" ")}</div>` : ""}${(r.open_ports || []).length ? `<div class="t-sub">Offen waren: ${r.open_ports.join(", ")}</div>` : ""}${r.notes ? `<div class="t-sub">Isoliert: ${esc(r.notes)}</div>` : ""}</td>
       ${live ? "" : `<td data-l="Bild">${r.screenshot ? `<a href="/api/restoretests/screenshot?run=${enc(x.id)}&file=${enc(r.screenshot)}" target="_blank" rel="noopener"><img src="/api/restoretests/screenshot?run=${enc(x.id)}&file=${enc(r.screenshot)}" alt="Screenshot ${esc(r.vmid)}" style="width:160px;border:1px solid var(--line);border-radius:var(--r)"></a>` : '<span class="muted small">—</span>'}</td>`}</tr>`).join("") || `<tr><td colspan="6" class="muted">Noch keine Server.</td></tr>`}
   </tbody></table></div>`;
 }
@@ -4594,6 +4594,7 @@ function rtPlanForm(p, done, preset = {}) {
       { name: "enabled", label: "Zeitplan aktiv", type: "checkbox", value: p.enabled },
       { type: "html", wide: true, html: `<div class="section-title">Dienste prüfen</div><div class="hint">Nach dem Start schaut die Appliance im Test-Gast nach, ob diese Dienste lauschen – je Zeile die ID und die Ports. Bei VMs über den Gast-Agenten, bei Containern über den SSH-Zugang zu den Knoten (unter Proxmox-VE-Hosts einzurichten, auch ohne Host-Sicherung). Leer = nur Start prüfen.</div>` },
       { name: "services", label: "Ports je Server", type: "textarea", value: p.services || "", wide: true, mono: true, placeholder: "100: 443, 3306\n110: 53" },
+      { name: "service_wait", label: "Höchstens auf Dienste warten (Min.)", type: "number", min: 1, max: 60, value: p.service_wait || 5, wide: true, hint: "Der Test geht weiter, sobald alle Ports lauschen (TCP). Domain-Controller mit mehreren Partnern brauchen ohne Netzwerk oft 20 Minuten, bis DNS startet." },
       { type: "html", wide: true, html: `<div class="section-title">Grenzen</div>` },
       { name: "max_cores", label: "Höchstens CPU-Kerne", type: "number", min: 0, value: p.max_cores, hint: "0 = wie das Original" },
       { name: "max_memory", label: "Höchstens RAM (MiB)", type: "number", min: 0, value: p.max_memory, hint: "0 = wie das Original" },
@@ -4677,7 +4678,7 @@ function rtPlanForm(p, done, preset = {}) {
     },
     submit: async (v, d) => {
       v.weekdays = pickedDays(d);
-      ["max_cores", "max_memory", "boot_wait", "time_limit", "id_base", "every_weeks", "month_weekday", "month_day", "every_months", "start_month", "vlan"].forEach((k) => { v[k] = Number(v[k]) || 0; });
+      ["max_cores", "max_memory", "boot_wait", "service_wait", "time_limit", "id_base", "every_weeks", "month_weekday", "month_day", "every_months", "start_month", "vlan"].forEach((k) => { v[k] = Number(v[k]) || 0; });
       if (edit) await PUT(`/api/restoretests/${p.id}`, v); else await POST("/api/restoretests", v);
       toast("Gespeichert."); done();
     },

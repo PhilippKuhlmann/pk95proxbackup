@@ -88,7 +88,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
   <td class="nowrap num">{{.BootDur}}</td>
   <td class="nowrap num">{{.TotalDur}}{{if .EndAt}}<div class="sub">bis {{.EndAt}}</div>{{end}}</td>
   <td class="nowrap num">{{.Size}}</td>
-  <td><div {{if eq .Status "error"}}class="err"{{end}}>{{.Info}}</div>{{if .OS}}<div class="sub">System: {{.OS}}</div>{{end}}{{if .Hostname}}<div class="sub">Hostname: {{.Hostname}}</div>{{end}}{{if .Notes}}<div class="sub">Isoliert: {{.Notes}}</div>{{end}}</td>
+  <td><div {{if eq .Status "error"}}class="err"{{end}}>{{.Info}}</div>{{if .OS}}<div class="sub">System: {{.OS}}</div>{{end}}{{if .Hostname}}<div class="sub">Hostname: {{.Hostname}}</div>{{end}}{{if .OpenPorts}}<div class="sub">Offene Ports: {{range $i, $p := .OpenPorts}}{{if $i}}, {{end}}{{$p}}{{end}}</div>{{end}}{{if .Notes}}<div class="sub">Isoliert: {{.Notes}}</div>{{end}}</td>
 </tr>{{end}}
 </tbody></table></div></section>
 {{if .Shots}}<section><h2>Bildschirm nach dem Start</h2><div class="shots">{{range .Shots}}<figure><img src="{{.Image}}" alt="Screenshot {{.VMID}}"><figcaption><b>{{.VMID}} {{.Name}}</b> · <span class="pill c-{{.StatusClass}}">{{.StatusWord}}</span></figcaption></figure>{{end}}</div></section>{{end}}

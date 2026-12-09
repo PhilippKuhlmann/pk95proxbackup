@@ -70,6 +70,8 @@ type RestoreTestPlan struct {
 	VLAN    int    `json:"vlan"`
 	// Services the test guests must offer: "100: 443, 3306" per line (see servicecheck.go).
 	Services string `json:"services,omitempty"`
+	// ServiceWait is how long they may take to listen (minutes, 0: the default).
+	ServiceWait int `json:"service_wait"`
 }
 
 // servicePorts are the ports to check per guest ID.
@@ -97,10 +99,13 @@ type RestoreTestResult struct {
 	// checked services (ports the plan names) and why they could not be checked
 	Services    []ServiceResult `json:"services,omitempty"`
 	ServiceNote string          `json:"service_note,omitempty"`
-	Notes       string          `json:"notes,omitempty"`   // what was changed for isolation
-	Started     int64           `json:"started,omitempty"` // restore began
-	RestoreEnd  int64           `json:"restore_end,omitempty"`
-	Finished    int64           `json:"finished,omitempty"` // test guest removed again
+	// a port is missing: how long the test waited for it and what was open instead
+	ServiceSecs int64  `json:"service_secs,omitempty"`
+	OpenPorts   []int  `json:"open_ports,omitempty"`
+	Notes       string `json:"notes,omitempty"`   // what was changed for isolation
+	Started     int64  `json:"started,omitempty"` // restore began
+	RestoreEnd  int64  `json:"restore_end,omitempty"`
+	Finished    int64  `json:"finished,omitempty"` // test guest removed again
 }
 
 // RestoreTestRun is one run of a plan.
@@ -159,6 +164,12 @@ func (p *RestoreTestPlan) Normalize() map[string]string {
 	}
 	if _, err := ParseServices(p.Services); err != nil {
 		errs["services"] = err.Error()
+	}
+	if p.ServiceWait <= 0 {
+		p.ServiceWait = int(ServiceWait / time.Minute)
+	}
+	if p.ServiceWait > 60 {
+		errs["service_wait"] = "1 bis 60 Minuten."
 	}
 	if p.BootWait <= 0 {
 		p.BootWait = 180
@@ -687,41 +698,44 @@ func (c *Core) testOne(ctx context.Context, plan RestoreTestPlan, pve *prox.PVE,
 	var svcFail []int
 	svcNote := ""
 	if want := plan.servicePorts()[snap.ID]; len(want) > 0 {
-		set(func(r *RestoreTestResult) { r.Phase = "prüft Dienste" })
+		set(func(r *RestoreTestResult) {
+			r.Phase = "prüft Dienste"
+			if r.Boot == 0 { // waiting for services is not part of the start
+				r.Boot = int64(time.Since(boot).Seconds())
+			}
+		})
 		cl, _ := c.Cluster(plan.Cluster)
-		var have map[int]bool
-		var err error
-		until := time.Now().Add(ServiceWait)
-		for {
-			sctx, scancel := context.WithTimeout(ctx, 30*time.Second)
-			have, err = c.listeningPorts(sctx, pve, cl, plan.Node, typ, testID, agentOK)
-			scancel()
-			missing := 0
-			for _, p := range want {
-				if !have[p] {
-					missing++
-				}
-			}
-			if err != nil || missing == 0 || !time.Now().Before(until) || ctx.Err() != nil {
-				break
-			}
-			select {
-			case <-ctx.Done():
-			case <-time.After(5 * time.Second):
-			}
+		limit := ServiceWait
+		if plan.ServiceWait > 0 {
+			limit = time.Duration(plan.ServiceWait) * time.Minute
+		}
+		chk := waitServices(ctx, want, limit, 5*time.Second, func(ctx context.Context) (map[int]bool, error) {
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			return c.listeningPorts(ctx, pve, cl, plan.Node, typ, testID, agentOK)
+		}, func(missing []int) {
+			set(func(r *RestoreTestResult) { r.Phase = "wartet auf " + portList(missing) })
+		})
+		if ctx.Err() != nil {
+			failed = true
+			set(func(r *RestoreTestResult) { r.Status, r.Phase, r.Info = "skipped", "", "Test abgebrochen" })
+			return
 		}
 		results := []ServiceResult{}
-		if err != nil {
-			svcNote = "Dienste nicht prüfbar: " + err.Error()
+		if chk.err != nil {
+			svcNote = "Dienste nicht prüfbar: " + chk.err.Error()
 		} else {
+			svcFail = chk.missing
 			for _, p := range want {
-				results = append(results, ServiceResult{Port: p, OK: have[p]})
-				if !have[p] {
-					svcFail = append(svcFail, p)
-				}
+				results = append(results, ServiceResult{Port: p, OK: chk.open[p]})
 			}
 		}
-		set(func(r *RestoreTestResult) { r.Services, r.ServiceNote = results, svcNote })
+		set(func(r *RestoreTestResult) {
+			r.Services, r.ServiceNote = results, svcNote
+			if len(svcFail) > 0 {
+				r.ServiceSecs, r.OpenPorts = int64(chk.waited.Seconds()), openPorts(chk.open)
+			}
+		})
 	}
 	var shot, blank = "", false
 	if typ == "qemu" {
@@ -775,7 +789,7 @@ func (c *Core) testOne(ctx context.Context, plan RestoreTestPlan, pve *prox.PVE,
 				r.Status = "warning"
 			}
 			failed = true
-			r.Info += " – " + portsText(svcFail, false)
+			r.Info += " – " + portsText(svcFail, false) + " (" + humanDuration(r.ServiceSecs) + " gewartet)"
 		case svcNote != "":
 			if r.Status == "ok" {
 				r.Status = "warning"
@@ -791,25 +805,33 @@ func (c *Core) testOne(ctx context.Context, plan RestoreTestPlan, pve *prox.PVE,
 	})
 }
 
-// ServiceWait is how long a restore test waits for the services to listen.
-var ServiceWait = 90 * time.Second
+// ServiceWait is how long a restore test waits for the services to listen when the plan does
+// not say.
+var ServiceWait = 5 * time.Minute
 
-// portsText: "Port 3306 lauscht nicht", "Dienste antworten (Ports 53, 389)".
-func portsText(ports []int, ok bool) string {
+// portList: "Port 53", "Ports 53, 389".
+func portList(ports []int) string {
 	list := make([]string, len(ports))
 	for i, p := range ports {
 		list[i] = strconv.Itoa(p)
 	}
-	switch {
-	case ok:
-		if len(ports) == 1 {
-			return "Dienst antwortet (Port " + list[0] + ")"
-		}
-		return "Dienste antworten (Ports " + strings.Join(list, ", ") + ")"
-	case len(ports) == 1:
-		return "Port " + list[0] + " lauscht nicht"
+	if len(ports) == 1 {
+		return "Port " + list[0]
 	}
-	return "Ports " + strings.Join(list, ", ") + " lauschen nicht"
+	return "Ports " + strings.Join(list, ", ")
+}
+
+// portsText: "Port 3306 lauscht nicht", "Dienste antworten (Ports 53, 389)".
+func portsText(ports []int, ok bool) string {
+	switch {
+	case ok && len(ports) == 1:
+		return "Dienst antwortet (" + portList(ports) + ")"
+	case ok:
+		return "Dienste antworten (" + portList(ports) + ")"
+	case len(ports) == 1:
+		return portList(ports) + " lauscht nicht"
+	}
+	return portList(ports) + " lauschen nicht"
 }
 
 // Config keys a test guest keeps (everything else is removed: an allowlist, so options

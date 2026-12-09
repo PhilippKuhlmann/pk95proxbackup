@@ -47,10 +47,13 @@ func backupConfig(archive, kind string, id int) map[string]string {
 }
 
 // DemoPorts are the TCP ports the demo VMs listen on, by original ID (a test guest is named
-// restoretest-<ID>); 112 is the Windows VM. Containers listen on 22, 53 and 80.
+// restoretest-<ID>). Containers listen on 22, 53 and 80.
 var DemoPorts = map[string][]int{
 	"100": {22, 53, 88, 389, 636}, "102": {22, 80, 443, 3306}, "112": {135, 445, 3389},
 }
+
+// DemoWindows are the demo VMs with (a German) Windows, by original ID.
+var DemoWindows = map[string]bool{"112": true}
 
 // procNetTCP writes /proc/net/tcp with these ports listening (state 0A) and one connection.
 func procNetTCP(ports []int) string {
@@ -151,13 +154,17 @@ func (p *PVE) guestOp(w http.ResponseWriter, m string, seg []string, f url.Value
 		}
 		data(w, map[string]any{})
 	case op == "agent/get-osinfo":
+		if DemoWindows[strings.TrimPrefix(cfg["name"], "restoretest-")] {
+			data(w, map[string]any{"result": map[string]string{"pretty-name": "Windows 11 Pro", "name": "Microsoft Windows"}})
+			return
+		}
 		data(w, map[string]any{"result": map[string]string{"pretty-name": "Debian GNU/Linux 13 (trixie)", "name": "Debian GNU/Linux"}})
 	case op == "agent/get-host-name":
 		data(w, map[string]any{"result": map[string]string{"host-name": cfg["name"]}})
 	case op == "agent/file-read":
-		// Linux guests: their listening ports; the Windows VM has no /proc
+		// Linux guests: their listening ports; Windows has no /proc
 		orig := strings.TrimPrefix(cfg["name"], "restoretest-")
-		if orig == "112" || f.Get("file") != "/proc/net/tcp" && f.Get("file") != "/proc/net/tcp6" {
+		if DemoWindows[orig] || f.Get("file") != "/proc/net/tcp" && f.Get("file") != "/proc/net/tcp6" {
 			apiErr(w, 500, "guest-file-open failed: No such file or directory")
 			return
 		}
@@ -169,9 +176,10 @@ func (p *PVE) guestOp(w http.ResponseWriter, m string, seg []string, f url.Value
 	case op == "agent/exec":
 		data(w, map[string]any{"pid": 4711})
 	case op == "agent/exec-status":
+		// a German Windows: the state is translated, in the code page of the console
 		out := "\r\nAktive Verbindungen\r\n\r\n  Proto  Lokale Adresse         Remoteadresse          Status\r\n"
 		for _, port := range DemoPorts[strings.TrimPrefix(cfg["name"], "restoretest-")] {
-			out += fmt.Sprintf("  TCP    0.0.0.0:%d            0.0.0.0:0              LISTENING\r\n", port)
+			out += fmt.Sprintf("  TCP    0.0.0.0:%d            0.0.0.0:0              ABH\u0099REN\r\n", port)
 		}
 		data(w, map[string]any{"exited": 1, "exitcode": 0, "out-data": out})
 	case op == "vncproxy":
