@@ -202,10 +202,10 @@ func (c *Core) flowsPVE(ctx context.Context, me NetFlow, cl PVECluster, servers 
 			api.probes = append(api.probes, c.dialProbe(p.Host, p.port(cl)))
 		}
 	}
-	conf, _ := c.hostConf(cl.ID)
+	conf, configured := c.hostConf(cl.ID)
 	shell := me
 	shell.To, shell.ToKind, shell.ToAddrs, shell.Port = cl.Name, NetPVE, []string{}, strconv.Itoa(conf.Port)
-	shell.Use, shell.Optional = "SSH: Host-Sicherung der Knoten und Dienstprüfung in Containern", !conf.Enabled
+	shell.Use, shell.Optional = "SSH: Host-Sicherung der Knoten und Dienstprüfung in Containern", !configured
 
 	pve := c.PVEClient(cl)
 	addrs, online, names, err := hostAddrs(ctx, pve, cl)

@@ -94,7 +94,7 @@ type PBS struct {
 	remotes   map[string]prox.Remote
 	tasks     tasks
 	usedExtra map[string]int64
-	users     map[string]bool
+	users     map[string]bool // users and tokens (user@realm!name)
 	// foreign holds datastores on disks of other servers: "<uuid>/<path>" → snapshots.
 	foreign map[string][]prox.Snapshot
 	smart   map[string]map[string]any // disk → answer of /disks/smart
@@ -1190,11 +1190,17 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(seg) == 3 && seg[0] == "access" && seg[1] == "users":
 		data(w, map[string]any{"userid": seg[2]})
 	case len(seg) == 5 && seg[0] == "access" && seg[3] == "token":
+		id := seg[2] + "!" + seg[4]
 		if m == "DELETE" {
+			if !p.users[id] {
+				apiErr(w, 400, "token '"+seg[4]+"' of user '"+seg[2]+"' does not exist.")
+				return
+			}
+			delete(p.users, id)
 			data(w, nil)
 			return
 		}
-		id := seg[2] + "!" + seg[4]
+		p.users[id] = true
 		aclMu.Lock()
 		for k := range aclAt {
 			if strings.HasSuffix(k, "|"+id) {

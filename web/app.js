@@ -4489,7 +4489,7 @@ PAGES["/restoretests"] = async (el, token) => {
       ${keptPanels(plans, kept, cl)}
       <div class="panel flush"><div class="panel-head"><div class="panel-title">Verlauf</div></div>
         ${rtHistory(runs.filter((x) => x.status !== "running"))}</div>
-      <div class="callout"><div class="ct"><div class="ch">So bleibt der Test vom Betrieb getrennt</div><div class="cb">Jeder Server wird unter einer freien Test-ID (ab 990000) mit neuen MAC-Adressen wiederhergestellt. Vor dem Start werden die Netzwerkkarten getrennt, durchgereichte PCI- und USB-Geräte, Bind-Mounts und eingelegte ISOs entfernt, CPU und RAM begrenzt und der Autostart abgeschaltet. Vorher prüft die Appliance, ob Platz und Arbeitsspeicher reichen – sonst wird der Server übersprungen. Nach dem Test wird alles gelöscht; Reste eines abgebrochenen Laufs räumt der nächste Lauf weg. Ein Plan kann die Gäste stattdessen als Testsystem stehen lassen – wahlweise an einer eigenen Bridge oder einem eigenen VLAN; dann ersetzt jeder Lauf sie durch frische Kopien.</div></div></div>`;
+      <div class="callout"><div class="ct"><div class="ch">So bleibt der Test vom Betrieb getrennt</div><div class="cb">Jeder Server wird unter einer freien Test-ID (ab 990000) mit neuen MAC-Adressen wiederhergestellt. Vor dem Start werden die Netzwerkkarten getrennt, durchgereichte PCI- und USB-Geräte, Bind-Mounts und eingelegte ISOs entfernt, CPU und RAM begrenzt und der Autostart abgeschaltet. Vorher prüft die Appliance, ob Platz und Arbeitsspeicher reichen – sonst wird der Server übersprungen. Nach dem Test wird alles gelöscht, auch ein Speicher, den die Appliance nur für den Test in Proxmox VE eingetragen hat; Reste eines abgebrochenen Laufs räumt der nächste Lauf weg. Ein Plan kann die Gäste stattdessen als Testsystem stehen lassen – wahlweise an einer eigenen Bridge oder einem eigenen VLAN; dann ersetzt jeder Lauf sie durch frische Kopien.</div></div></div>`;
     qsa("[data-add], [data-add2]", el).forEach((b) => b.onclick = () => rtPlanForm(null, draw));
     qsa("[data-edit]", el).forEach((b) => b.onclick = () => rtPlanForm(plans.find((p) => p.id === b.dataset.edit), draw));
     qsa("[data-del]", el).forEach((b) => b.onclick = async () => {
@@ -4556,7 +4556,7 @@ function rtTable(x, live) {
       <td data-l="Status">${rtPill(r.status)}${r.phase ? `<div class="t-sub">${esc(r.phase)} …</div>` : ""}</td>
       <td data-l="Sicherung vom" class="small nowrap">${fmtTime(r.backup_time, true)}</td>
       <td data-l="Dauer" class="small nowrap">${r.restore_secs ? "Restore " + fmtSecs(r.restore_secs) : ""}${r.boot_secs ? "<br>Start " + fmtSecs(r.boot_secs) : ""}</td>
-      <td data-l="Ergebnis" class="small"><div class="${r.status === "error" ? "bad" : ""}">${esc(r.info || "")}</div>${r.hostname ? `<div class="t-sub">Hostname ${esc(r.hostname)}</div>` : ""}
+      <td data-l="Ergebnis" class="small"><div class="${r.status === "error" ? "bad" : ""}">${esc(r.info || "")}${can("admin") && /braucht die Prüfung den SSH-Zugang/.test(r.info || "") ? ` <a href="/hosts?ssh=${enc(x.cluster || "")}" data-go data-close>SSH-Zugang einrichten</a>` : ""}</div>${r.hostname ? `<div class="t-sub">Hostname ${esc(r.hostname)}</div>` : ""}
         ${(r.services || []).length ? `<div class="t-sub svc-pills">Dienste: ${r.services.map((s) => `<span title="Port ${s.port} ${s.ok ? "lauscht" : "lauscht nicht"}">${pill(String(s.port), s.ok ? "green" : "rose")}</span>`).join(" ")}</div>` : ""}${r.notes ? `<div class="t-sub">Isoliert: ${esc(r.notes)}</div>` : ""}</td>
       ${live ? "" : `<td data-l="Bild">${r.screenshot ? `<a href="/api/restoretests/screenshot?run=${enc(x.id)}&file=${enc(r.screenshot)}" target="_blank" rel="noopener"><img src="/api/restoretests/screenshot?run=${enc(x.id)}&file=${enc(r.screenshot)}" alt="Screenshot ${esc(r.vmid)}" style="width:160px;border:1px solid var(--line);border-radius:var(--r)"></a>` : '<span class="muted small">—</span>'}</td>`}</tr>`).join("") || `<tr><td colspan="6" class="muted">Noch keine Server.</td></tr>`}
   </tbody></table></div>`;
@@ -4592,7 +4592,7 @@ function rtPlanForm(p, done, preset = {}) {
       { name: "time", label: "Uhrzeit", type: "time", value: p.time },
       { type: "html", wide: true, name: "sched_preview", html: `<div class="sched-preview" data-sched></div>` },
       { name: "enabled", label: "Zeitplan aktiv", type: "checkbox", value: p.enabled },
-      { type: "html", wide: true, html: `<div class="section-title">Dienste prüfen</div><div class="hint">Nach dem Start schaut die Appliance im Test-Gast nach, ob diese Dienste lauschen – je Zeile die ID und die Ports. Bei VMs über den Gast-Agenten, bei Containern über den SSH-Zugang zu den Knoten (wie die Host-Sicherung). Leer = nur Start prüfen.</div>` },
+      { type: "html", wide: true, html: `<div class="section-title">Dienste prüfen</div><div class="hint">Nach dem Start schaut die Appliance im Test-Gast nach, ob diese Dienste lauschen – je Zeile die ID und die Ports. Bei VMs über den Gast-Agenten, bei Containern über den SSH-Zugang zu den Knoten (unter Proxmox-VE-Hosts einzurichten, auch ohne Host-Sicherung). Leer = nur Start prüfen.</div>` },
       { name: "services", label: "Ports je Server", type: "textarea", value: p.services || "", wide: true, mono: true, placeholder: "100: 443, 3306\n110: 53" },
       { type: "html", wide: true, html: `<div class="section-title">Grenzen</div>` },
       { name: "max_cores", label: "Höchstens CPU-Kerne", type: "number", min: 0, value: p.max_cores, hint: "0 = wie das Original" },
@@ -5347,14 +5347,16 @@ PAGES["/hosts"] = async (el, token) => {
   if (!state.clusters.length) { el.innerHTML = head + empty("Kein Proxmox VE verbunden", "Zuerst eine Verbindung eintragen.", `<a class="btn" href="/proxmox-ve" data-go>Proxmox VE</a>`, "server"); return; }
   el.innerHTML = head + `<div class="panel"><div class="row flex"><span class="spinner"></span> Lade …</div></div>`;
   let data = null;
+  const checked = new Map(); // "cluster|node" → result of the SSH check on this page
   const draw = async () => {
     const r = await GET("/api/hostbackup");
     if (token !== pageToken) return;
     data = r;
-    el.innerHTML = head + r.clusters.map((v) => hostPanel(v, r.ssh_key)).join("");
+    el.innerHTML = head + r.clusters.map((v) => hostPanel(v, r.ssh_key, checked)).join("");
     bindCopy(el);
     const cl = (id) => data.clusters.find((v) => v.cluster === id);
     qsa("[data-hsetup]", el).forEach((b) => b.onclick = () => hostForm(cl(b.dataset.hsetup), data.ssh_key, draw));
+    qsa("[data-hssh]", el).forEach((b) => b.onclick = () => hostSSHForm(cl(b.dataset.hssh), data.ssh_key, checked, draw));
     qsa("[data-hrun]", el).forEach((b) => b.onclick = () => run(b, async () => {
       const [c, node] = b.dataset.hrun.split("|");
       await POST(`/api/hostbackup/${enc(c)}/run`, { node });
@@ -5362,9 +5364,8 @@ PAGES["/hosts"] = async (el, token) => {
     }, "Gestartet."));
     qsa("[data-hcheck]", el).forEach((b) => b.onclick = () => run(b, async () => {
       const [c, node] = b.dataset.hcheck.split("|");
-      const r2 = await POST(`/api/hostbackup/${enc(c)}/check`, { node });
-      if (r2.problems.length) toast(`${node}: ${r2.problems.join("; ")}`, "error");
-      else toast(`${node}: SSH funktioniert – ${r2.version.split(" ")[0]}`);
+      const r2 = await hostSSHCheck(c, node, checked);
+      toast(`${node}: ${r2.text}`, r2.ok ? undefined : "error");
       await draw();
     }));
     qsa("[data-hopen]", el).forEach((row) => row.onclick = (e) => {
@@ -5373,21 +5374,54 @@ PAGES["/hosts"] = async (el, token) => {
     });
   };
   try { await draw(); } catch (e) { if (token === pageToken) el.innerHTML = head + callout("red", "Nicht geladen", esc(e.message)); return; }
+  if (token !== pageToken) return;
+  // ?ssh=<name of the Proxmox VE>: a restore test leads here to set up the SSH access
+  if (p.has("ssh") && can("admin")) {
+    history.replaceState({}, "", "/hosts");
+    const v = data.clusters.find((x) => x.cluster_name === p.get("ssh")) || (data.clusters.length === 1 ? data.clusters[0] : null);
+    if (v && !v.error) hostSSHForm(v, data.ssh_key, checked, draw);
+  }
   // While a backup runs, look again every few seconds.
   every(4000, token, async () => { if (data && data.clusters.some((v) => v.nodes.some((n) => n.running))) await draw(); });
 };
 
-function hostPanel(v, key) {
+// hostSSHCheck logs in to a node and remembers the result for the page.
+async function hostSSHCheck(cluster, node, checked) {
+  let res;
+  try {
+    const r = await POST(`/api/hostbackup/${enc(cluster)}/check`, { node });
+    res = r.problems.length ? { ok: false, text: r.problems.join("; ") } : { ok: true, text: `SSH funktioniert – ${r.version.split(" ")[0]}` };
+  } catch (e) { res = { ok: false, text: e.message }; }
+  checked.set(cluster + "|" + node, res);
+  return res;
+}
+
+// hostSSHPanel: only the SSH access is set up, no host backup.
+function hostSSHPanel(v, checked) {
+  const admin = can("admin");
+  return `<div class="panel flush"><div class="panel-head"><div><div class="panel-title">${esc(v.cluster_name)}</div><div class="muted small">Nur SSH-Zugang, für die Dienstprüfung in Containern bei Restore-Tests · keine Host-Sicherung</div></div>
+      ${admin ? `<div class="actions"><button class="btn gray" type="button" data-hsetup="${esc(v.cluster)}">${icon("plus")} Host-Sicherung einrichten</button><button class="btn gray" type="button" data-hssh="${esc(v.cluster)}">${icon("cog")} SSH-Zugang</button></div>` : ""}</div>
+    <div class="table-wrap"><table class="resp"><thead><tr><th>Knoten</th><th>SSH-Adresse</th><th>SSH-Zugang</th><th></th></tr></thead><tbody>
+    ${v.nodes.map((n) => { const s = checked.get(v.cluster + "|" + n.node); return `<tr><td data-l="Knoten"><div class="t-main">${icon("server", "sm")} ${esc(n.node)}</div></td>
+      <td data-l="SSH-Adresse" class="mono small">${esc(n.addr || "keine Adresse")}</td>
+      <td data-l="SSH-Zugang">${!n.online ? pill("Knoten aus", "amber") : s ? `${pill(s.ok ? "Funktioniert" : "Fehler", s.ok ? "green" : "rose")}${s.ok ? "" : `<div class="t-sub bad">${esc(s.text)}</div>`}` : '<span class="muted small">noch nicht geprüft</span>'}</td>
+      <td class="act">${admin ? `<button class="btn gray sm" type="button" data-hcheck="${esc(v.cluster)}|${esc(n.node)}">${icon("terminal")} SSH prüfen</button>` : ""}</td></tr>`; }).join("")}
+    </tbody></table></div></div>`;
+}
+
+function hostPanel(v, key, checked) {
+  if (v.ssh_only && !v.error) return hostSSHPanel(v, checked);
   const c = v.conf, t = v.target;
   const admin = can("admin"), op = can("operator");
   const head = `<div class="panel-head"><div><div class="panel-title">${esc(v.cluster_name)}</div>
       ${v.configured || c.enabled ? `<div class="muted small">${c.enabled ? `Täglich um ${esc(c.time)} · nächste ${fmtTime(v.next, true)}` : "Ausgeschaltet"} · ${hostTarget(t)} · ${c.keep} Stände je Knoten</div>` : ""}</div>
     <div class="actions">${op && c.enabled && v.nodes.length ? `<button class="btn gray" type="button" data-hrun="${esc(v.cluster)}|">${icon("play")} Alle jetzt sichern</button>` : ""}
-      ${admin ? `<button class="btn ${v.configured ? "gray" : ""}" type="button" data-hsetup="${esc(v.cluster)}">${icon(v.configured ? "cog" : "plus")} ${v.configured ? "Einstellungen" : "Einrichten"}</button>` : ""}</div></div>`;
+      ${admin && (v.configured || c.enabled) ? `<button class="btn gray" type="button" data-hsetup="${esc(v.cluster)}">${icon("cog")} Einstellungen</button>` : ""}</div></div>`;
   if (v.error) return `<div class="panel">${head}${callout("red", "Nicht erreichbar", esc(v.error))}</div>`;
   if (!v.configured && !c.enabled) {
     return `<div class="panel">${head}${empty("Host-Sicherung noch nicht eingerichtet", `Die Appliance meldet sich dafür per SSH als root an den Knoten an und schreibt mit dem Zugang des Speichers ${t ? `„${esc(t.storage)}“` : ""} von Proxmox VE – ein vorhandener Schlüssel verschlüsselt auch diese Sicherung. Kein Kennwort verlässt den Knoten.`,
-      admin ? `<button class="btn" type="button" data-hsetup="${esc(v.cluster)}">${icon("plus")} Einrichten</button>` : "", "server")}</div>`;
+      admin ? `<div class="flex" style="justify-content:center"><button class="btn" type="button" data-hsetup="${esc(v.cluster)}">Host-Sicherung einrichten</button><button class="btn gray" type="button" data-hssh="${esc(v.cluster)}">Nur SSH-Zugang einrichten</button></div>
+        <p>Der SSH-Zugang allein reicht, damit Restore-Tests auch die Dienste in Containern prüfen.</p>` : "", "server")}</div>`;
   }
   const notes = [];
   if (t && !t.server_id) notes.push(callout("yellow", "Ziel unbekannt", `Der Speicher „${esc(t.storage)}“ zeigt auf ${esc(t.server)}, den die Appliance nicht kennt. Die Sicherung läuft trotzdem; Stände und Aufräumen gibt es hier erst, wenn der Backup-Server unter „Backup-Server“ eingetragen ist.`));
@@ -5411,6 +5445,34 @@ function hostPanel(v, key) {
     <div class="table-wrap"><table class="resp"><thead><tr><th>Knoten</th><th>Letzte Sicherung</th><th>Stände</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
+// The SSH part of both forms: the command for the nodes and their addresses.
+const hostSSHFields = (v, key) => [
+  { type: "html", name: "sshsep", wide: true, html: `<div class="section-title" style="margin-top:6px">SSH-Zugang zu den Knoten</div>
+    <div class="hint">Auf jedem Knoten einmal in der Shell ausführen (Rechenzentrum → Knoten → Shell). Der Hostschlüssel wird beim ersten Kontakt gemerkt.</div>${codeBlock(sshAddCmd(key))}` },
+  ...v.nodes.map((n) => ({ name: "addr_" + n.node, label: `SSH-Adresse von ${n.node}`, value: (v.conf.addrs || {})[n.node] || "", mono: true, wide: true, placeholder: n.detected || "Adresse oder Name", hint: n.detected ? `Leer = ${n.detected} (Adresse im Cluster)` : "" })),
+];
+const hostAddrValues = (v, vals) => Object.fromEntries(v.nodes.filter((n) => vals["addr_" + n.node]).map((n) => [n.node, vals["addr_" + n.node]]));
+
+// hostSSHForm sets up only the SSH access; an existing host backup keeps its settings.
+function hostSSHForm(v, key, checked, done) {
+  const c = v.conf;
+  formDialog({
+    title: `SSH-Zugang zu ${v.cluster_name}`, ic: "terminal", button: "Speichern und prüfen",
+    text: "Damit Restore-Tests nachsehen können, ob die Dienste in einem Container laufen. Die Appliance meldet sich dafür als root an den Knoten an. Eine Host-Sicherung wird nicht eingerichtet.",
+    fields: [...hostSSHFields(v, key), { name: "port", label: "SSH-Port", type: "number", min: 1, value: c.port || 22 }],
+    onMount: (d) => bindCopy(d),
+    submit: async (vals) => {
+      await PUT(`/api/hostbackup/${enc(v.cluster)}`, { enabled: c.enabled, storage: v.configured && !v.ssh_only ? c.storage : "", time: c.time, keep: c.keep, port: Number(vals.port) || 22, user: "root", addrs: hostAddrValues(v, vals) });
+      const nodes = v.nodes.filter((n) => n.online);
+      const res = await Promise.all(nodes.map((n) => hostSSHCheck(v.cluster, n.node, checked)));
+      await done();
+      const bad = nodes.map((n, i) => [n.node, res[i]]).filter(([, r]) => !r.ok);
+      if (bad.length) throw new Error(`Gespeichert, aber die Prüfung schlägt fehl. ${bad.map(([n, r]) => `${n}: ${r.text}`).join(" · ")} – den Befehl unten dort ausführen und noch einmal prüfen.`);
+      toast(nodes.length ? "SSH-Zugang funktioniert." : "Gespeichert.");
+    },
+  });
+}
+
 function hostForm(v, key, done) {
   const c = v.conf;
   const storages = v.storages.filter((s) => !s.disabled || s.storage === c.storage);
@@ -5418,22 +5480,18 @@ function hostForm(v, key, done) {
     title: `Host-Sicherung für ${v.cluster_name}`, ic: "server", grid: "cols-3",
     text: "Jede Nacht meldet sich die Appliance per SSH als root an jedem Knoten an und ruft dort proxmox-backup-client auf – mit dem Zugang, den Proxmox VE für den gewählten Speicher hat.",
     fields: [
-      { name: "enabled", label: "Host-Sicherung einschalten", type: "checkbox", value: v.configured ? c.enabled : true, wide: true },
+      { name: "enabled", label: "Host-Sicherung einschalten", type: "checkbox", value: v.configured && !v.ssh_only ? c.enabled : true, wide: true },
       { name: "storage", label: "Ziel (Speicher in Proxmox VE)", type: "select", value: c.storage, wide: true,
         options: storages.length ? storages.map((s) => [s.storage, `${s.storage} – ${s.server_name || s.server} / ${s.datastore}${s.ns ? " / " + s.ns : ""}${s.encrypted ? " · verschlüsselt" : ""}`]) : [["", "kein Backup-Server-Speicher in Proxmox VE"]],
         hint: "Am besten derselbe Speicher wie für die Gäste: dann gehen die Host-Sicherungen mit auf die Wechselplatten." },
       { name: "time", label: "Täglich um", value: c.time, mono: true, placeholder: "02:30" },
       { name: "keep", label: "Stände je Knoten", type: "number", min: 1, value: c.keep, hint: "Ältere löscht die Appliance." },
       { name: "port", label: "SSH-Port", type: "number", min: 1, value: c.port || 22, hint: "Als root – nur root liest /etc/pve/priv." },
-      { type: "html", name: "sshsep", wide: true, html: `<div class="section-title" style="margin-top:6px">SSH-Zugang zu den Knoten</div>
-        <div class="hint">Auf jedem Knoten einmal in der Shell ausführen (Rechenzentrum → Knoten → Shell). Der Hostschlüssel wird beim ersten Kontakt gemerkt.</div>${codeBlock(sshAddCmd(key))}` },
-      ...v.nodes.map((n) => ({ name: "addr_" + n.node, label: `SSH-Adresse von ${n.node}`, value: (c.addrs || {})[n.node] || "", mono: true, wide: true, placeholder: n.detected || "Adresse oder Name", hint: n.detected ? `Leer = ${n.detected} (Adresse im Cluster)` : "" })),
+      ...hostSSHFields(v, key),
     ],
     onMount: (d) => bindCopy(d),
     submit: async (vals) => {
-      const addrs = {};
-      for (const n of v.nodes) if (vals["addr_" + n.node]) addrs[n.node] = vals["addr_" + n.node];
-      await PUT(`/api/hostbackup/${enc(v.cluster)}`, { enabled: !!vals.enabled, storage: vals.storage, time: vals.time, keep: Number(vals.keep) || 0, port: Number(vals.port) || 22, user: "root", addrs });
+      await PUT(`/api/hostbackup/${enc(v.cluster)}`, { enabled: !!vals.enabled, storage: vals.storage, time: vals.time, keep: Number(vals.keep) || 0, port: Number(vals.port) || 22, user: "root", addrs: hostAddrValues(v, vals) });
       toast(vals.enabled && !c.enabled ? "Eingeschaltet – die erste Sicherung läuft gleich." : "Gespeichert.");
       done();
     },

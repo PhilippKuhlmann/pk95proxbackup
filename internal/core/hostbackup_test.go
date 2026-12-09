@@ -134,6 +134,31 @@ func TestHostBackupSettings(t *testing.T) {
 	}
 }
 
+// Only the SSH access, for the service checks of the restore tests: no storage, no backup.
+func TestHostSSHOnly(t *testing.T) {
+	c := newCore(t)
+	if errs, err := c.SetHostBackup(t.Context(), "cluster", core.HostBackupConf{Time: "02:30", Keep: 30, Port: 2222}); err != nil || errs != nil {
+		t.Fatal(errs, err)
+	}
+	v := hostView(t, c)
+	if !v.SSHOnly || !v.Configured || v.Conf.Enabled || v.Next != 0 || v.Conf.Port != 2222 {
+		t.Fatalf("view: %+v", v)
+	}
+	if err := c.StartHostBackup("cluster", "pve1"); err == nil {
+		t.Error("a backup started without a storage")
+	}
+	if res, err := c.CheckHostAccess(t.Context(), "cluster", "pve1"); err != nil || len(res.Problems) != 0 {
+		t.Errorf("check: %+v %v", res, err)
+	}
+	// choosing a storage later makes it a host backup
+	if errs, err := c.SetHostBackup(t.Context(), "cluster", core.HostBackupConf{Enabled: true, Storage: "pbs-appliance", Time: "02:30", Keep: 30}); err != nil || errs != nil {
+		t.Fatal(errs, err)
+	}
+	if v := hostView(t, c); v.SSHOnly || !v.Conf.Enabled {
+		t.Fatalf("view with backup: %+v", v)
+	}
+}
+
 // The daily run starts once per day (also late, after the appliance was off) and a failed
 // node is tried again after an hour, three times at most.
 func TestHostBackupSchedule(t *testing.T) {
@@ -194,7 +219,7 @@ func TestHostBackupScript(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
-	for _, sc := range []string{s, core.HostCheckScriptForTest("pbs-1")} {
+	for _, sc := range []string{s, core.HostCheckScriptForTest("pbs-1"), core.HostCheckScriptForTest("")} {
 		if out, err := exec.Command("bash", "-n", "-c", sc).CombinedOutput(); err != nil {
 			t.Fatalf("bash -n: %v\n%s", err, out)
 		}

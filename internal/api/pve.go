@@ -240,7 +240,10 @@ func (s *Server) connectStore(ctx context.Context, clusterID, srvID, store, name
 		}
 		created = true
 	}
-	if err := s.registerPBSStorage(ctx, pve, cl, pbs, srv, store, name, ns, key.Key, nodes); err != nil {
+	unlock := s.C.LockStorages()
+	err = s.registerPBSStorage(ctx, pve, cl, pbs, srv, store, name, ns, key.Key, nodes)
+	unlock()
+	if err != nil {
 		if created {
 			_ = s.C.DeleteEncKey(key.Fingerprint)
 		}
@@ -350,6 +353,7 @@ func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.
 			return fmt.Errorf("in %s gibt es schon einen Speicher „%s“", cl.Name, name)
 		}
 	}
+	s.C.ForgetTestStorage(cl.ID, name) // an earlier one of that name is gone, this one stays
 	user := core.ApplianceStorageUser
 	if err := pbs.EnsureUser(ctx, user, "PK95 ProxBackup: Zugang für Proxmox VE"); err != nil {
 		return fmt.Errorf("Benutzer auf dem Backup-Server anlegen: %w", err)
@@ -428,7 +432,12 @@ func waitForRights(ctx context.Context, own *prox.PBS, server, store string) err
 // from its own store (any storage reads unencrypted backups).
 // A context marked with noStorageCreate may only use existing storages (see storageCtx).
 func (s *Server) ensurePVEStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, keyFP, node string) (string, error) {
-	return s.ensureStorage(ctx, pve, cl, srv, store, keyFP, node, ctx.Value(noStorageCreate{}) == nil)
+	defer s.C.LockStorages()()
+	name, err := s.ensureStorage(ctx, pve, cl, srv, store, keyFP, node, ctx.Value(noStorageCreate{}) == nil)
+	if err == nil && !core.ForRestoreTest(ctx) {
+		s.C.KeepTestStorage(cl, name, "Inzwischen wird er für eine Wiederherstellung genutzt.")
+	}
+	return name, err
 }
 
 type noStorageCreate struct{}
@@ -515,6 +524,11 @@ func (s *Server) ensureStorage(ctx context.Context, pve *prox.PVE, cl core.PVECl
 	if err := s.registerPBSStorage(ctx, pve, cl, pbs, srv, store, name, "", key.Key, nodes); err != nil {
 		return "", err
 	}
+	if core.ForRestoreTest(ctx) {
+		s.C.AddTestStorage(core.TestStorage{Cluster: cl.ID, PBS: srv.ID, Storage: name, Store: store,
+			Token: core.ApplianceStorageUser + "!" + storageTokenName(cl.ID, name), Key: key.Fingerprint})
+		return name, nil
+	}
 	body := "Damit Proxmox VE aus " + srv.Name + " / " + store + " wiederherstellen kann, ist der Datastore jetzt als Speicher „" + name + "“ eingetragen."
 	if limited {
 		body += " Nur auf " + node + ", wie die übrigen Speicher dieses Datastores auf ihre Knoten beschränkt sind."
@@ -559,7 +573,9 @@ func (s *Server) directStorage(ctx context.Context, rot core.Rotation, store str
 	if err != nil {
 		return "", err
 	}
+	defer s.C.LockStorages()()
 	if name, err := s.ensureStorage(ctx, pve, cl, srv, store, "", "", false); err == nil {
+		s.C.KeepTestStorage(cl, name, "Der Wechselplatten-Satz „"+rot.Name+"“ nutzt ihn.")
 		return name, nil
 	} else if !errors.As(err, new(errStorageNeedsAdmin)) {
 		return "", err

@@ -94,7 +94,8 @@ type Core struct {
 	// SelfUUID returns the SMBIOS UUID of this VM (for USB passthrough).
 	SelfUUID func() string
 	// EnsureStorage returns (and if needed adds) the PVE storage of a datastore that can read
-	// backups encrypted with the key keyFP (empty: not encrypted). Set by the API.
+	// backups encrypted with the key keyFP (empty: not encrypted). Set by the API. One added
+	// for a restore test (ForRestoreTest) is removed after the run, see rtstorage.go.
 	EnsureStorage func(ctx context.Context, pve *prox.PVE, cl PVECluster, srv PBSServer, store, keyFP, node string) (string, error)
 	// ReportHTML renders the restore test report; images returns the picture of a result
 	// as content type and data (set by the API).
@@ -141,6 +142,7 @@ type Core struct {
 	localPBS    localPBSRuntime
 	hostBackup  hostBackupRuntime
 	diskRestore diskRestoreRuntime
+	rtStorage   rtStorageRuntime
 	space       spaceRuntime
 	jobRuns     jobRunsRuntime
 	upcoming    upcomingRuntime

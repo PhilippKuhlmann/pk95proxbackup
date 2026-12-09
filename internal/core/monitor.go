@@ -297,6 +297,7 @@ func (c *Core) Run(ctx context.Context) {
 		}
 		c.checkArchivesUnplugged(ctx, time.Now())
 		if !hold {
+			c.scheduleTestStorages(ctx)
 			c.scheduleRestoreTests(time.Now())
 		}
 		c.scheduleDiskHealth(time.Now())

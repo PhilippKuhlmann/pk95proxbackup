@@ -412,7 +412,7 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 				mu.Unlock()
 			} else {
 				for _, st := range storages {
-					if st.Type != "pbs" {
+					if st.Type != "pbs" || c.isTestStorage(cl.ID, st.Storage) { // gone after the restore test
 						continue
 					}
 					target := st.Server + " / " + st.Datastore

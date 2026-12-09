@@ -301,7 +301,9 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
   einbinden, ohne etwas zu löschen – danach wiederherstellen und automatisch per Restore-Test prüfen.
 - **Restore-Tests nach Zeitplan:** wöchentlich (auch alle 2–4 Wochen) oder monatlich – am ersten bis vierten oder
   letzten Wochentag bzw. an einem Datum (auch Monatsletzter), jeden Monat oder alle 2, 3, 4, 6 oder 12 Monate ab einem
-  Startmonat. Der Dialog zeigt den Plan in Klartext und die nächsten Termine.
+  Startmonat. Der Dialog zeigt den Plan in Klartext und die nächsten Termine. Fehlt in Proxmox VE ein Speicher für den
+  Datastore, trägt die Appliance ihn für den Lauf ein und entfernt ihn danach samt seinem Zugang auf dem Backup-Server –
+  außer er wird inzwischen anders genutzt. Vorhandene Speicher und die Sicherungen bleiben unberührt.
 - **Datastore vergrößern:** Läuft ein Backup-Server als VM in einem verbundenen Proxmox VE (oder die Appliance
   selbst), vergrößert ein Klick beim Datastore die virtuelle Platte in Proxmox VE und danach Partition und Dateisystem
   (ext4, xfs) auf dem Backup-Server – im laufenden Betrieb. Braucht den SSH-Zugang zum Backup-Server und das Recht
@@ -381,7 +383,8 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
   `host/<knoten>` neben den Gästen und wandert mit auf zweiten Server und Wechselplatten. Unter Sichern →
   Proxmox-VE-Hosts: Stände je Knoten, Dateien durchsuchen und laden (nur Administratoren), Befehle zum Zurückholen
   und eine Anleitung zum Neuaufbau. Schlägt eine Sicherung fehl, versucht es die Appliance stündlich bis zu dreimal
-  und meldet sich dann.
+  und meldet sich dann. Ohne Host-Sicherung lässt sich dort auch nur der SSH-Zugang einrichten: Er reicht, damit
+  Restore-Tests die Dienste in Containern prüfen.
 - **Notfallhandbuch** (Verwaltung → Notfallhandbuch): ein druckbares Dokument für den Tag, an dem alles weg ist –
   Ansprechpartner, Reihenfolge beim Wiederherstellen und wo was liegt (eigene Angaben), was bei welchem Ausfall zu tun
   ist (Gast kaputt, Knoten weg, Appliance weg, alles weg), Adressen und Fingerabdrücke der Backup-Server, Datastores,

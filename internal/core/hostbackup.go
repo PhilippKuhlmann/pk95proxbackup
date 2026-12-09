@@ -102,6 +102,7 @@ type HostBackupView struct {
 	ClusterName string         `json:"cluster_name"`
 	Conf        HostBackupConf `json:"conf"`
 	Configured  bool           `json:"configured"`
+	SSHOnly     bool           `json:"ssh_only"` // only the SSH access is set up (for the service checks), no backup
 	Storages    []HostStorage  `json:"storages"`
 	Target      *HostStorage   `json:"target,omitempty"`
 	Nodes       []HostNodeView `json:"nodes"`
@@ -298,6 +299,7 @@ func (c *Core) hostBackupView(ctx context.Context, cl PVECluster) HostBackupView
 	if conf.Enabled {
 		v.Next = nextDaily(conf.Time, time.Now())
 	}
+	v.SSHOnly = configured && conf.Storage == ""
 	pve := c.PVEClient(cl)
 	addrs, online, names, err := hostAddrs(ctx, pve, cl)
 	if err != nil {
@@ -625,7 +627,8 @@ type HostCheck struct {
 	Problems []string `json:"problems"`
 }
 
-// CheckHostAccess logs in to a node and checks what the backup needs.
+// CheckHostAccess logs in to a node and checks what the backup needs (without a storage only
+// the access is set up: then just the login and Proxmox VE).
 func (c *Core) CheckHostAccess(ctx context.Context, cluster, node string) (HostCheck, error) {
 	res := HostCheck{Problems: []string{}}
 	cl, err := c.Cluster(cluster)
@@ -685,9 +688,10 @@ func hostCheckScript(storage string) string {
 	return strings.NewReplacer("@STORE@", hostexec.ShellQuote(storage)).Replace(hostCheckMarker + `
 STORE=@STORE@
 pveversion 2>/dev/null | head -n1
-command -v proxmox-backup-client >/dev/null 2>&1 || echo "PK95-MISS: proxmox-backup-client ist nicht installiert"
 [ -d /etc/pve/nodes ] || echo "PK95-MISS: /etc/pve ist nicht eingehängt (pve-cluster läuft nicht)"
-if [ -n "$STORE" ] && [ ! -r "/etc/pve/priv/storage/$STORE.pw" ]; then echo "PK95-MISS: Kennwort des Speichers $STORE fehlt (/etc/pve/priv/storage/$STORE.pw)"; fi
+[ -n "$STORE" ] || exit 0
+command -v proxmox-backup-client >/dev/null 2>&1 || echo "PK95-MISS: proxmox-backup-client ist nicht installiert"
+if [ ! -r "/etc/pve/priv/storage/$STORE.pw" ]; then echo "PK95-MISS: Kennwort des Speichers $STORE fehlt (/etc/pve/priv/storage/$STORE.pw)"; fi
 df -Pk /tmp | awk 'NR==2 && $4 < 262144 {print "PK95-MISS: weniger als 256 MiB frei in /tmp"}'
 exit 0
 `)

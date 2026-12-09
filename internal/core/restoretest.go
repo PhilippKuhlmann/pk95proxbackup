@@ -445,13 +445,14 @@ func (c *Core) runRestoreTest(ctx context.Context, plan RestoreTestPlan, run *Re
 			break
 		}
 		// Encrypted backups need a storage with their key; each key is looked up once.
-		storage, err := c.storageForKey(ctx, storages, pve, cl, srv, plan.Store, s.Fingerprint, plan.Node)
+		storage, err := c.storageForKey(RestoreTestContext(ctx), storages, pve, cl, srv, plan.Store, s.Fingerprint, plan.Node)
 		if err != nil {
 			c.rtUpdate(run, func() { run.Results[i].Status, run.Results[i].Info = "error", err.Error() })
 			continue
 		}
 		c.testOne(ctx, plan, pve, pbs, storage, bridges, s, run, i)
 	}
+	c.RemoveTestStorages(ctx, true)
 	c.finishRun(plan, cl, run, ctx.Err() != nil)
 	c.SyncTestExcludes(context.WithoutCancel(ctx))
 }

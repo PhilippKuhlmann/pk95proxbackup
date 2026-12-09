@@ -3,6 +3,7 @@ package prox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -557,6 +558,20 @@ func (p *PBS) NewToken(ctx context.Context, userid, name, comment string) (strin
 		return "", "", err
 	}
 	return out.TokenID, out.Value, nil
+}
+
+// DeleteToken removes an API token (user@realm!name); one that is gone already is fine.
+func (p *PBS) DeleteToken(ctx context.Context, tokenID string) error {
+	user, name, ok := strings.Cut(tokenID, "!")
+	if !ok || name == "" {
+		return fmt.Errorf("kein API-Token: %q", tokenID)
+	}
+	err := p.Do(ctx, http.MethodDelete, "/access/users/"+url.PathEscape(user)+"/token/"+url.PathEscape(name), nil, nil)
+	var ae *APIError
+	if errors.As(err, &ae) && (ae.Status == http.StatusNotFound || strings.Contains(ae.Message, "does not exist")) {
+		return nil
+	}
+	return err
 }
 
 // SetACL grants a role on a path (and everything below it) to an auth id.
