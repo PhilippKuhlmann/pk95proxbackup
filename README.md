@@ -458,6 +458,11 @@ unveränderlich (`chattr +i`), damit PBS bei fehlender Freigabe nicht ins System
   Passwort und 6-stelligem Code; jeder Code gilt nur einmal. Dazu gibt es zehn einmalige Wiederherstellungscodes für
   den Fall, dass das Telefon fehlt. Sind Telefon und Codes weg, schaltet root auf der Konsole der VM sie ab:
   `pk95proxbackup -totp-off admin`.
+- **Passkeys:** unter Einstellungen → Konto hinzufügen (mit Passwort), danach reicht an der Anmeldung „Mit Passkey
+  anmelden“ – mit Fingerabdruck, Gesicht, Geräte-PIN oder Sicherheitsschlüssel, ohne Passwort und ohne Code. Das Passwort
+  bleibt als zweiter Weg. Browser erlauben Passkeys nur über einen **Hostnamen mit gültigem Zertifikat** (z. B. hinter
+  einem Reverse Proxy), nicht über die IP-Adresse; ein Passkey gilt nur für die Adresse, unter der er angelegt wurde.
+  Gerät verloren: den Passkey unter Konto entfernen, für andere Konten ein Administrator unter Einstellungen → Konten.
 - **Schlüssel der Sicherungen** liegen in der Datenbank der Appliance und in Proxmox VE
   (`/etc/pve/priv/storage/<speicher>.enc`). Ohne Schlüssel sind verschlüsselte Sicherungen verloren: den
   Papierschlüssel getrennt von den Platten aufbewahren. Löschen in der Appliance geht nur mit Passwort und nur,

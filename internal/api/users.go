@@ -32,12 +32,15 @@ var routeRole = map[string]string{
 	// the guided replacement of a pool disk hands out shell commands
 	"GET /api/health/replace": "admin",
 	// own account
-	"POST /api/account/password":      "viewer",
-	"POST /api/account/totp/setup":    "viewer",
-	"POST /api/account/totp/enable":   "viewer",
-	"POST /api/account/totp/disable":  "viewer",
-	"POST /api/account/totp/recovery": "viewer",
-	"POST /api/restoretests/schedule": "viewer", // only computes dates
+	"POST /api/account/password":        "viewer",
+	"POST /api/account/totp/setup":      "viewer",
+	"POST /api/account/totp/enable":     "viewer",
+	"POST /api/account/totp/disable":    "viewer",
+	"POST /api/account/totp/recovery":   "viewer",
+	"POST /api/account/passkeys/start":  "viewer",
+	"POST /api/account/passkeys":        "viewer",
+	"DELETE /api/account/passkeys/{id}": "viewer",
+	"POST /api/restoretests/schedule":   "viewer", // only computes dates
 	// day-to-day work
 	"POST /api/health/check":                      "operator",
 	"POST /api/pbs/{id}/health":                   "operator",
@@ -188,6 +191,7 @@ var actionNames = map[string]string{
 	"PUT /api/settings": "Benachrichtigungen geändert", "POST /api/settings/test": "Testnachricht", "PUT /api/settings/access": "Zugriff geändert",
 	"POST /api/account/password": "Eigenes Passwort geändert", "POST /api/account/totp/enable": "Zwei-Faktor eingeschaltet",
 	"POST /api/account/totp/disable": "Zwei-Faktor ausgeschaltet", "POST /api/account/totp/recovery": "Neue Wiederherstellungscodes",
+	"POST /api/account/passkeys/start": "Passkey angefordert", "POST /api/account/passkeys": "Passkey hinzugefügt", "DELETE /api/account/passkeys/{id}": "Passkey entfernt",
 	"PUT /api/update": "Aktualisierung eingestellt", "POST /api/update/install": "Aktualisierung installiert", "PUT /api/update/auto": "Automatische Aktualisierung eingestellt", "PUT /api/settings/channels": "Benachrichtigungen je Kanal eingestellt", "POST /api/pbs/{id}/datastores/{store}/grow": "Datastore vergrößert",
 	"POST /api/pbs/{id}/packages": "Paketlisten aktualisiert", "POST /api/pbs/{id}/upgrade": "Systemupdates gestartet", "POST /api/pbs/{id}/reboot": "Backup-Server neu gestartet", "POST /api/anomalies/{id}/ack": "Auffällige Sicherung als geprüft markiert",
 	"PUT /api/pbs/{id}/autoupdate": "Automatische Updates eingestellt", "POST /api/pbs/{id}/ssh": "SSH-Zugang eingerichtet",
@@ -223,6 +227,7 @@ var actionNames = map[string]string{
 	"POST /api/archives": "Archiv-Platte angelegt", "DELETE /api/archives/{id}": "Archiv-Platte entfernt", "POST /api/archives/import": "Fremde Platte eingelesen",
 	"POST /api/users": "Konto angelegt", "PUT /api/users/{id}": "Konto geändert", "DELETE /api/users/{id}": "Konto gelöscht",
 	"POST /api/users/{id}/password": "Passwort eines Kontos gesetzt", "POST /api/users/{id}/totp-reset": "Zwei-Faktor eines Kontos zurückgesetzt",
+	"DELETE /api/users/{id}/passkeys": "Passkeys eines Kontos entfernt",
 }
 
 var pathValueNames = []string{"id", "store", "job", "storage", "key", "action", "name", "ep", "cluster"}
@@ -252,6 +257,7 @@ var usernameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{1,63}$`)
 type userView struct {
 	store.User
 	TOTP      bool `json:"totp"`
+	Passkeys  int  `json:"passkeys"`
 	Me        bool `json:"me"`
 	MustSetUp bool `json:"must_set_up"`
 }
@@ -266,7 +272,12 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	out := []userView{}
 	for _, u := range users {
 		t := loadTOTP(s.C.St, u.ID).Enabled
-		out = append(out, userView{User: u, TOTP: t, Me: u.ID == me.ID, MustSetUp: u.TOTPRequired && !t})
+		pk, err := s.C.St.Passkeys(u.ID)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		out = append(out, userView{User: u, TOTP: t, Passkeys: len(pk), Me: u.ID == me.ID, MustSetUp: u.TOTPRequired && !t})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out, "roles": roleNames})
 }

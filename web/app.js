@@ -928,7 +928,7 @@ async function render() {
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.version = s.version; state.user = s.user || null; state.role = s.role || "admin"; state.totpRequired = !!s.totp_required;
+      state.setup = s.setup; state.version = s.version; state.passkeys = !!s.passkeys; state.user = s.user || null; state.role = s.role || "admin"; state.totpRequired = !!s.totp_required;
     } catch (e) {
       app.innerHTML = `<div class="sheet-page"><div class="sheet"><div class="sheet-body">${esc(e.message)}</div></div></div>`;
       return;
@@ -986,12 +986,58 @@ function sheet(kopf, body, foot) {
     <div class="sheet-body"><h1 class="sheet-brand"><img src="/logo.svg" alt=""><span>PK95 ProxBackup</span></h1>${body}</div>
     ${foot ? `<div class="sheet-foot">${foot}</div>` : ""}</div></div>`;
 }
+
+// ---------- passkeys (WebAuthn) ----------
+// Browsers offer passkeys only on a host name with a valid certificate (or localhost).
+const byIP = () => /^[\d.]+$|^\[/.test(location.hostname);
+const passkeysWork = () => !!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials) && !byIP();
+const fromB64url = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const toB64 = (buf) => btoa(Array.from(new Uint8Array(buf || []), (c) => String.fromCharCode(c)).join(""));
+// passkeyError words what the browser reports; errors of the appliance pass unchanged.
+function passkeyError(err) {
+  if (!(err instanceof DOMException)) return err;
+  if (/certificate/i.test(err.message)) return new Error("Der Browser lässt Passkeys hier nicht zu, weil er dem Zertifikat der Appliance nicht vertraut.");
+  return new Error({
+    NotAllowedError: "Abgebrochen oder Zeit abgelaufen.",
+    AbortError: "Abgebrochen oder Zeit abgelaufen.",
+    InvalidStateError: "Auf diesem Gerät oder in diesem Passwort-Manager gibt es schon einen Passkey für dieses Konto.",
+    SecurityError: "Unter dieser Adresse lässt der Browser keine Passkeys zu.",
+    NotSupportedError: "Dieses Gerät unterstützt keinen passenden Passkey.",
+    ConstraintError: "Dieses Gerät kann den Passkey nicht mit Fingerabdruck, Gesicht oder PIN schützen.",
+  }[err.name] || `Passkey nicht möglich: ${err.message}`);
+}
+async function passkeyLogin() {
+  const o = await POST("/api/login/passkey/start");
+  let c;
+  try { c = await navigator.credentials.get({ publicKey: { challenge: fromB64url(o.challenge), rpId: o.rp_id, userVerification: "required", timeout: 120000 } }); }
+  catch (err) { throw passkeyError(err); }
+  return POST("/api/login/passkey", { id: c.id, client_data: toB64(c.response.clientDataJSON), auth_data: toB64(c.response.authenticatorData),
+    signature: toB64(c.response.signature), user_handle: toB64(c.response.userHandle) });
+}
+async function passkeyCreate(v) {
+  const o = await POST("/api/account/passkeys/start", v);
+  let c;
+  try {
+    c = await navigator.credentials.create({ publicKey: {
+      challenge: fromB64url(o.challenge), rp: { id: o.rp_id, name: o.rp_name },
+      user: { id: fromB64url(o.user_id), name: o.username, displayName: o.username },
+      pubKeyCredParams: o.algs.map((alg) => ({ type: "public-key", alg })),
+      excludeCredentials: o.exclude.map((id) => ({ type: "public-key", id: fromB64url(id) })),
+      authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
+      attestation: "none", timeout: 120000 } });
+  } catch (err) { throw passkeyError(err); }
+  const key = c.response.getPublicKey && c.response.getPublicKey();
+  if (!key) throw new Error("Dieser Browser ist für Passkeys zu alt. Bitte aktualisieren.");
+  await POST("/api/account/passkeys", { name: v.name, client_data: toB64(c.response.clientDataJSON), auth_data: toB64(c.response.getAuthenticatorData()), public_key: toB64(key) });
+}
+
 function loginPage() {
   app.innerHTML = sheet("Anmeldung", `<form novalidate>
       <div class="form-error" hidden></div>
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
-      <button class="btn block" type="submit">Anmelden</button></form>`, "Backup-Appliance für Proxmox VE und Proxmox Backup Server.");
+      <button class="btn block" type="submit">Anmelden</button>
+      ${state.passkeys && passkeysWork() ? `<button class="btn gray block" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button>` : ""}</form>`, "Backup-Appliance für Proxmox VE und Proxmox Backup Server.");
   qs("[data-theme-icon]").onclick = setTheme;
   const form = qs("form");
   qs("input", form).focus();
@@ -1002,6 +1048,13 @@ function loginPage() {
       if (r.totp) return totpStep(r.ticket);
       loggedIn(r);
     } catch (err) { showErrors(form, err); }
+  };
+  const pk = qs("[data-passkey]", form);
+  if (pk) pk.onclick = async () => {
+    pk.disabled = true;
+    try { showErrors(form, null); loggedIn(await passkeyLogin()); }
+    catch (err) { showErrors(form, err); }
+    finally { pk.disabled = false; }
   };
 }
 function loggedIn(r) {
@@ -6415,7 +6468,8 @@ async function localPBSRemoveDialog(done) {
 SET_PAGES.konto = async (box) => {
   const [sys, tf] = await Promise.all([GET("/api/system"), GET("/api/account/totp")]);
   if (tf.enabled && state.totpRequired) { state.totpRequired = false; app.innerHTML = ""; return render(); }
-  box.innerHTML = `<div class="settings-narrow">${state.totpRequired ? callout("yellow", "Zwei-Faktor-Anmeldung einrichten", "Für dein Konto ist die Anmeldung mit Code aus einer Authenticator-App vorgeschrieben. Bitte jetzt einrichten – danach stehen dir alle Seiten offen.") : ""}<div class="panel" data-totp></div><div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div><span class="muted small">Angemeldet als <b>${esc(sys.user)}</b></span></div>
+  const pk = state.totpRequired ? null : await GET("/api/account/passkeys");
+  box.innerHTML = `<div class="settings-narrow">${state.totpRequired ? callout("yellow", "Zwei-Faktor-Anmeldung einrichten", "Für dein Konto ist die Anmeldung mit Code aus einer Authenticator-App vorgeschrieben. Bitte jetzt einrichten – danach stehen dir alle Seiten offen.") : ""}${pk ? `<div class="panel" data-passkeys></div>` : ""}<div class="panel" data-totp></div><div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div><span class="muted small">Angemeldet als <b>${esc(sys.user)}</b></span></div>
     <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
       ${field({ name: "current", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password", wide: true })}
       ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen. Andere Sitzungen werden danach abgemeldet.", autocomplete: "new-password", wide: true })}
@@ -6423,6 +6477,7 @@ SET_PAGES.konto = async (box) => {
   const pf = qs("[data-pw]", box);
   pf.onsubmit = async (e) => { e.preventDefault(); try { showErrors(pf, null); await POST("/api/account/password", formValues(pf)); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); } catch (err) { showErrors(pf, err); } };
   totpPanel(qs("[data-totp]", box), tf, () => SET_PAGES.konto(box));
+  if (pk) passkeyPanel(qs("[data-passkeys]", box), pk, () => SET_PAGES.konto(box));
 };
 
 // ---------- Verschlüsselung der Sicherungen ----------
@@ -6634,11 +6689,12 @@ SET_PAGES.konten = async (box) => {
     <div class="table-wrap"><table class="resp"><thead><tr><th>Konto</th><th>Rolle</th><th>Zwei-Faktor</th><th>Zuletzt angemeldet</th><th></th></tr></thead><tbody>
     ${r.users.map((u) => `<tr><td data-l="Konto"><div class="t-main">${esc(u.username)} ${u.me ? pill("du", "blue") : ""}</div><div class="t-sub">angelegt ${esc(fmtTime(u.created, true))}</div></td>
       <td data-l="Rolle">${esc(ROLE_NAMES[u.role] || u.role)}</td>
-      <td data-l="Zwei-Faktor">${u.totp ? pill("an", "green", true) : u.must_set_up ? pill("vorgeschrieben, nicht eingerichtet", "amber") : pill("aus")}${u.totp_required && u.totp ? `<div class="t-sub">vorgeschrieben</div>` : ""}</td>
+      <td data-l="Zwei-Faktor">${u.totp ? pill("an", "green", true) : u.must_set_up ? pill("vorgeschrieben, nicht eingerichtet", "amber") : pill("aus")}${u.totp_required && u.totp ? `<div class="t-sub">vorgeschrieben</div>` : ""}${u.passkeys ? `<div class="t-sub">${u.passkeys === 1 ? "1 Passkey" : u.passkeys + " Passkeys"}</div>` : ""}</td>
       <td data-l="Zuletzt angemeldet" class="small">${u.last_login ? esc(fmtAgo(u.last_login)) : '<span class="muted">nie</span>'}</td>
       <td class="act"><div class="row-actions"><button class="ib" type="button" title="Rolle und Zwei-Faktor" aria-label="${esc(u.username)} bearbeiten" data-uedit="${u.id}">${icon("pencil")}</button>
         ${u.me ? "" : `<button class="ib" type="button" title="Neues Passwort setzen" aria-label="Passwort von ${esc(u.username)} setzen" data-upw="${u.id}">${icon("key")}</button>
         ${u.totp ? `<button class="ib" type="button" title="Zwei-Faktor zurücksetzen (Telefon verloren)" aria-label="Zwei-Faktor von ${esc(u.username)} zurücksetzen" data-utotp="${u.id}">${icon("shield")}</button>` : ""}
+        ${u.passkeys ? `<button class="ib" type="button" title="Passkeys entfernen (Gerät verloren)" aria-label="Passkeys von ${esc(u.username)} entfernen" data-upk="${u.id}">${icon("lock")}</button>` : ""}
         <button class="ib red" type="button" title="Konto löschen" aria-label="${esc(u.username)} löschen" data-udel="${u.id}">${icon("trash")}</button>`}</div></td></tr>`).join("")}
     </tbody></table></div></div>
     <div class="panel"><div class="panel-head"><div class="panel-title">Was die Rollen dürfen</div></div>
@@ -6660,7 +6716,7 @@ SET_PAGES.konten = async (box) => {
   });
   qsa("[data-upw]", box).forEach((b) => b.onclick = () => {
     const u = byId(b.dataset.upw);
-    formDialog({ title: `Neues Passwort für ${u.username}`, ic: "key", cls: "", button: "Setzen", text: "Alle Sitzungen des Kontos werden beendet.",
+    formDialog({ title: `Neues Passwort für ${u.username}`, ic: "key", cls: "", button: "Setzen", text: "Alle Sitzungen des Kontos werden beendet." + (u.passkeys ? " Passkeys des Kontos gelten weiter." : ""),
       fields: [{ name: "password", label: "Neues Passwort", type: "password", autocomplete: "new-password", wide: true, hint: "Mindestens 10 Zeichen." }],
       submit: async (v) => { await POST(`/api/users/${u.id}/password`, v); toast("Passwort gesetzt."); reload(); } });
   });
@@ -6669,6 +6725,11 @@ SET_PAGES.konten = async (box) => {
     if (await confirmDialog({ title: `Zwei-Faktor von ${u.username} zurücksetzen?`, tone: "red", ic: "shield", button: "Zurücksetzen",
       text: u.totp_required ? "Bei der nächsten Anmeldung richtet der Benutzer sie neu ein." : "Danach reicht für dieses Konto wieder das Passwort." }))
       run(b, async () => { await POST(`/api/users/${u.id}/totp-reset`); reload(); }, "Zurückgesetzt.");
+  });
+  qsa("[data-upk]", box).forEach((b) => b.onclick = async () => {
+    const u = byId(b.dataset.upk);
+    if (await confirmDialog({ title: `Passkeys von ${u.username} entfernen?`, text: "Alle Passkeys des Kontos werden ungültig und seine Sitzungen beendet. Die Anmeldung mit Passwort bleibt.", button: "Entfernen" }))
+      run(b, async () => { await DEL(`/api/users/${u.id}/passkeys`); reload(); }, "Entfernt.");
   });
   qsa("[data-udel]", box).forEach((b) => b.onclick = async () => {
     const u = byId(b.dataset.udel);
@@ -6693,6 +6754,36 @@ SET_PAGES.protokoll = async (box) => {
   };
   await draw("");
 };
+
+// passkeyPanel lists the passkeys of the account; new ones need the password.
+function passkeyPanel(el, r, reload) {
+  const list = r.passkeys, works = passkeysWork();
+  const why = byIP()
+    ? `Passkeys gehören zu einem Hostnamen, über die IP-Adresse bietet der Browser sie nicht an. ${r.address ? `Bitte die Appliance über <a href="${esc(r.address)}/einstellungen/konto">${esc(r.address)}</a> öffnen.` : "Bitte die Appliance über einen Namen mit gültigem Zertifikat öffnen, z.&nbsp;B. hinter einem Reverse Proxy."}`
+    : !window.isSecureContext ? "Passkeys brauchen HTTPS." : "Dieser Browser unterstützt keine Passkeys.";
+  el.innerHTML = `<div class="panel-head"><div class="panel-title">Passkeys</div>${works ? `<button class="btn sm" type="button" data-pkadd>${icon("plus")} Passkey hinzufügen</button>` : ""}</div>
+    <p class="panel-intro">Anmelden mit Fingerabdruck, Gesicht, Geräte-PIN oder Sicherheitsschlüssel – ohne Passwort und ohne Code. Das Passwort bleibt als zweiter Weg.</p>
+    ${works ? "" : callout("blue", "Hier nicht möglich", why)}
+    ${list.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Passkey</th><th>Für die Adresse</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>
+    ${list.map((p) => `<tr><td data-l="Passkey"><div class="t-main">${esc(p.name)}</div><div class="t-sub">angelegt ${esc(fmtTime(p.created, true))}</div></td>
+      <td data-l="Für die Adresse"><span class="mono small">${esc(p.origin.replace(/^https:\/\//, ""))}</span></td>
+      <td data-l="Zuletzt benutzt" class="small">${p.last_used ? esc(fmtAgo(p.last_used)) : '<span class="muted">nie</span>'}</td>
+      <td class="act"><div class="row-actions"><button class="ib red" type="button" title="Entfernen" aria-label="Passkey ${esc(p.name)} entfernen" data-pkdel="${p.id}">${icon("trash")}</button></div></td></tr>`).join("")}
+    </tbody></table></div>` : works ? `<p class="muted small">Noch kein Passkey eingerichtet.</p>` : ""}`;
+  const add = qs("[data-pkadd]", el);
+  if (add) add.onclick = () => formDialog({
+    title: "Passkey hinzufügen", ic: "key", button: "Weiter", cls: "",
+    text: `Danach fragt der Browser, wo der Passkey gespeichert wird. Er gilt nur für ${esc(location.host)}.`,
+    fields: [{ name: "name", label: "Name", placeholder: "z. B. MacBook", wide: true, hint: "Damit du ihn später wiedererkennst." },
+      { name: "password", label: "Passwort", type: "password", autocomplete: "current-password", wide: true }],
+    submit: async (v) => { await passkeyCreate(v); toast("Passkey hinzugefügt."); reload(); },
+  });
+  qsa("[data-pkdel]", el).forEach((b) => b.onclick = async () => {
+    const p = list.find((x) => String(x.id) === b.dataset.pkdel);
+    if (await confirmDialog({ title: `Passkey ${p.name} entfernen?`, text: "Damit ist keine Anmeldung mehr möglich. Den Eintrag auf dem Gerät oder im Passwort-Manager bitte dort löschen.", button: "Entfernen" }))
+      run(b, async () => { await DEL(`/api/account/passkeys/${p.id}`); reload(); }, "Entfernt.");
+  });
+}
 
 // totpPanel shows the state of the two-factor sign-in and its actions.
 function totpPanel(el, tf, reload) {

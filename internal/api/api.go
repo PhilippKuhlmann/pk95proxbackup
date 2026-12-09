@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"pk95proxbackup/internal/core"
+	"pk95proxbackup/internal/passkey"
 	"pk95proxbackup/internal/store"
 )
 
@@ -39,11 +40,15 @@ type Server struct {
 	granted  map[string]bool           // read access given to PVE storages (see readAccess)
 	tickets  map[string]*loginTicket   // password checked, TOTP code still missing
 	confirms map[string]*confirmTicket // password given again (to delete backups)
+	spent    map[string]time.Time      // passkey challenges already used
+
+	challenges *passkey.Challenger
 }
 
 // New builds the handler.
 func New(c *core.Core, web fs.FS, secure bool) *Server {
-	s := &Server{C: c, Web: web, Secure: secure, mux: http.NewServeMux(), fails: map[string][]time.Time{}, granted: map[string]bool{}, tickets: map[string]*loginTicket{}, confirms: map[string]*confirmTicket{}}
+	s := &Server{C: c, Web: web, Secure: secure, mux: http.NewServeMux(), fails: map[string][]time.Time{}, granted: map[string]bool{}, tickets: map[string]*loginTicket{}, confirms: map[string]*confirmTicket{},
+		spent: map[string]time.Time{}, challenges: passkey.NewChallenger()}
 	s.routes()
 	c.EnsureStorage = s.ensurePVEStorage
 	c.MonthlyHTML = func(rep core.MonthlyReport) []byte { return s.renderMonthly(rep, false) }
@@ -87,6 +92,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/session", s.getSession)
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("POST /api/login/totp", s.loginTOTP)
+	m.HandleFunc("POST /api/login/passkey/start", s.startPasskeyLogin)
+	m.HandleFunc("POST /api/login/passkey", s.loginPasskey)
 	m.HandleFunc("POST /api/logout", s.logout)
 	m.HandleFunc("POST /api/setup", s.setup)
 	m.HandleFunc("POST /api/setup/restore", s.setupRestore)
@@ -100,6 +107,7 @@ func (s *Server) routes() {
 	a("DELETE /api/users/{id}", s.deleteUser)
 	a("POST /api/users/{id}/password", s.setUserPassword)
 	a("POST /api/users/{id}/totp-reset", s.resetUserTOTP)
+	a("DELETE /api/users/{id}/passkeys", s.resetUserPasskeys)
 	a("GET /api/audit", s.listAudit)
 
 	a("GET /api/overview", s.overview)
@@ -128,6 +136,10 @@ func (s *Server) routes() {
 	a("POST /api/account/totp/enable", s.enableTOTP)
 	a("POST /api/account/totp/disable", s.disableTOTP)
 	a("POST /api/account/totp/recovery", s.newRecoveryCodes)
+	a("GET /api/account/passkeys", s.listPasskeys)
+	a("POST /api/account/passkeys/start", s.startPasskey)
+	a("POST /api/account/passkeys", s.addPasskey)
+	a("DELETE /api/account/passkeys/{id}", s.deletePasskey)
 	a("GET /api/health", s.listHealth)
 	a("POST /api/health/check", s.checkHealth)
 	a("DELETE /api/health", s.forgetHealth)
@@ -416,7 +428,8 @@ func (s *Server) setupCode() string {
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	n, _ := s.C.St.UserCount()
-	resp := map[string]any{"setup": n == 0, "version": s.C.Version}
+	has, _ := s.C.St.HasPasskeys("")
+	resp := map[string]any{"setup": n == 0, "version": s.C.Version, "passkeys": has}
 	if c, err := r.Cookie(cookieName); err == nil {
 		if u, err := s.C.St.SessionUser(c.Value); err == nil {
 			resp["user"], resp["role"], resp["totp_required"] = u.Username, u.Role, s.mustSetUpTOTP(u)

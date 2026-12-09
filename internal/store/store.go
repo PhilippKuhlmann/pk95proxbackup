@@ -70,6 +70,19 @@ CREATE TABLE audit (
 	status INTEGER NOT NULL
 );
 CREATE INDEX audit_ts ON audit (ts);`,
+	// 4: passkeys (WebAuthn).
+	`CREATE TABLE passkeys (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id       INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	credential_id TEXT    NOT NULL UNIQUE,
+	name          TEXT    NOT NULL,
+	origin        TEXT    NOT NULL,
+	public_key    BLOB    NOT NULL,
+	sign_count    INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL,
+	last_used     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX passkeys_user ON passkeys (user_id);`,
 }
 
 // ErrNotFound is returned when an object does not exist.
@@ -305,9 +318,12 @@ func (s *Store) SetUserRole(id int64, role string, totpRequired bool) error {
 	return err
 }
 
-// DeleteUser removes an account (its sessions go with it).
+// DeleteUser removes an account (its sessions and passkeys go with it).
 func (s *Store) DeleteUser(id int64) error {
 	if _, err := s.db.Exec("DELETE FROM sessions WHERE user_id = ?", id); err != nil {
+		return err
+	}
+	if err := s.DeletePasskeys(id); err != nil {
 		return err
 	}
 	_, err := s.db.Exec("DELETE FROM users WHERE id = ?", id)
