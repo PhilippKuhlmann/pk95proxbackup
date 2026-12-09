@@ -817,7 +817,7 @@ func portsText(ports []int, ok bool) string {
 var (
 	rtKeepQemu = map[string]bool{"acpi": true, "agent": true, "arch": true, "balloon": true, "bios": true, "boot": true,
 		"bootdisk": true, "cores": true, "cpu": true, "cpulimit": true, "cpuunits": true, "description": true, "freeze": true,
-		"hotplug": true, "keyboard": true, "kvm": true, "localtime": true, "machine": true, "memory": true, "meta": true,
+		"hotplug": true, "keyboard": true, "kvm": true, "localtime": true, "machine": true, "memory": true,
 		"migrate_downtime": true, "migrate_speed": true, "name": true, "numa": true, "onboot": true, "ostype": true,
 		"reboot": true, "scsihw": true, "shares": true, "smbios1": true, "smp": true, "sockets": true,
 		"spice_enhancements": true, "startdate": true, "tablet": true, "tags": true, "tdf": true, "vcpus": true, "vga": true,
@@ -826,8 +826,9 @@ var (
 	rtKeepLXC = map[string]bool{"arch": true, "cmode": true, "console": true, "cores": true, "cpulimit": true, "cpuunits": true,
 		"description": true, "features": true, "hostname": true, "memory": true, "nameserver": true, "onboot": true,
 		"ostype": true, "searchdomain": true, "swap": true, "tags": true, "timezone": true, "tty": true, "unprivileged": true}
-	// rtMeta are read-only entries of a config, never sent back.
-	rtMeta = map[string]bool{"digest": true, "lock": true, "parent": true, "pending": true, "runningmachine": true, "runningcpu": true}
+	// rtMeta are read-only entries of a config, never sent back or deleted (meta: creation time
+	// and identity; containers have it since pve-container 6.1.25).
+	rtMeta = map[string]bool{"digest": true, "lock": true, "meta": true, "parent": true, "pending": true, "runningmachine": true, "runningcpu": true}
 	// rtVolRe is a volume of a storage; group 1 is the guest that owns it.
 	rtVolRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*:(?:\d+/)?(?:vm|base|subvol|basevol)-(\d+)-`)
 )

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"pk95proxbackup/internal/prox"
@@ -43,6 +44,18 @@ type job struct {
 	state  string
 }
 
+// ACLDelay is how long a new grant takes to work (nanoseconds): a real Backup Server keeps
+// users and rights in memory for up to 5 seconds.
+var ACLDelay atomic.Int64
+
+// mayUse reports whether the rights of authID on a datastore work already.
+func mayUse(store, authID string) bool {
+	aclMu.Lock()
+	defer aclMu.Unlock()
+	k := "/datastore/" + store + "|" + authID
+	return len(acls[k]) > 0 && time.Since(aclAt[k]) >= time.Duration(ACLDelay.Load())
+}
+
 // PBSNoUserAdmin makes the simulated servers refuse to create users (a login without the
 // right to manage users).
 var PBSNoUserAdmin bool
@@ -50,7 +63,8 @@ var PBSNoUserAdmin bool
 var (
 	aclMu  sync.Mutex
 	acls   = map[string][]string{}
-	aclNoP = map[string]bool{} // path|authID|role granted without propagate
+	aclNoP = map[string]bool{}      // path|authID|role granted without propagate
+	aclAt  = map[string]time.Time{} // path|authID: first role granted
 )
 
 // ACLRoles returns the roles the simulated servers granted on path to authID.
@@ -515,6 +529,15 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			uptime = int64(time.Since(p.bootAt).Seconds()) + 1
 		}
 		data(w, map[string]any{"current-kernel": map[string]string{"release": p.apt.kernel + "-pve"}, "cpu": 0.07, "uptime": uptime, "memory": map[string]int64{"total": 8 * gib, "used": 3 * gib}, "root": map[string]int64{"total": p.root, "used": 9 * gib}})
+	case path == "/admin/datastore" && m == "GET":
+		id, _, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Authorization"), "PBSAPIToken="), ":")
+		out := []map[string]string{}
+		for _, s := range p.stores {
+			if mayUse(s.cfg.Name, id) {
+				out = append(out, map[string]string{"store": s.cfg.Name})
+			}
+		}
+		data(w, out)
 	case path == "/config/datastore" && m == "GET":
 		out := []prox.DatastoreConfig{}
 		for _, s := range p.stores {
@@ -1171,7 +1194,15 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			data(w, nil)
 			return
 		}
-		data(w, map[string]string{"tokenid": seg[2] + "!" + seg[4], "value": "00000000-demo-secret"})
+		id := seg[2] + "!" + seg[4]
+		aclMu.Lock()
+		for k := range aclAt {
+			if strings.HasSuffix(k, "|"+id) {
+				delete(aclAt, k)
+			}
+		}
+		aclMu.Unlock()
+		data(w, map[string]string{"tokenid": id, "value": "00000000-demo-secret"})
 	case path == "/access/acl" && m == "GET":
 		aclMu.Lock()
 		out := []prox.ACL{}
@@ -1198,6 +1229,9 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			if !slices.Contains(acls[k], f.Get("role")) {
 				acls[k] = append(acls[k], f.Get("role"))
+			}
+			if aclAt[k].IsZero() {
+				aclAt[k] = time.Now()
 			}
 			aclNoP[k+"|"+f.Get("role")] = f.Get("propagate") == "0"
 		}

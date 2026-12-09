@@ -41,6 +41,7 @@ Die Oberfläche ist deutsch, ein einziges Programm ohne weitere Abhängigkeiten.
 - **amd64**. Auf arm64 läuft die Appliance nur ohne eigenen Backup-Server (Proxmox Backup Server gibt es nur für amd64).
 - Im Netz erreichbar: die Appliance braucht Port 8006 der Proxmox-VE-Knoten und Port 8007 der Backup-Server,
   Proxmox VE braucht Port 8007 des Backup-Servers. Die Oberfläche läuft auf Port 443 (80 leitet um).
+  Die vollständige Liste für die eigene Einrichtung zeigt **Verbindungen → Netzwerk & Ports**.
 
 ## Installation
 
@@ -226,9 +227,9 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
 
 - **Kein Einrichtungscode erschienen:** In der VM `/var/log/pk95-install.log` ansehen. Meist fehlte der Internetzugang
   (DNS, Proxy) – danach `bash /root/pk95-appliance.sh` erneut ausführen.
-- **Proxmox VE oder Backup-Server „offline“:** Erreichbarkeit von Port 8006 bzw. 8007 prüfen. Hat der Server ein
-  neues Zertifikat bekommen, bricht die Verbindung absichtlich ab (Fingerabdruck): unter Verbindungen den Server
-  bearbeiten, den Fingerabdruck mit „Abrufen“ neu holen und mit dem auf dem Server vergleichen.
+- **Proxmox VE oder Backup-Server „offline“:** Unter Verbindungen → Netzwerk & Ports „Verbindungen prüfen“. Hat der
+  Server ein neues Zertifikat bekommen, bricht die Verbindung absichtlich ab (Fingerabdruck): unter Verbindungen den
+  Server bearbeiten, den Fingerabdruck mit „Abrufen“ neu holen und mit dem auf dem Server vergleichen.
 - **Fehlende Rechte:** Die Seite Proxmox VE zeigt fehlende Rechte des Tokens mit dem Befehl, der sie nachträgt.
 
 ## Funktionen im Detail
@@ -439,6 +440,11 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
   USB-Datastores selbst ein und danach wieder aus.
 - Verschlüsselte Sicherungen brauchen zum Wiederherstellen den Schlüssel des alten Systems: unter Einstellungen →
   Verschlüsselung importieren (Datei, Papierschlüssel oder `/etc/pve/priv/storage/<speicher>.enc` des alten Clusters).
+- **Netzwerk & Ports:** Wer mit wem spricht, auf welchem Port und in welche Richtung – aus der eigenen Einrichtung
+  (Proxmox VE, Backup-Server, Speicher, Kopierjobs, Freigaben, S3, Mail, Updates), als CSV für die Firewall. „Verbindungen
+  prüfen“ probiert sie von dem Rechner aus, der sie aufbaut: von der Appliance direkt, von Proxmox VE über den Zustand
+  der Speicher, von anderen Backup-Servern mit SSH-Zugang. Was von dort nicht geht (Browser, DNS, Zeit), steht als
+  „Nicht prüfbar“ da.
 
 ## NFS und SMB
 

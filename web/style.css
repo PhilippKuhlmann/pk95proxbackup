@@ -1010,3 +1010,20 @@ input.otp-input::placeholder { letter-spacing: 0.3em; }
 /* Notfallhandbuch: what changed since the print */
 .hb-diff { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; }
 .hb-diff li { margin: 2px 0; overflow-wrap: anywhere; }
+
+/* network: the same column widths in every group, so the ports line up down the page */
+.net-by { margin: 12px 12px 0; }
+.net-group .panel-title { display: flex; align-items: center; gap: 8px; }
+.net-addrs { overflow-wrap: anywhere; }
+.net-peer { display: flex; gap: 10px; min-width: 0; }
+.net-peer .t-sub { overflow-wrap: anywhere; }
+.net-dir { color: var(--accent-ink); font-weight: 600; }
+.net-port { font-weight: 600; white-space: nowrap; }
+@media (min-width: 900px) {
+  table.net { table-layout: fixed; }
+  table.net td { vertical-align: top; }
+  table.net th:nth-child(1) { width: 36%; }
+  table.net th:nth-child(2) { width: 130px; }
+  table.net.checked th:nth-child(1) { width: 30%; }
+  table.net.checked th:nth-child(4) { width: 28%; }
+}

@@ -570,6 +570,7 @@ const NAV = [
   { head: "Verbindungen" },
   { path: "/proxmox-ve", label: "Proxmox VE", icon: "cpu" },
   { path: "/backup-server", label: "Backup-Server", icon: "box" },
+  { path: "/netzwerk", label: "Netzwerk & Ports", icon: "globe", admin: true },
   { head: "Überwachung" },
   { path: "/festplatten", label: "Festplatten", icon: "heart" },
   { path: "/aufgaben", label: "Aufgaben", icon: "list" },
@@ -5466,6 +5467,74 @@ async function hostDetail(el, token, clusterID, node) {
   };
   drawRight();
 }
+
+// ---------- Netzwerk & Ports ----------
+// Who talks to whom: grouped by the side that opens the connection or by the side that must let
+// it in, depending on which firewall is being set up.
+const NET_KIND = { user: "user", appliance: "archive", pve: "cpu", pbs: "box", nas: "folder", internet: "globe" };
+const NET_STATUS = { ok: ["Erreichbar", "green"], fail: ["Keine Verbindung", "red"], unknown: ["Nicht prüfbar", ""] };
+
+function netCSV(flows) {
+  // A leading = + - @ would be a formula for a spreadsheet.
+  const cell = (v) => `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
+  const rows = [["Von", "Adressen (von)", "Nach", "Adressen (nach)", "Protokoll", "Port", "Wofür", "Nötig", "Prüfung", "Hinweis"],
+    ...flows.map((f) => [f.from, f.from_addrs.join(", "), f.to, f.to_addrs.join(", "), f.proto, f.port, f.use, f.optional ? "nur bei Bedarf" : "ja", f.status ? NET_STATUS[f.status][0] : "", f.note || ""])];
+  return "\ufeff" + rows.map((r) => r.map(cell).join(";")).join("\r\n") + "\r\n";
+}
+
+PAGES["/netzwerk"] = async (el, token) => {
+  const head = pageHead("Netzwerk & Ports", "Wer mit wem spricht, auf welchem Port und in welche Richtung – aus der aktuellen Einrichtung. Freizugeben ist nur der Aufbau der Verbindung; Antworten gehören dazu.",
+    `<button class="btn gray" type="button" data-csv disabled>${icon("download")} Als CSV</button><button class="btn" type="button" data-check disabled>${icon("check")} Verbindungen prüfen</button>`);
+  el.innerHTML = head + `<div data-net><div class="panel"><div class="row flex"><span class="spinner"></span> Lade …</div></div></div>`;
+  const box = qs("[data-net]", el);
+  let by = "from", data = await GET("/api/network");
+  if (token !== pageToken) return;
+
+  const draw = () => {
+    const other = by === "from" ? "to" : "from", checked = data.flows.some((f) => f.status);
+    const groups = new Map();
+    for (const f of data.flows) {
+      const k = f[by + "_kind"] + "|" + f[by];
+      if (!groups.has(k)) groups.set(k, { name: f[by], kind: f[by + "_kind"], addrs: new Set(), flows: [] });
+      const g = groups.get(k);
+      f[by + "_addrs"].forEach((a) => g.addrs.add(a));
+      g.flows.push(f);
+    }
+    const failed = data.flows.filter((f) => f.status === "fail"), need = failed.filter((f) => !f.optional);
+    const open = data.flows.filter((f) => f.status === "ok").length, unknown = data.flows.filter((f) => f.status === "unknown").length;
+    const rest = `${open} erreichbar, ${unknown} von hier nicht prüfbar.`;
+    const result = !checked ? "" : need.length
+      ? callout("red", need.length === 1 ? "Eine nötige Verbindung kommt nicht zustande" : `${need.length} nötige Verbindungen kommen nicht zustande`, need.map((f) => `<b>${esc(f.from)} → ${esc(f.to)}</b>, ${esc(f.proto)} ${esc(f.port)}: ${esc(f.note)}`).join("<br>") + `<br>${rest}`)
+      : callout("green", "Alle prüfbaren nötigen Verbindungen stehen", rest + (failed.length ? ` ${failed.length} nur bei Bedarf nötige ${failed.length === 1 ? "ist" : "sind"} nicht erreichbar.` : ""));
+    box.innerHTML = (data.problems.length ? callout("yellow", "Liste unvollständig", `Nicht erreichbar, deshalb fehlen deren weitere Verbindungen:<br>${data.problems.map(esc).join("<br>")}`) : "") + result +
+      `<div class="seg net-by" role="group" aria-label="Gruppieren">${[["from", "Ausgehend: wer verbindet sich"], ["to", "Eingehend: wer wird erreicht"]].map(([k, l]) => `<button type="button" data-by="${k}" aria-pressed="${k === by}">${l}</button>`).join("")}</div>` +
+      [...groups.values()].map((g) => `<section class="panel flush net-group"><div class="panel-head"><div class="panel-title">${icon(NET_KIND[g.kind])} ${esc(g.name)}</div><div class="t-sub mono net-addrs">${[...g.addrs].map(esc).join(", ")}</div></div>
+        <div class="table-wrap"><table class="resp net${checked ? " checked" : ""}"><thead><tr><th>${by === "from" ? "Verbindet sich zu" : "Wird erreicht von"}</th><th>Port</th><th>Wofür</th>${checked ? "<th>Prüfung</th>" : ""}</tr></thead><tbody>
+        ${g.flows.map((f) => `<tr>
+          <td data-l="${by === "from" ? "Zu" : "Von"}"><div class="net-peer"><span class="net-dir" aria-hidden="true">${by === "from" ? "→" : "←"}</span><div><div class="t-main">${esc(f[other])}</div><div class="t-sub mono">${f[other + "_addrs"].map(esc).join("<br>")}</div></div></div></td>
+          <td data-l="Port"><span class="mono net-port">${esc(f.proto)} ${esc(f.port)}</span></td>
+          <td data-l="Wofür"><div>${esc(f.use)}${f.optional ? ` <span class="tag">nur bei Bedarf</span>` : ""}</div></td>
+          ${checked ? `<td data-l="Prüfung"><div>${pill(NET_STATUS[f.status][0], f.status === "fail" && f.optional ? "yellow" : NET_STATUS[f.status][1])}${f.note ? `<div class="t-sub">${esc(f.note)}</div>` : ""}</div></td>` : ""}</tr>`).join("")}
+        </tbody></table></div></section>`).join("");
+    qsa("[data-by]", box).forEach((b) => b.onclick = () => { by = b.dataset.by; draw(); qs(`[data-by="${by}"]`, box).focus(); });
+  };
+  const csv = qs("[data-csv]", el), check = qs("[data-check]", el);
+  csv.disabled = check.disabled = false;
+  csv.onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([netCSV(data.flows)], { type: "text/csv;charset=utf-8" }));
+    a.download = "pk95-proxbackup-ports.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  check.onclick = () => run(check, async () => {
+    const r = await POST("/api/network/check");
+    if (token !== pageToken) return;
+    data = r;
+    draw();
+  });
+  draw();
+};
 
 // ---------- Notfallhandbuch ----------
 // One printable document for the day everything is gone. The appliance compares what was

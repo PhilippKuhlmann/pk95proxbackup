@@ -384,10 +384,42 @@ func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.
 	if port == 0 {
 		port = 8007
 	}
+	if err := waitForRights(ctx, prox.NewPBS(srv.Host, port, srv.Fingerprint, tokenID, secret), srv.Name, store); err != nil {
+		return err
+	}
 	if err := pve.AddPBSStorage(ctx, name, srv.Address(), port, store, tokenID, secret, srv.Fingerprint, ns, encKey, nodes); err != nil {
 		return fmt.Errorf("Speicher in Proxmox VE eintragen: %w", err)
 	}
 	return nil
+}
+
+// rightsTimeout is longer than the Backup Server keeps rights in memory.
+var rightsTimeout = 12 * time.Second
+
+// waitForRights waits until a new token sees its datastore. The Backup Server keeps users and
+// rights in memory for up to 5 seconds, and before 4.2.6 a new grant did not refresh them;
+// Proxmox VE asks only once and would refuse the storage ("Cannot find datastore").
+func waitForRights(ctx context.Context, own *prox.PBS, server, store string) error {
+	ctx, cancel := context.WithTimeout(ctx, rightsTimeout)
+	defer cancel()
+	var last error
+	for {
+		sees, err := own.SeesDatastore(ctx, store)
+		if sees {
+			return nil
+		}
+		if err == nil || ctx.Err() == nil {
+			last = err
+		}
+		select {
+		case <-ctx.Done():
+			if last != nil {
+				return fmt.Errorf("Neuen Zugang für Proxmox VE auf %s prüfen: %w", server, last)
+			}
+			return fmt.Errorf("%s zeigt dem neuen Zugang für Proxmox VE den Datastore %s nicht – bitte auf dem Backup-Server prüfen, ob es ihn noch gibt und ob der Benutzer %s dort Rechte hat", server, store, core.ApplianceStorageUser)
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
 }
 
 // ensurePVEStorage returns the storage of a cluster for a datastore and adds one when there

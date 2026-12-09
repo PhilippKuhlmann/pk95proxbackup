@@ -67,6 +67,7 @@ var routeRole = map[string]string{
 	"GET /api/enckeys/{key}/paper":              "admin",
 	"GET /api/selfbackup/download":              "admin",
 	"GET /api/localpbs/removal":                 "admin",
+	"GET /api/network":                          "admin",
 	"GET /api/handbook":                         "admin",
 	"GET /api/handbook/document":                "admin",
 	"GET /api/settings":                         "admin",
@@ -187,7 +188,7 @@ func (s *Server) auth(pattern string, next http.HandlerFunc) http.Handler {
 
 // actionNames word the routes for the audit log.
 var actionNames = map[string]string{
-	"POST /api/login": "Anmeldung", "POST /api/logout": "Abmeldung",
+	"POST /api/login": "Anmeldung", "POST /api/logout": "Abmeldung", "POST /api/network/check": "Netzwerkverbindungen geprüft",
 	"PUT /api/settings": "Benachrichtigungen geändert", "POST /api/settings/test": "Testnachricht", "PUT /api/settings/access": "Zugriff geändert",
 	"POST /api/account/password": "Eigenes Passwort geändert", "POST /api/account/totp/enable": "Zwei-Faktor eingeschaltet",
 	"POST /api/account/totp/disable": "Zwei-Faktor ausgeschaltet", "POST /api/account/totp/recovery": "Neue Wiederherstellungscodes",

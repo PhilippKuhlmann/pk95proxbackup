@@ -12,6 +12,18 @@ import (
 	"pk95proxbackup/internal/prox"
 )
 
+// grantStore gives a token rights on a datastore: Proxmox VE refuses a storage without them.
+func grantStore(t *testing.T, c *core.Core, store, token string) {
+	t.Helper()
+	pbs, _, err := c.PBS("local")
+	if err == nil {
+		err = pbs.SetACL(context.Background(), "/datastore/"+store, "DatastorePowerUser", token)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // directSet replaces the demo's copy set by a set whose disks Proxmox VE backs up onto directly:
 // usb-a (plugged in) and usb-b (away), each with its storage in Proxmox VE.
 func directSet(t *testing.T, c *core.Core) core.Rotation {
@@ -23,6 +35,7 @@ func directSet(t *testing.T, c *core.Core) core.Rotation {
 		t.Fatal(err)
 	}
 	for _, s := range []string{"usb-a", "usb-b"} {
+		grantStore(t, c, s, "pk95-pve@pbs!t")
 		if err := pve.AddPBSStorage(ctx, "pk95-"+s, "10.0.0.1", 8007, s, "pk95-pve@pbs!t", "secret", "", "", "", nil); err != nil {
 			t.Fatal(err)
 		}
@@ -226,6 +239,7 @@ func TestDirectUSBSwitchHandsOver(t *testing.T) {
 		}
 	}
 	pve, _, _ := c.PVE("cluster")
+	grantStore(t, c, "usb-a", "pk95-pve@pbs!usb")
 	if err := pve.AddPBSStorage(ctx, "pk95-usb-a", "10.0.0.1", 8007, "usb-a", "pk95-pve@pbs!usb", "secret", "", "", "", nil); err != nil {
 		t.Fatal(err)
 	}

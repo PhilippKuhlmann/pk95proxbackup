@@ -494,6 +494,13 @@ func Setup(c *core.Core) (func(), error) {
 		}
 		return office
 	}
+	// Port checks: everything answers but SSH on the office server, which is not set up.
+	c.NetDial = func(ctx context.Context, addr string) error {
+		if strings.HasSuffix(addr, "127.0.0.1:22") {
+			return fmt.Errorf("dial tcp %s: connect: connection refused", addr)
+		}
+		return ctx.Err()
+	}
 	c.SelfUUID = func() string { return "6b0f6f6e-3c55-4e2b-9d0e-3a7c95b0f120" }
 
 	host := func(s *httptest.Server) (string, int) {

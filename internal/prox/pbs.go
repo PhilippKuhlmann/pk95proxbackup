@@ -75,6 +75,23 @@ func (p *PBS) Datastores(ctx context.Context) ([]DatastoreConfig, error) {
 	return out, err
 }
 
+// SeesDatastore reports whether this login may use a datastore (/admin/datastore lists only
+// those; Proxmox VE looks there before it accepts a storage).
+func (p *PBS) SeesDatastore(ctx context.Context, store string) (bool, error) {
+	var out []struct {
+		Store string `json:"store"`
+	}
+	if err := p.Do(ctx, http.MethodGet, "/admin/datastore", nil, &out); err != nil {
+		return false, err
+	}
+	for _, d := range out {
+		if d.Store == store {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // DatastoreUsage is an entry of /status/datastore-usage.
 type DatastoreUsage struct {
 	Store       string `json:"store"`

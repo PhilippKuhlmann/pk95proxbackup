@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +27,7 @@ func backupConfig(archive, kind string, id int) map[string]string {
 	}
 	mac := "BC:24:11:00:" + strconv.Itoa(10+id%80) + ":01"
 	if kind == "lxc" {
-		return map[string]string{"hostname": name, "cores": "2", "memory": "1024", "onboot": "1",
+		return map[string]string{"hostname": name, "cores": "2", "memory": "1024", "onboot": "1", "meta": "ctime=1764000000",
 			"rootfs": "local-lvm:vm-" + strconv.Itoa(id) + "-disk-0,size=8G",
 			"mp0":    "/srv/daten,mp=/daten", "net0": "name=eth0,bridge=vmbr0,hwaddr=" + mac + ",ip=192.168.10.53/24,type=veth"}
 	}
@@ -103,7 +104,12 @@ func (p *PVE) guestOp(w http.ResponseWriter, m string, seg []string, f url.Value
 		if p.realUSB(w, f) {
 			return
 		}
-		for _, d := range strings.Split(f.Get("delete"), ",") {
+		del := strings.Split(f.Get("delete"), ",")
+		if slices.Contains(del, "meta") {
+			apiErr(w, 500, "unable to delete read-only option: 'meta'")
+			return
+		}
+		for _, d := range del {
 			delete(cfg, d)
 		}
 		for k := range f {

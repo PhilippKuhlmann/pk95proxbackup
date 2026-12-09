@@ -155,6 +155,8 @@ func (s *Server) routes() {
 	a("PUT /api/handbook", s.putHandbook)
 	a("POST /api/handbook/printed", s.handbookPrinted)
 	a("GET /api/handbook/document", s.handbookDocument)
+	a("GET /api/network", s.getNetwork)
+	a("POST /api/network/check", s.checkNetwork)
 	a("GET /api/hostbackup", s.getHostBackups)
 	a("PUT /api/hostbackup/{cluster}", s.putHostBackup)
 	a("POST /api/hostbackup/{cluster}/run", s.runHostBackup)

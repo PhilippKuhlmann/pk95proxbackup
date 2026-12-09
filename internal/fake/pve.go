@@ -435,6 +435,10 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if strings.HasPrefix(f.Get("username"), "pk95-pve@pbs!") && !mayUse(f.Get("datastore"), f.Get("username")) {
+			apiErr(w, 500, "create storage failed: "+f.Get("storage")+": Cannot find datastore '"+f.Get("datastore")+"', check permissions and existence!")
+			return
+		}
 		port := atoi(f.Get("port"))
 		keyFP := ""
 		if k := f.Get("encryption-key"); k != "" {

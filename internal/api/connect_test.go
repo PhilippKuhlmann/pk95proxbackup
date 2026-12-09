@@ -3,8 +3,11 @@ package api_test
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"pk95proxbackup/internal/api"
 	"pk95proxbackup/internal/core"
+	"pk95proxbackup/internal/fake"
 )
 
 func storageOf(t *testing.T, cl *client, name string) map[string]any {
@@ -157,5 +160,23 @@ func TestRestoreOnOtherNode(t *testing.T) {
 		"type": "vm", "bid": "250", "time": when, "vmid": 4251, "storage": "local-lvm"}, true)
 	if code != 200 || storageOf(t, cl, "pk95-backup-3") != nil {
 		t.Fatalf("restore on pve1: %d %v", code, out)
+	}
+}
+
+// A Backup Server lets new rights work only after some seconds; Proxmox VE is asked to add the
+// storage when they do.
+func TestConnectWaitsForRights(t *testing.T) {
+	cl := login(t)
+	defer fake.ACLDelay.Store(0)
+	fake.ACLDelay.Store(int64(1200 * time.Millisecond))
+	code, out := cl.do("POST", "/api/pve/cluster/storages", map[string]string{"pbs": "local", "store": "nas-backup", "name": "spaet"}, true)
+	if code != 200 || storageOf(t, cl, "spaet") == nil {
+		t.Fatalf("rights work late: %d %v", code, out)
+	}
+	defer api.SetRightsTimeoutForTest(700 * time.Millisecond)()
+	fake.ACLDelay.Store(int64(time.Hour))
+	code, out = cl.do("POST", "/api/pve/cluster/storages", map[string]string{"pbs": "local", "store": "nas-backup", "name": "nie"}, true)
+	if msg, _ := out["error"].(string); code == 200 || !strings.Contains(msg, "zeigt dem neuen Zugang") || storageOf(t, cl, "nie") != nil {
+		t.Fatalf("rights never work: %d %v", code, out)
 	}
 }

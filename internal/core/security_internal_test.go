@@ -57,8 +57,9 @@ func TestIsolateAllowlist(t *testing.T) {
 	delete(ct, "lxc")
 	ct["mp0"] = "/srv/daten,mp=/daten"
 	ct["dev0"] = "/dev/ttyUSB0"
+	ct["meta"] = "ctime=1764000000" // read-only: Proxmox VE refuses to delete it
 	p, _, err = isolate(ct, "lxc", "110", 990002, RestoreTestPlan{}, nil)
-	if err != nil || !strings.Contains(p["delete"].(string), "mp0") || !strings.Contains(p["delete"].(string), "dev0") {
+	if err != nil || !strings.Contains(p["delete"].(string), "mp0") || !strings.Contains(p["delete"].(string), "dev0") || strings.Contains(p["delete"].(string), "meta") {
 		t.Fatalf("lxc: %v %v", p, err)
 	}
 }
