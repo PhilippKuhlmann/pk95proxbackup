@@ -1364,26 +1364,38 @@ const SEV = { info: ["Info", "blue"], warning: ["Warnung", "amber"], critical: [
 
 const STATUS = { ok: ["Erfolgreich", "green"], warning: ["Warnung", "amber"], error: ["Fehler", "rose"] };
 
-// eventRow renders an event; with details (guests, facts, log) they open on click.
-function eventRow(ev, compact) {
-  const d = ev.details;
-  const [l, t] = d && d.status ? STATUS[d.status] : (SEV[ev.severity] || SEV.info);
-  const rows = (d && d.rows) || [];
-  const counts = { ok: 0, warning: 0, error: 0 };
-  rows.forEach((r) => { counts[STATUS[r.status] ? r.status : "ok"]++; });
-  const chips = rows.length > 1 ? `<span class="flex" style="margin-top:4px">${Object.entries(counts).filter(([, n]) => n).map(([k, n]) => pill(`${n} ${{ ok: "erfolgreich", warning: "Warnung", error: "fehlgeschlagen" }[k]}`, STATUS[k][1])).join("")}</span>` : "";
-  const head = `<span class="when" title="${fmtTime(ev.ts, true)}">${fmtTime(ev.ts)}</span>${pill(l, t)}<div class="grow"><div class="title"><b>${esc(ev.source)}:</b> ${esc(ev.title)}</div>${ev.body ? `<div class="body">${esc(ev.body)}</div>` : ""}${chips}</div>`;
-  if (!d || compact || !(rows.length || (d.facts || []).length || (d.log || []).length)) return `<div class="row">${head}</div>`;
-  return `<details class="row ev-details"><summary class="flex" style="align-items:flex-start;flex-wrap:nowrap">${head}<span class="ev-open">${icon("chevron-down")}</span></summary>
-    <div class="ev-body">
-      ${(d.facts || []).length ? `<table class="kv">${d.facts.map((f) => `<tr><td>${esc(f.label)}</td><td>${esc(f.value)}</td></tr>`).join("")}</table>` : ""}
-      ${rows.length ? `<div class="ev-sub">${esc(d.rows_title || "Einträge")}</div><div class="table-wrap"><table class="resp ev-table"><thead><tr><th>Status</th><th>Gast</th><th>Dauer</th><th>Daten</th><th>Hinweis</th></tr></thead><tbody>
+const eventPill = (ev) => pill(...((ev.details && STATUS[ev.details.status]) || SEV[ev.severity] || SEV.info));
+
+// eventTable lists events, one line each; the click on a row shows everything.
+function eventTable(list) {
+  return `<div class="table-wrap"><table class="lines ev-list"><thead><tr><th>Zeit</th><th>Stufe</th><th>Quelle</th><th>Ereignis</th><th>Einzelheiten</th></tr></thead><tbody>
+    ${list.map((ev) => {
+      const rows = ev.details?.rows || [], n = (k) => rows.filter((r) => (STATUS[r.status] ? r.status : "ok") === k).length;
+      const counts = rows.length > 1 ? [["error", "fehlgeschlagen"], ["warning", "mit Warnung"], ["ok", "erfolgreich"]].filter(([k]) => n(k)).map(([k, l]) => `${n(k)} ${l}`).join(", ") : "";
+      const text = [counts, ev.body].filter(Boolean).join(" · ");
+      return `<tr data-ev="${ev.id}"><td class="l-time"><button class="link-btn" type="button" title="Einzelheiten zeigen">${fmtTime(ev.ts, true)}</button></td><td class="l-state">${eventPill(ev)}</td>
+        <td class="ev-src" title="${esc(ev.source)}">${esc(ev.source)}</td><td class="l-main" title="${esc(ev.title)}">${esc(ev.title)}</td>
+        <td class="ev-text" title="${esc(text)}">${esc(text) || '<span class="muted">—</span>'}</td></tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+
+// eventDialog shows one event with its details (guests, facts, log).
+function eventDialog(ev) {
+  const d = ev.details || {}, rows = d.rows || [];
+  const body = [
+    ev.body ? `<div class="ev-full">${esc(ev.body)}</div>` : "",
+    (d.facts || []).length ? `<table class="kv">${d.facts.map((f) => `<tr><td>${esc(f.label)}</td><td>${esc(f.value)}</td></tr>`).join("")}</table>` : "",
+    rows.length ? `<div class="ev-sub">${esc(d.rows_title || "Einträge")}</div><div class="table-wrap"><table class="resp ev-table"><thead><tr><th>Status</th><th>Gast</th><th>Dauer</th><th>Daten</th><th>Hinweis</th></tr></thead><tbody>
         ${rows.map((r) => { const [rl, rt] = STATUS[r.status] || STATUS.ok; return `<tr><td data-l="Status">${pill(rl, rt)}</td><td data-l="Gast"><span class="tag mono">${esc(r.kind || "")}</span> <b>${esc(r.id)}</b> ${esc(r.name || "")}</td>
           <td data-l="Dauer" class="nowrap">${esc(r.duration || (r.time ? fmtTime(r.time) : ""))}</td><td data-l="Daten" class="nowrap">${esc(r.size || "")}</td><td data-l="Hinweis" class="${r.status === "ok" ? "muted" : "bad"} small">${esc(r.info || "")}</td></tr>`; }).join("")}
-        </tbody></table></div>` : ""}
-      ${(d.log || []).length ? `<div class="ev-sub">Auszug aus dem Protokoll</div><pre class="log">${d.log.map(esc).join("\n")}</pre>` : ""}
-      ${d.link ? `<div><a class="btn gray sm" href="${esc(d.link)}" data-go>Ansehen</a></div>` : ""}
-    </div></details>`;
+        </tbody></table></div>` : "",
+    (d.log || []).length ? `<div class="ev-sub">Auszug aus dem Protokoll</div><pre class="log">${d.log.map(esc).join("\n")}</pre>` : "",
+  ].join("");
+  const dlg = openDialog(`<div class="dlg-head"><span class="dlg-ic">${icon("clock")}</span><div class="grow"><div class="dlg-title">${esc(ev.title)}</div><p class="dlg-text">${esc(ev.source)} · ${fmtTime(ev.ts, true)}</p></div>${eventPill(ev)}</div>
+    <div class="dlg-body ev-body">${body || '<span class="muted">Keine weiteren Einzelheiten.</span>'}</div>
+    <div class="dlg-foot">${d.link ? `<a class="btn" href="${esc(d.link)}" data-go data-evlink>Ansehen</a>` : ""}<span class="spacer"></span><button class="btn gray" type="button" data-close>Schließen</button></div>`, rows.length || (d.log || []).length ? "xwide" : "wide");
+  const link = qs("[data-evlink]", dlg);
+  if (link) link.addEventListener("click", () => dlg.close());
 }
 
 // softwareCell shows the PBS version, a pending restart or reboot and the updates.
@@ -4434,6 +4446,24 @@ const RT_STATUS = { ok: ["Erfolgreich", "green"], warning: ["Hinweis", "amber"],
   running: ["Läuft", "blue"], pending: ["Wartet", ""], cancelled: ["Abgebrochen", "amber"] };
 const rtPill = (st) => { const [l, t] = RT_STATUS[st] || [st, ""]; return pill(l, t, st === "running", st === "running"); };
 
+// rtHistory lists the finished runs, one line each; what went wrong is named with its server and
+// cut off at the end of the line (the click on the row shows everything).
+function rtHistory(runs) {
+  if (!runs.length) return `<div class="flush-pad">${empty("Noch kein Testlauf", "", "", "list")}</div>`;
+  return `<div class="table-wrap"><table class="lines rt-history"><thead><tr><th>Zeit</th><th>Plan</th><th>Ergebnis</th><th class="num">Erfolgreich</th><th>Auffällig</th><th class="num">Dauer</th><th>Gestartet von</th><th class="num">Bericht</th></tr></thead><tbody>
+    ${runs.map((x) => {
+      const res = x.results || [], ok = res.filter((y) => y.status === "ok").length;
+      const odd = [["error", "Fehler"], ["warning", "Hinweis"], ["skipped", "Übersprungen"]].map(([st, l]) => [st, l, res.filter((y) => y.status === st).map((y) => `${y.vmid} ${y.name}`)]).filter((y) => y[2].length);
+      const text = [x.error, ...odd.map(([st, l, g]) => (st === x.status ? "" : l + ": ") + g.join(", "))].filter(Boolean).join(" · ");
+      return `<tr data-show="${esc(x.id)}"><td class="l-time"><button class="link-btn" type="button" title="Einzelheiten zeigen">${fmtTime(x.start, true)}</button></td>
+        <td class="l-main" title="${esc(x.plan_name)}">${esc(x.plan_name)}</td><td class="l-state">${rtPill(x.status)}</td>
+        <td class="num rt-ok">${res.length ? `${ok} von ${res.length}` : "—"}</td>
+        <td class="rt-odd${x.error || odd.some((y) => y[0] === "error") ? " bad" : ""}" title="${esc(text)}">${esc(text) || '<span class="muted">—</span>'}</td>
+        <td class="num rt-dur">${fmtDur(x.start, x.end) || "—"}</td><td class="rt-by" title="${esc(x.by)}">${esc(x.by)}</td>
+        <td class="act"><a class="ib" href="/api/restoretests/report?run=${enc(x.id)}" target="_blank" rel="noopener" title="Bericht öffnen" aria-label="Bericht vom ${fmtTime(x.start, true)} öffnen" data-noshow>${icon("list")}</a></td></tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+
 PAGES["/restoretests"] = async (el, token) => {
   await loadConn();
   const draw = async () => {
@@ -4458,12 +4488,7 @@ PAGES["/restoretests"] = async (el, token) => {
         </tbody></table></div>` : `<div class="flush-pad">${empty("Noch kein Plan", "Zum Beispiel: jeden Samstag um 02:00 alle Server aus dem Hauptspeicher auf pve1 testen.", `<button class="btn sm" type="button" data-add2>${icon("plus")} Plan anlegen</button>`, "shield")}</div>`}</div>
       ${keptPanels(plans, kept, cl)}
       <div class="panel flush"><div class="panel-head"><div class="panel-title">Verlauf</div></div>
-        ${runs.filter((x) => x.status !== "running").length ? `<div class="rows">${runs.filter((x) => x.status !== "running").map((x) => {
-          const n = (st) => (x.results || []).filter((y) => y.status === st).length;
-          return `<div class="row" style="cursor:pointer;align-items:center" data-show="${esc(x.id)}"><span class="when">${fmtTime(x.start, true)}</span>${rtPill(x.status)}
-            <div class="grow"><div class="title"><b>${esc(x.plan_name)}</b> <span class="muted small">${x.end ? "Dauer " + fmtDur(x.start, x.end) : ""} · ${esc(x.by)}</span></div>
-            <div class="flex" style="margin-top:4px"><a class="btn gray sm" href="/api/restoretests/report?run=${enc(x.id)}" target="_blank" rel="noopener" data-noshow>${icon("list")} Bericht</a>${n("ok") ? pill(n("ok") + " erfolgreich", "green") : ""}${n("warning") ? pill(n("warning") + " Hinweis", "amber") : ""}${n("error") ? pill(n("error") + " Fehler", "rose") : ""}${n("skipped") ? pill(n("skipped") + " übersprungen", "amber") : ""}${x.error ? `<span class="small bad">${esc(x.error)}</span>` : ""}</div></div>${icon("chevron-down")}</div>`;
-        }).join("")}</div>` : `<div class="flush-pad">${empty("Noch kein Testlauf", "", "", "list")}</div>`}</div>
+        ${rtHistory(runs.filter((x) => x.status !== "running"))}</div>
       <div class="callout"><div class="ct"><div class="ch">So bleibt der Test vom Betrieb getrennt</div><div class="cb">Jeder Server wird unter einer freien Test-ID (ab 990000) mit neuen MAC-Adressen wiederhergestellt. Vor dem Start werden die Netzwerkkarten getrennt, durchgereichte PCI- und USB-Geräte, Bind-Mounts und eingelegte ISOs entfernt, CPU und RAM begrenzt und der Autostart abgeschaltet. Vorher prüft die Appliance, ob Platz und Arbeitsspeicher reichen – sonst wird der Server übersprungen. Nach dem Test wird alles gelöscht; Reste eines abgebrochenen Laufs räumt der nächste Lauf weg. Ein Plan kann die Gäste stattdessen als Testsystem stehen lassen – wahlweise an einer eigenen Bridge oder einem eigenen VLAN; dann ersetzt jeder Lauf sie durch frische Kopien.</div></div></div>`;
     qsa("[data-add], [data-add2]", el).forEach((b) => b.onclick = () => rtPlanForm(null, draw));
     qsa("[data-edit]", el).forEach((b) => b.onclick = () => rtPlanForm(plans.find((p) => p.id === b.dataset.edit), draw));
@@ -5627,23 +5652,34 @@ PAGES["/aufgaben"] = async (el, token) => {
 // ---------- Ereignisse ----------
 PAGES["/ereignisse"] = async (el, token) => {
   let sev = "", list = [], more = false;
-  const load = async (append) => {
-    const before = append && list.length ? list[list.length - 1].id : 0;
-    const r = await GET(`/api/events?severity=${sev}&before=${before}`);
-    if (token !== pageToken) return;
-    list = append ? list.concat(r.events) : r.events;
-    more = r.more;
-    const open = new Set(qsa("details.ev-details[open]", el).map((x) => x.dataset.id));
-    qs("[data-list]", el).innerHTML = list.length ? `<div class="panel flush"><div class="rows">${list.map((e) => eventRow(e, false)).join("")}</div></div>${more ? `<div style="text-align:center;margin:12px"><button class="btn gray" type="button" data-more>Ältere laden</button></div>` : ""}` : empty("Keine Ereignisse", "", "", "bell");
-    qsa("details.ev-details", el).forEach((x, i) => { x.dataset.id = list[i]?.id; if (open.has(String(list[i]?.id))) x.open = true; });
+  const draw = () => {
+    qs("[data-list]", el).innerHTML = list.length ? `<div class="panel flush ev-panel">${eventTable(list)}</div>${more ? `<div style="text-align:center;margin:12px"><button class="btn gray" type="button" data-more>Ältere laden</button></div>` : ""}` : empty("Keine Ereignisse", "", "", "bell");
+    qsa("[data-ev]", el).forEach((row) => row.onclick = () => eventDialog(list.find((e) => e.id === +row.dataset.ev)));
     const m = qs("[data-more]", el);
-    if (m) m.onclick = () => run(m, () => load(true));
+    if (m) m.onclick = () => run(m, () => load(list[list.length - 1].id));
+  };
+  // load reads the newest events, or those before an ID and appends them.
+  const load = async (before = 0) => {
+    const want = sev, r = await GET(`/api/events?severity=${want}&before=${before}`);
+    if (token !== pageToken || want !== sev) return;
+    list = before ? list.concat(r.events) : r.events;
+    more = r.more;
+    draw();
+  };
+  // refresh puts new events on top; older ones already loaded stay.
+  const refresh = async () => {
+    const want = sev, { events } = await GET(`/api/events?severity=${want}&before=0`);
+    if (token !== pageToken || want !== sev || (events[0]?.id === list[0]?.id)) return;
+    const at = events.findIndex((e) => e.id === list[0]?.id);
+    if (at < 0) return load();
+    list = events.slice(0, at).concat(list);
+    draw();
   };
   el.innerHTML = pageHead("Ereignisse", 'Was die Appliance beobachtet hat: fehlgeschlagene Aufgaben, Wechselplatten, Freigaben, volle Datastores. Wie davon berichtet wird, stellst du unter <a href="/benachrichtigungen" data-go>Benachrichtigungen</a> ein.',
     `<select data-sev aria-label="Schweregrad" style="width:auto"><option value="">Alle Stufen</option><option value="warning">ab Warnung</option><option value="critical">nur Kritisch</option></select>`) + `<div data-list></div>`;
-  qs("[data-sev]", el).onchange = (e) => { sev = e.target.value; load(false); };
-  await load(false);
-  every(30000, token, () => load(false));
+  qs("[data-sev]", el).onchange = (e) => { sev = e.target.value; load(); };
+  await load();
+  every(30000, token, refresh);
 };
 
 // ---------- Festplatten ----------
