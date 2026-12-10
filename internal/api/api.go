@@ -94,6 +94,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/login/totp", s.loginTOTP)
 	m.HandleFunc("POST /api/login/passkey/start", s.startPasskeyLogin)
 	m.HandleFunc("POST /api/login/passkey", s.loginPasskey)
+	m.HandleFunc("POST /api/invite/check", s.checkInvite)
+	m.HandleFunc("POST /api/invite/accept", s.acceptInvite)
 	m.HandleFunc("POST /api/logout", s.logout)
 	m.HandleFunc("POST /api/setup", s.setup)
 	m.HandleFunc("POST /api/setup/restore", s.setupRestore)
@@ -106,6 +108,7 @@ func (s *Server) routes() {
 	a("PUT /api/users/{id}", s.updateUser)
 	a("DELETE /api/users/{id}", s.deleteUser)
 	a("POST /api/users/{id}/password", s.setUserPassword)
+	a("POST /api/users/{id}/invite", s.inviteUser)
 	a("POST /api/users/{id}/totp-reset", s.resetUserTOTP)
 	a("DELETE /api/users/{id}/passkeys", s.resetUserPasskeys)
 	a("GET /api/audit", s.listAudit)
@@ -546,6 +549,9 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 func validPassword(pw string) string {
 	if len([]rune(pw)) < 10 {
 		return "Mindestens 10 Zeichen."
+	}
+	if len(pw) > 72 { // the limit of bcrypt, in bytes
+		return "Höchstens 72 Zeichen (Umlaute zählen doppelt)."
 	}
 	return ""
 }

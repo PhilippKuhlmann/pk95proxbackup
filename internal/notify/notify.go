@@ -66,6 +66,7 @@ type Message struct {
 	URL      string // address of the web UI
 	Version  string
 	Time     time.Time
+	Button   string // text of the button in a mail; "" = "Details ansehen"
 	// Attachments go along with the mail (Inline ones are shown in the HTML via cid:).
 	Attachments []Attachment
 	// Brand replaces "PK95 ProxBackup" in a mail with the IT service that sends it (reports for
@@ -137,6 +138,9 @@ func ChannelLabel(ch string) string {
 	}
 	return ch
 }
+
+// SendMail sends one mail to the given addresses, whatever the recipients of notifications are.
+func SendMail(s Settings, m Message, to []string) error { return sendMail(s, m, to) }
 
 func sendMail(s Settings, m Message, to []string) error {
 	if s.SMTPHost == "" || len(to) == 0 || s.MailFrom == "" {

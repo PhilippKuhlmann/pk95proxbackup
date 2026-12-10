@@ -9,16 +9,17 @@ import (
 	"time"
 )
 
-// palette of the three states (PK95 Core: green-600/amber-500/red-600 with their washes).
+// palette of the three states and of invitations (PK95 Core: green-600/amber-500/red-600 with their washes).
 var tones = map[string]struct{ Accent, Wash, Ink, Word, Mark string }{
 	"ok":      {"#16a34a", "#dcfce7", "#14532d", "Erfolgreich", "✓"},
 	"warning": {"#d97706", "#fef3c7", "#78350f", "Warnung", "!"},
 	"error":   {"#dc2626", "#fee2e2", "#7f1d1d", "Fehler", "✕"},
+	"invite":  {"#1f73d6", "#d9edff", "#1f3d6e", "Einladung", "→"},
 }
 
 // Subject renders the mail subject with a status mark.
 func Subject(m Message) string {
-	mark := map[string]string{"ok": "✅", "warning": "⚠️", "error": "❌"}[m.Details.StatusOf(m.Severity)]
+	mark := map[string]string{"ok": "✅", "warning": "⚠️", "error": "❌", "invite": "✉️"}[m.Details.StatusOf(m.Severity)]
 	from := "PK95 ProxBackup"
 	if m.Brand != nil && m.Brand.Name != "" {
 		from = m.Brand.Name
@@ -175,7 +176,7 @@ var mailTmpl = template.Must(template.New("mail").Funcs(template.FuncMap{
       <div style="padding:7px 10px;font-size:12px;color:#374151;background:#f9fafb;"><span style="display:inline-block;padding:1px 6px;border-radius:2px;background:{{$t.Wash}};color:{{$t.Ink}};font-weight:700;font-size:10px;text-transform:uppercase;">{{$t.Mark}} {{$t.Word}}</span> {{.Caption}}</div></div>{{end}}
   </td></tr>{{end}}{{if .Note}}<tr><td style="padding:16px 24px 0;font-size:14px;color:#374151;">📎 {{.Note}}</td></tr>{{end}}{{end}}
   {{if .Link}}<tr><td style="padding:24px 24px 0;">
-    <a href="{{.Link}}" style="display:inline-block;background:#1f73d6;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:10px 18px;border-radius:3px;">Details ansehen</a></td></tr>{{end}}
+    <a href="{{.Link}}" style="display:inline-block;background:#1f73d6;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:10px 18px;border-radius:3px;">{{or .M.Button "Details ansehen"}}</a></td></tr>{{end}}
   <tr><td style="padding:24px;"><div style="border-top:1px solid #e5e7eb;padding-top:14px;font-size:12px;color:#6b7280;line-height:1.6;">
     Diese Nachricht wurde automatisch von Ihrer Datensicherung verschickt ({{.When}}).<br>
     {{if .Brand}}Bei Fragen wenden Sie sich bitte an {{.Brand.Name}}.{{if .Brand.Contact}}<div style="white-space:pre-line;color:#374151;margin:4px 0;">{{.Brand.Contact}}</div>{{else}}<br>{{end}}{{else}}Bei Fragen wenden Sie sich bitte an Ihren IT-Betreuer.<br>{{end}}

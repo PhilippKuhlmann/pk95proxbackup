@@ -487,6 +487,9 @@ unveränderlich (`chattr +i`), damit PBS bei fehlender Freigabe nicht ins System
   keine Einstellungen; *Dateien wiederherstellen* (für Kunden) sieht nur Übersicht und Wiederherstellen und darf
   einzelne Dateien und Ordner aus Sicherungen herunterladen, aber keine ganzen VMs zurückspielen und nichts starten
   oder ändern; *Nur lesen* sieht alles, ändert nichts und liest weder Dateien aus Sicherungen noch Schlüssel.
+  Neue Benutzer lassen sich **per E-Mail einladen**: Sie bekommen einen Link (gilt 7 Tage, nur einmal) und vergeben ihr
+  Passwort selbst. Dafür muss unter Benachrichtigungen ein Mailserver eingetragen sein; der Link führt zur „Adresse der
+  Oberfläche“ (Einstellungen → Zugriff). Ohne Mail legt der Administrator ein erstes Passwort fest.
   Je Konto lässt sich die Zwei-Faktor-Anmeldung vorschreiben – bis sie eingerichtet ist, sieht das Konto nur „Mein
   Konto“. Das letzte Administrator-Konto lässt sich weder löschen noch herabstufen. Bestehende Konten sind nach dem
   Update Administratoren.

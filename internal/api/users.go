@@ -227,7 +227,7 @@ var actionNames = map[string]string{
 	"POST /api/rotations/{id}/disks/{key}/{action}": "Wechselplatte", "POST /api/rotations/{id}/disks": "Wechselplatte hinzugefügt", "DELETE /api/rotations/{id}/disks/{key}": "Wechselplatte entfernt",
 	"POST /api/archives": "Archiv-Platte angelegt", "DELETE /api/archives/{id}": "Archiv-Platte entfernt", "POST /api/archives/import": "Fremde Platte eingelesen",
 	"POST /api/users": "Konto angelegt", "PUT /api/users/{id}": "Konto geändert", "DELETE /api/users/{id}": "Konto gelöscht",
-	"POST /api/users/{id}/password": "Passwort eines Kontos gesetzt", "POST /api/users/{id}/totp-reset": "Zwei-Faktor eines Kontos zurückgesetzt",
+	"POST /api/users/{id}/password": "Passwort eines Kontos gesetzt", "POST /api/users/{id}/invite": "Einladung erneut gesendet", "POST /api/users/{id}/totp-reset": "Zwei-Faktor eines Kontos zurückgesetzt",
 	"DELETE /api/users/{id}/passkeys": "Passkeys eines Kontos entfernt",
 }
 
@@ -261,10 +261,22 @@ type userView struct {
 	Passkeys  int  `json:"passkeys"`
 	Me        bool `json:"me"`
 	MustSetUp bool `json:"must_set_up"`
+	// Invite is set while the owner has not chosen a password yet.
+	Invite *inviteView `json:"invite,omitempty"`
+}
+
+type inviteView struct {
+	store.Invite
+	Expired bool `json:"expired"`
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	users, err := s.C.St.Users()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	invites, err := s.C.St.Invites()
 	if err != nil {
 		fail(w, err)
 		return
@@ -278,39 +290,50 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 			fail(w, err)
 			return
 		}
-		out = append(out, userView{User: u, TOTP: t, Passkeys: len(pk), Me: u.ID == me.ID, MustSetUp: u.TOTPRequired && !t})
+		v := userView{User: u, TOTP: t, Passkeys: len(pk), Me: u.ID == me.ID, MustSetUp: u.TOTPRequired && !t}
+		if inv, open := invites[u.ID]; open {
+			v.Invite = &inviteView{Invite: inv, Expired: inv.Expired()}
+		}
+		out = append(out, v)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"users": out, "roles": roleNames})
+	// can_invite: a mail server is set up; address: where the link in the mail leads
+	writeJSON(w, http.StatusOK, map[string]any{"users": out, "roles": roleNames, "can_invite": canInvite(s.C.NotifySettings()), "address": s.C.PublicURL()})
 }
 
+// otherAdmins counts the administrators who can sign in (invited ones cannot yet).
 func otherAdmins(users []store.User, except int64) int {
 	n := 0
 	for _, u := range users {
-		if u.Role == "admin" && u.ID != except {
+		if u.Role == "admin" && u.ID != except && u.Hash != "" {
 			n++
 		}
 	}
 	return n
 }
 
+// createUser adds an account, with a first password or with an invitation by mail.
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username     string `json:"username"`
 		Password     string `json:"password"`
+		Invite       bool   `json:"invite"`
+		Email        string `json:"email"`
 		Role         string `json:"role"`
 		TOTPRequired bool   `json:"totp_required"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	req.Username = strings.TrimSpace(req.Username)
+	req.Username, req.Email = strings.TrimSpace(req.Username), strings.TrimSpace(req.Email)
 	errs := map[string]string{}
 	if !usernameRe.MatchString(req.Username) {
 		errs["username"] = "2–64 Zeichen: Buchstaben, Ziffern, . _ @ -"
 	} else if _, err := s.C.St.UserByName(req.Username); err == nil {
 		errs["username"] = "Dieses Konto gibt es schon."
 	}
-	if msg := validPassword(req.Password); msg != "" {
+	if req.Invite {
+		s.inviteEmail(req.Email, errs)
+	} else if msg := validPassword(req.Password); msg != "" {
 		errs["password"] = msg
 	}
 	if roleRank[req.Role] == 0 {
@@ -319,17 +342,36 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	if fieldErrs(w, errs) {
 		return
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if err != nil {
-		fail(w, err)
-		return
+	var hash []byte // stays empty for an invitation: no password fits
+	if !req.Invite {
+		var err error
+		if hash, err = bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost); err != nil {
+			fail(w, err)
+			return
+		}
 	}
 	id, err := s.C.St.CreateUserRole(req.Username, string(hash), req.Role, req.TOTPRequired)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	s.C.Event("info", "Appliance", "Konto „"+req.Username+"“ angelegt", "Rolle „"+roleNames[req.Role]+"“ (von "+currentUser(r).Username+").")
+	by := currentUser(r).Username
+	how := ""
+	if req.Invite {
+		token := randomToken(32)
+		u := store.User{ID: id, Username: req.Username, Role: req.Role, TOTPRequired: req.TOTPRequired}
+		err := s.C.St.SetInvite(id, token, req.Email, inviteTTL)
+		if err == nil {
+			err = s.sendInvite(u, req.Email, token, by)
+		}
+		if err != nil {
+			_ = s.C.St.DeleteUser(id) // nobody could use it
+			writeErr(w, http.StatusBadGateway, "Die Einladung ging nicht raus, das Konto wurde nicht angelegt: "+err.Error())
+			return
+		}
+		how = ", per E-Mail eingeladen"
+	}
+	s.C.Event("info", "Appliance", "Konto „"+req.Username+"“ angelegt", "Rolle „"+roleNames[req.Role]+"“"+how+" (von "+by+").")
 	writeJSON(w, http.StatusOK, map[string]any{"id": id})
 }
 

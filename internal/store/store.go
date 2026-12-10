@@ -83,6 +83,14 @@ CREATE INDEX audit_ts ON audit (ts);`,
 	last_used     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX passkeys_user ON passkeys (user_id);`,
+	// 5: invitations (accounts whose owner still has to choose a password).
+	`CREATE TABLE invites (
+	user_id    INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+	token_hash TEXT    NOT NULL UNIQUE,
+	email      TEXT    NOT NULL,
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL
+);`,
 }
 
 // ErrNotFound is returned when an object does not exist.
@@ -235,7 +243,7 @@ func List[T any](s *Store, kind string) ([]T, error) {
 type User struct {
 	ID           int64  `json:"id"`
 	Username     string `json:"username"`
-	Hash         string `json:"-"`
+	Hash         string `json:"-"`    // empty: invited, no password yet
 	Role         string `json:"role"` // admin, operator, viewer
 	TOTPRequired bool   `json:"totp_required"`
 	LastLogin    int64  `json:"last_login"`
@@ -391,9 +399,13 @@ func (s *Store) PruneAudit(d time.Duration) error {
 	return err
 }
 
-// SetPassword replaces the password hash and ends all other sessions of the user.
+// SetPassword replaces the password hash and ends all other sessions of the user. An open
+// invitation ends with it: its link must not change the password again.
 func (s *Store) SetPassword(userID int64, hash, keepToken string) error {
 	if _, err := s.db.Exec("UPDATE users SET password_hash = ? WHERE id = ?", hash, userID); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec("DELETE FROM invites WHERE user_id = ?", userID); err != nil {
 		return err
 	}
 	return s.EndOtherSessions(userID, keepToken)

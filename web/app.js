@@ -8,6 +8,7 @@ const ICONS = {
 "rocket": "M15.59 14.37a6 6 0 01-5.84 7.38v-4.8m5.84-2.58a14.98 14.98 0 006.16-12.12A14.98 14.98 0 009.631 8.41m5.96 5.96a14.926 14.926 0 01-5.841 2.58m-.119-8.54a6 6 0 00-7.381 5.84h4.8m2.581-5.84a14.927 14.927 0 00-2.58 5.84m2.699 2.7c-.103.021-.207.041-.311.06a15.09 15.09 0 01-2.448-2.448 14.9 14.9 0 01.06-.312m-2.24 2.39a4.493 4.493 0 00-1.757 4.306 4.493 4.493 0 004.306-1.758M16.5 9a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z",
 "cog": "M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z M15 12a3 3 0 11-6 0 3 3 0 016 0z",
 "plus": "M12 4.5v15m7.5-7.5h-15",
+"envelope": "M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75",
 "expand": "M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15",
 "pencil": "M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10",
 "trash": "M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0",
@@ -591,7 +592,12 @@ function go(path) {
 window.addEventListener("popstate", render);
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[data-go]");
-  if (a && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); go(a.getAttribute("href")); }
+  if (a && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    e.preventDefault();
+    const dlg = a.closest("dialog"); // a link inside a dialog leaves it
+    if (dlg) dlg.close();
+    go(a.getAttribute("href"));
+  }
 });
 
 function setTheme() {
@@ -935,6 +941,8 @@ async function render() {
       return;
     }
   }
+  // The link of an invitation also opens while somebody else is signed in here.
+  if (location.pathname === "/einladung" && !state.setup) { document.body.classList.remove("collapsed"); return invitePage(); }
   if (!state.user) { document.body.classList.remove("collapsed"); return state.setup ? setupPage() : loginPage(); }
   // An account that must set up two-factor sign-in first only sees its account page.
   if (state.totpRequired && location.pathname !== "/einstellungen/konto") history.replaceState({}, "", "/einstellungen/konto");
@@ -1088,6 +1096,43 @@ function totpStep(ticket) {
   };
   form.onsubmit = (e) => { e.preventDefault(); send(); };
   inp.oninput = () => { if (/^\d{6}$/.test(inp.value.replace(/\s/g, ""))) send(); };
+}
+// invitePage: the new user chooses the password. The token stands behind the # of the link.
+async function invitePage() {
+  const token = location.hash.slice(1);
+  const toLogin = () => { history.replaceState({}, "", "/"); app.innerHTML = ""; render(); };
+  let inv;
+  try { inv = await POST("/api/invite/check", { token }); }
+  catch (err) {
+    app.innerHTML = sheet("Einladung", `<div class="form-error">${esc(err.message)}</div><button class="btn block mt" type="button" data-login>${state.user ? "Zur Übersicht" : "Zur Anmeldung"}</button>`);
+    qs("[data-theme-icon]").onclick = setTheme;
+    qs("[data-login]").onclick = toLogin;
+    return;
+  }
+  app.innerHTML = sheet("Einladung", `<form novalidate>
+      <p class="muted" style="font-size:14px">Willkommen! Für dich ist ein Konto mit der Rolle <b>${esc(inv.role)}</b> angelegt. Bitte vergib dein Passwort.</p>
+      ${state.user ? `<p class="muted small">In diesem Browser ist gerade <b>${esc(state.user)}</b> angemeldet und wird dabei abgemeldet.</p>` : ""}
+      <div class="form-error" hidden></div>
+      <div class="field"><label class="fl" for="f-username">Benutzername</label><input type="text" id="f-username" value="${esc(inv.user)}" autocomplete="username" readonly></div>
+      ${field({ name: "password", label: "Passwort", type: "password", hint: "Mindestens 10 Zeichen.", autocomplete: "new-password" })}
+      ${field({ name: "repeat", label: "Passwort wiederholen", type: "password", autocomplete: "new-password" })}
+      <button class="btn block" type="submit">Passwort speichern und anmelden</button></form>`,
+    inv.totp_required ? "Danach richtest du die Zwei-Faktor-Anmeldung ein. Halte dafür eine Authenticator-App auf dem Telefon bereit." : "Backup-Appliance für Proxmox VE und Proxmox Backup Server.");
+  qs("[data-theme-icon]").onclick = setTheme;
+  const form = qs("form"), btn = qs('button[type="submit"]', form);
+  qs('[name="password"]', form).focus();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = formValues(form);
+    btn.disabled = true;
+    try {
+      showErrors(form, null);
+      if (v.password !== v.repeat) throw Object.assign(new Error("Die Passwörter sind verschieden."), { fields: { repeat: "Stimmt nicht mit dem Passwort überein." } });
+      const r = await POST("/api/invite/accept", { token, password: v.password });
+      history.replaceState({}, "", "/");
+      loggedIn(r);
+    } catch (err) { showErrors(form, err); btn.disabled = false; }
+  };
 }
 function setupPage() {
   app.innerHTML = sheet("Ersteinrichtung", `<form novalidate>
@@ -6851,12 +6896,14 @@ SET_PAGES.konten = async (box) => {
   box.innerHTML = `<div class="settings-narrow"><div class="panel"><div class="panel-head"><div class="panel-title">Konten</div><button class="btn sm" type="button" data-uadd>${icon("plus")} Konto anlegen</button></div>
     <p class="panel-intro">Wer sich an der Appliance anmeldet und was er darf. Jede Änderung und jeder Zugriff auf Schlüssel und Dateien aus Sicherungen steht im Protokoll.</p>
     <div class="table-wrap"><table class="resp"><thead><tr><th>Konto</th><th>Rolle</th><th>Zwei-Faktor</th><th>Zuletzt angemeldet</th><th></th></tr></thead><tbody>
-    ${r.users.map((u) => `<tr><td data-l="Konto"><div class="t-main">${esc(u.username)} ${u.me ? pill("du", "blue") : ""}</div><div class="t-sub">angelegt ${esc(fmtTime(u.created, true))}</div></td>
+    ${r.users.map((u) => `<tr><td data-l="Konto"><div class="t-main">${esc(u.username)} ${u.me ? pill("du", "blue") : u.invite ? (u.invite.expired ? pill("Einladung abgelaufen", "amber") : pill("eingeladen", "blue")) : ""}</div>
+        <div class="t-sub">${u.invite ? `${esc(u.invite.email)}, Link ${u.invite.expired ? "galt" : "gilt"} bis ${esc(fmtTime(u.invite.expires, true))}` : `angelegt ${esc(fmtTime(u.created, true))}`}</div></td>
       <td data-l="Rolle">${esc(ROLE_NAMES[u.role] || u.role)}</td>
-      <td data-l="Zwei-Faktor">${u.totp ? pill("an", "green", true) : u.must_set_up ? pill("vorgeschrieben, nicht eingerichtet", "amber") : pill("aus")}${u.totp_required && u.totp ? `<div class="t-sub">vorgeschrieben</div>` : ""}${u.passkeys ? `<div class="t-sub">${u.passkeys === 1 ? "1 Passkey" : u.passkeys + " Passkeys"}</div>` : ""}</td>
+      <td data-l="Zwei-Faktor">${u.totp ? pill("an", "green", true) : u.must_set_up ? (u.invite ? pill("vorgeschrieben") : pill("vorgeschrieben, nicht eingerichtet", "amber")) : pill("aus")}${u.totp_required && u.totp ? `<div class="t-sub">vorgeschrieben</div>` : ""}${u.passkeys ? `<div class="t-sub">${u.passkeys === 1 ? "1 Passkey" : u.passkeys + " Passkeys"}</div>` : ""}</td>
       <td data-l="Zuletzt angemeldet" class="small">${u.last_login ? esc(fmtAgo(u.last_login)) : '<span class="muted">nie</span>'}</td>
       <td class="act"><div class="row-actions"><button class="ib" type="button" title="Rolle und Zwei-Faktor" aria-label="${esc(u.username)} bearbeiten" data-uedit="${u.id}">${icon("pencil")}</button>
-        ${u.me ? "" : `<button class="ib" type="button" title="Neues Passwort setzen" aria-label="Passwort von ${esc(u.username)} setzen" data-upw="${u.id}">${icon("key")}</button>
+        ${u.invite ? `<button class="ib" type="button" title="Einladung erneut senden" aria-label="${esc(u.username)} erneut einladen" data-uinvite="${u.id}">${icon("envelope")}</button>` : ""}
+        ${u.me ? "" : `<button class="ib" type="button" title="${u.invite ? "Passwort selbst festlegen" : "Neues Passwort setzen"}" aria-label="Passwort von ${esc(u.username)} setzen" data-upw="${u.id}">${icon("key")}</button>
         ${u.totp ? `<button class="ib" type="button" title="Zwei-Faktor zurücksetzen (Telefon verloren)" aria-label="Zwei-Faktor von ${esc(u.username)} zurücksetzen" data-utotp="${u.id}">${icon("shield")}</button>` : ""}
         ${u.passkeys ? `<button class="ib" type="button" title="Passkeys entfernen (Gerät verloren)" aria-label="Passkeys von ${esc(u.username)} entfernen" data-upk="${u.id}">${icon("lock")}</button>` : ""}
         <button class="ib red" type="button" title="Konto löschen" aria-label="${esc(u.username)} löschen" data-udel="${u.id}">${icon("trash")}</button>`}</div></td></tr>`).join("")}
@@ -6864,12 +6911,40 @@ SET_PAGES.konten = async (box) => {
     <div class="panel"><div class="panel-head"><div class="panel-title">Was die Rollen dürfen</div></div>
       <table class="kv">${Object.keys(ROLE_HELP).map((k) => `<tr><td>${esc(ROLE_NAMES[k])}</td><td>${esc(ROLE_HELP[k])}</td></tr>`).join("")}</table></div></div>`;
   const byId = (id) => r.users.find((u) => String(u.id) === String(id));
+  // the address field of an invitation says where the link leads, or what is missing
+  const inviteMail = (value) => ({ name: "email", label: "E-Mail", type: "email", value, autocomplete: "off", hintHTML: true,
+    hint: r.can_invite ? `Der Link gilt 7 Tage und führt zu ${esc(r.address)} (<a href="/einstellungen/zugriff" data-go>ändern</a>).`
+      : `Zum Einladen zuerst unter <a href="/benachrichtigungen" data-go>Benachrichtigungen</a> den Mailserver eintragen.` });
   qs("[data-uadd]", box).onclick = () => formDialog({
     title: "Konto anlegen", ic: "user", button: "Anlegen", grid: "cols-2",
-    fields: [{ name: "username", label: "Benutzername", autocomplete: "off" }, { name: "password", label: "Erstes Passwort", type: "password", autocomplete: "new-password", hint: "Mindestens 10 Zeichen; der Benutzer ändert es unter „Mein Konto“." },
-      { name: "role", label: "Rolle", type: "radio", value: "operator", options: roleOptions() },
-      { name: "totp_required", label: "Zwei-Faktor-Anmeldung vorschreiben", type: "checkbox", value: true, wide: true, hint: "Bei der ersten Anmeldung richtet der Benutzer sie ein, vorher kommt er an nichts heran." }],
-    submit: async (v) => { await POST("/api/users", v); toast(`Konto ${v.username} angelegt.`); reload(); },
+    fields: [{ name: "access", label: "Passwort", type: "radio", value: r.can_invite ? "invite" : "password", options: [
+        ["invite", "Per E-Mail einladen", "Der Benutzer bekommt einen Link und vergibt sein Passwort selbst."],
+        ["password", "Selbst festlegen", "Du vergibst ein erstes Passwort und gibst es weiter."]] },
+      { name: "username", label: "Benutzername", autocomplete: "off" }, inviteMail(""),
+      { name: "password", label: "Erstes Passwort", type: "password", autocomplete: "new-password", hint: "Mindestens 10 Zeichen; der Benutzer ändert es unter „Mein Konto“." },
+      { name: "totp_required", label: "Zwei-Faktor-Anmeldung vorschreiben", type: "checkbox", value: true, wide: true, hint: "Bei der ersten Anmeldung richtet der Benutzer sie ein, vorher kommt er an nichts heran." },
+      { name: "role", label: "Rolle", type: "radio", value: "operator", options: roleOptions() }],
+    onMount: (d) => {
+      const sync = () => {
+        const invite = formValues(d).access === "invite";
+        qs('[data-field="email"]', d).hidden = !invite;
+        qs('[data-field="password"]', d).hidden = invite;
+      };
+      qsa('[name="access"]', d).forEach((x) => x.addEventListener("change", sync));
+      sync();
+    },
+    submit: async ({ access, ...v }) => {
+      v.invite = access === "invite";
+      if (v.invite) v.password = "";
+      await POST("/api/users", v);
+      toast(v.invite ? `Einladung an ${v.email.trim()} verschickt.` : `Konto ${v.username} angelegt.`); reload();
+    },
+  });
+  qsa("[data-uinvite]", box).forEach((b) => b.onclick = () => {
+    const u = byId(b.dataset.uinvite);
+    formDialog({ title: `${u.username} erneut einladen`, ic: "envelope", cls: "", button: "Senden", text: "Der bisherige Link gilt danach nicht mehr.",
+      fields: [{ ...inviteMail(u.invite.email), wide: true }],
+      submit: async (v) => { await POST(`/api/users/${u.id}/invite`, v); toast(`Einladung an ${v.email.trim()} verschickt.`); reload(); } });
   });
   qsa("[data-uedit]", box).forEach((b) => b.onclick = () => {
     const u = byId(b.dataset.uedit);
@@ -6880,7 +6955,7 @@ SET_PAGES.konten = async (box) => {
   });
   qsa("[data-upw]", box).forEach((b) => b.onclick = () => {
     const u = byId(b.dataset.upw);
-    formDialog({ title: `Neues Passwort für ${u.username}`, ic: "key", cls: "", button: "Setzen", text: "Alle Sitzungen des Kontos werden beendet." + (u.passkeys ? " Passkeys des Kontos gelten weiter." : ""),
+    formDialog({ title: `Neues Passwort für ${u.username}`, ic: "key", cls: "", button: "Setzen", text: (u.invite ? "Die Einladung gilt danach nicht mehr." : "Alle Sitzungen des Kontos werden beendet.") + (u.passkeys ? " Passkeys des Kontos gelten weiter." : ""),
       fields: [{ name: "password", label: "Neues Passwort", type: "password", autocomplete: "new-password", wide: true, hint: "Mindestens 10 Zeichen." }],
       submit: async (v) => { await POST(`/api/users/${u.id}/password`, v); toast("Passwort gesetzt."); reload(); } });
   });
