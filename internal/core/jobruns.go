@@ -400,7 +400,7 @@ func (c *Core) buildJobCards(ctx context.Context) []JobCard {
 		}
 		for _, j := range jobs {
 			card := JobCard{Key: "pve:" + cl.ID + ":" + j.ID, Kind: "pve", Title: cmp.Or(j.Comment, j.ID), Sub: "Proxmox VE · " + cl.Name,
-				Schedule: j.Schedule, NextRun: j.NextRun, Retention: strings.ReplaceAll(j.PruneBackups, ",", ", "), Link: "/jobs"}
+				Schedule: j.Schedule, NextRun: j.NextRun, Retention: strings.ReplaceAll(string(j.PruneBackups), ",", ", "), Link: "/jobs"}
 			switch {
 			case j.All == 1 && j.Exclude != "":
 				card.What = fmt.Sprintf("Alle VMs und Container außer %d", len(strings.Split(j.Exclude, ",")))

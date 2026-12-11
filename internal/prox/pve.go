@@ -167,14 +167,14 @@ type Storage struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	// EncryptionKey is the fingerprint of the key backups are encrypted with ("1" for a key
 	// without fingerprint, empty: not encrypted).
-	EncryptionKey string `json:"encryption-key,omitempty"`
-	PruneBackups  string `json:"prune-backups,omitempty"` // retention Proxmox VE applies after each backup
-	VGName        string `json:"vgname,omitempty"`        // lvm, lvmthin
-	Pool          string `json:"pool,omitempty"`          // zfspool (pool or pool/dataset)
-	Path          string `json:"path,omitempty"`          // dir
-	Disable       int    `json:"disable,omitempty"`
-	Nodes         string `json:"nodes,omitempty"`
-	Shared        int    `json:"shared,omitempty"`
+	EncryptionKey string    `json:"encryption-key,omitempty"`
+	PruneBackups  PruneSpec `json:"prune-backups,omitempty"` // retention Proxmox VE applies after each backup
+	VGName        string    `json:"vgname,omitempty"`        // lvm, lvmthin
+	Pool          string    `json:"pool,omitempty"`          // zfspool (pool or pool/dataset)
+	Path          string    `json:"path,omitempty"`          // dir
+	Disable       int       `json:"disable,omitempty"`
+	Nodes         string    `json:"nodes,omitempty"`
+	Shared        int       `json:"shared,omitempty"`
 }
 
 // Storages lists the storage configuration.
@@ -244,19 +244,19 @@ func (p *PVE) DeleteStorage(ctx context.Context, name string) error {
 
 // BackupJob is an entry of /cluster/backup.
 type BackupJob struct {
-	ID            string `json:"id"`
-	Schedule      string `json:"schedule"`
-	Storage       string `json:"storage"`
-	Enabled       *int   `json:"enabled,omitempty"`
-	Mode          string `json:"mode,omitempty"`
-	VMID          string `json:"vmid,omitempty"`
-	All           int    `json:"all,omitempty"`
-	Exclude       string `json:"exclude,omitempty"`
-	Node          string `json:"node,omitempty"`
-	Comment       string `json:"comment,omitempty"`
-	NotesTemplate string `json:"notes-template,omitempty"`
-	PruneBackups  string `json:"prune-backups,omitempty"`
-	MailTo        string `json:"mailto,omitempty"`
+	ID            string    `json:"id"`
+	Schedule      string    `json:"schedule"`
+	Storage       string    `json:"storage"`
+	Enabled       *int      `json:"enabled,omitempty"`
+	Mode          string    `json:"mode,omitempty"`
+	VMID          string    `json:"vmid,omitempty"`
+	All           int       `json:"all,omitempty"`
+	Exclude       string    `json:"exclude,omitempty"`
+	Node          string    `json:"node,omitempty"`
+	Comment       string    `json:"comment,omitempty"`
+	NotesTemplate string    `json:"notes-template,omitempty"`
+	PruneBackups  PruneSpec `json:"prune-backups,omitempty"`
+	MailTo        string    `json:"mailto,omitempty"`
 	// NotificationMode: auto, legacy-sendmail (mail only to MailTo), notification-system.
 	NotificationMode string `json:"notification-mode,omitempty"`
 	NextRun          int64  `json:"next-run,omitempty"`

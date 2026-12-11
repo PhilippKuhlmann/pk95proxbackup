@@ -1,6 +1,7 @@
 package fake
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -295,7 +296,7 @@ func (p *PVE) jobParams(j *prox.BackupJob, f url.Values) {
 	set("node", &j.Node)
 	set("comment", &j.Comment)
 	set("notes-template", &j.NotesTemplate)
-	set("prune-backups", &j.PruneBackups)
+	set("prune-backups", (*string)(&j.PruneBackups))
 	set("mailto", &j.MailTo)
 	set("notification-mode", &j.NotificationMode)
 	if v, ok := f["all"]; ok {
@@ -500,10 +501,11 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		data(w, out)
 	case path == "/cluster/backup" && m == "GET":
-		out := []prox.BackupJob{}
+		// Like Proxmox VE 9, prune-backups comes back as an object.
+		out := []map[string]any{}
 		for _, j := range p.jobs {
 			j.NextRun = time.Now().Add(5 * time.Hour).Unix()
-			out = append(out, j)
+			out = append(out, jobObject(j))
 		}
 		data(w, out)
 	case path == "/cluster/backup" && m == "POST":
@@ -721,4 +723,25 @@ func idSet(list string) map[string]bool {
 		}
 	}
 	return m
+}
+
+// jobObject renders a backup job the way Proxmox VE 9 returns it: prune-backups as an
+// object of numbers instead of a property string.
+func jobObject(j prox.BackupJob) map[string]any {
+	b, _ := json.Marshal(j)
+	var o map[string]any
+	_ = json.Unmarshal(b, &o)
+	if j.PruneBackups != "" {
+		prune := map[string]any{}
+		for _, kv := range strings.Split(string(j.PruneBackups), ",") {
+			k, v, _ := strings.Cut(kv, "=")
+			if n, err := strconv.Atoi(v); err == nil {
+				prune[k] = n
+			} else {
+				prune[k] = v
+			}
+		}
+		o["prune-backups"] = prune
+	}
+	return o
 }

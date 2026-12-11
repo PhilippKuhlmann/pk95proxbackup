@@ -418,3 +418,26 @@ func TestCopyWaitsForHandOver(t *testing.T) {
 		t.Fatalf("other disk: %v", p["run-on-mount"])
 	}
 }
+
+// Proxmox VE 9 returns a job's prune-backups as an object; listing jobs must still work.
+func TestBackupJobPruneObject(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	pve, _, _ := c.PVE("cluster")
+	if err := pve.CreateBackupJob(ctx, prox.Params{"id": "backup-prune", "schedule": "22:00", "storage": "pbs-appliance", "all": 1, "prune-backups": "keep-last=3,keep-daily=7"}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := pve.BackupJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range jobs {
+		if j.ID == "backup-prune" {
+			if j.PruneBackups != "keep-last=3,keep-daily=7" {
+				t.Fatalf("prune-backups = %q", j.PruneBackups)
+			}
+			return
+		}
+	}
+	t.Fatal("job missing")
+}

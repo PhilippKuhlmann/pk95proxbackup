@@ -157,16 +157,16 @@ func (c *Core) StorageGuards(ctx context.Context) ([]StorageGuard, []string) {
 				continue
 			}
 			g := StorageGuard{Cluster: cl.ID, ClusterName: cl.Name, Storage: st.Storage, Datastore: st.Datastore, Namespace: st.Namespace, AuthID: st.Username, Retention: []string{}}
-			if !keepsAll(st.PruneBackups) {
-				g.Retention = append(g.Retention, "Speicher "+st.Storage+": "+st.PruneBackups)
+			if !keepsAll(string(st.PruneBackups)) {
+				g.Retention = append(g.Retention, "Speicher "+st.Storage+": "+string(st.PruneBackups))
 			}
 			for _, j := range jobs {
-				if j.Storage == st.Storage && j.IsEnabled() && !keepsAll(j.PruneBackups) {
+				if j.Storage == st.Storage && j.IsEnabled() && !keepsAll(string(j.PruneBackups)) {
 					name := j.Comment
 					if name == "" {
 						name = j.ID
 					}
-					g.Retention = append(g.Retention, "Job „"+name+"“: "+j.PruneBackups)
+					g.Retention = append(g.Retention, "Job „"+name+"“: "+string(j.PruneBackups))
 				}
 			}
 			srv, ok := c.MatchServer(st)

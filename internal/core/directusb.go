@@ -652,7 +652,7 @@ func (c *Core) RunBackupJob(ctx context.Context, clusterID, jobID string) (upids
 			p["notes-template"] = job.NotesTemplate
 		}
 		if job.PruneBackups != "" {
-			p["prune-backups"] = job.PruneBackups
+			p["prune-backups"] = string(job.PruneBackups)
 		}
 		upid, err := pve.Vzdump(ctx, node, p)
 		if err != nil {
