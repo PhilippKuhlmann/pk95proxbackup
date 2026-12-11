@@ -282,6 +282,9 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
 - HTTPS mit selbst erzeugtem Zertifikat (`/var/lib/pk95proxbackup/cert.pem`, `key.pem` – durch eigene ersetzbar).
 - Anmeldung mit bcrypt, Sitzungscookie `HttpOnly`/`Secure`/`SameSite=Strict`, Sperre nach 10 Fehlversuchen,
   ändernde Anfragen brauchen einen eigenen Header (CSRF-Schutz).
+- **Automatische Abmeldung:** nach 1 Stunde ohne Benutzung und spätestens 12 Stunden nach der Anmeldung, zwei Minuten
+  vorher mit Nachfrage. Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Beide Zeiten unter
+  Einstellungen → Zugriff einstellbar.
 - **Zwei-Faktor-Anmeldung (TOTP):** unter Einstellungen → Konto einschalten, QR-Code mit einer Authenticator-App
   scannen (Microsoft/Google Authenticator, Bitwarden, 1Password …), Code bestätigen. Danach fragt die Anmeldung nach
   Passwort und 6-stelligem Code; jeder Code gilt nur einmal. Dazu gibt es zehn einmalige Wiederherstellungscodes für

@@ -228,7 +228,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	hasPass, hasToken, hasTG := ns.SMTPPass != "", ns.HookToken != "", ns.TelegramToken != ""
 	ns.SMTPPass, ns.HookToken, ns.TelegramToken = "", "", ""
 	writeJSON(w, http.StatusOK, map[string]any{"notify": ns, "categories": notify.Categories, "has_smtp_password": hasPass, "has_hook_token": hasToken, "has_telegram_token": hasTG,
-		"access": s.C.Access(), "seen_proxy": s.C.SeenProxy(), "public_url": s.C.PublicURL(), "client_ip": s.clientIP(r), "remote_ip": remoteIP(r),
+		"access": s.C.Access(), "sessions": s.C.Sessions(), "session_choices": map[string]any{"idle_minutes": core.SessionIdleChoices, "max_hours": core.SessionMaxChoices}, "seen_proxy": s.C.SeenProxy(), "public_url": s.C.PublicURL(), "client_ip": s.clientIP(r), "remote_ip": remoteIP(r),
 		"notify_failures": s.C.NotifyFailures()})
 }
 
@@ -263,6 +263,23 @@ func (s *Server) putAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.C.St.SetSetting("access", req); err != nil {
+		fail(w, err)
+		return
+	}
+	ok(w)
+}
+
+// putSessions stores when sign-ins end.
+func (s *Server) putSessions(w http.ResponseWriter, r *http.Request) {
+	var req core.SessionPolicy
+	if !decode(w, r, &req) {
+		return
+	}
+	if !core.ValidSessionPolicy(req) {
+		fieldErrs(w, map[string]string{"idle_minutes": "Die Abmeldung bei Inaktivität muss vor der Höchstdauer liegen."})
+		return
+	}
+	if err := s.C.St.SetSetting("sessions", req); err != nil {
 		fail(w, err)
 		return
 	}

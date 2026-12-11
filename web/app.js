@@ -158,20 +158,68 @@ const onlyNewest = (x) => Number(x.transfer_last) === 1 && Number(x.keep_last) =
 
 // ---------- API ----------
 async function api(method, path, body, headers = {}) {
-  const opt = { method, headers: { "X-PK95": "1", ...headers }, credentials: "same-origin" };
+  const opt = { method, headers: { "X-PK95": "1", ...(personActive() ? { "X-PK95-Active": "1" } : {}), ...headers }, credentials: "same-origin" };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let res;
   try { res = await fetch(path, opt); } catch (e) { throw Object.assign(new Error("Appliance nicht erreichbar."), { network: true }); }
   let data = {};
   try { data = await res.json(); } catch (e) { /* empty */ }
   if (res.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/setup")) {
-    state.user = null; render(); throw new Error(data.error || "Bitte anmelden.");
+    if (state.user) sessionEnded(); throw new Error(data.error || "Bitte anmelden.");
   }
   if (res.status === 403 && data.totp_required && !state.totpRequired) { state.totpRequired = true; go("/einstellungen/konto"); }
   if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status, data });
   return data;
 }
 const GET = (p) => api("GET", p);
+
+// ---------- end of a sign-in ----------
+// A sign-in ends after a time without use (and at the latest after a maximum duration).
+// The page polls in the background; only requests shortly after a click, key or scroll of
+// the person carry X-PK95-Active and count as use.
+let lastInput = Date.now();
+for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true });
+function personActive() { return Date.now() - lastInput < 60000; }
+let sessionDlg = null;
+function sessionEnded() {
+  state.user = null; state.expired = true;
+  qsa("dialog[open]").forEach((d) => d.close());
+  render();
+}
+async function checkSession() {
+  if (!state.user) return;
+  let s;
+  try { s = await GET("/api/session"); } catch (e) { return; } // appliance away: the next round asks again
+  if (!state.user) return;
+  if (!s.user) return sessionEnded();
+  const ss = s.session;
+  if (ss && ss.left <= 120 && !(ss.max && state.maxWarned)) sessionWarning(ss);
+  else if (sessionDlg && ss && ss.left > 120) sessionDlg.close();
+}
+setInterval(checkSession, 30000);
+function sessionWarning(ss) {
+  const end = Date.now() + ss.left * 1000;
+  if (sessionDlg) { sessionDlg.dataset.end = end; return; }
+  if (ss.max) state.maxWarned = true;
+  const d = sessionDlg = openDialog(`${dlgHead({ ic: "clock", title: ss.max ? "Anmeldung endet bald" : "Abmeldung wegen Inaktivität",
+      text: (ss.max ? "Eine Anmeldung gilt nur begrenzt lange." : `Nach ${ss.idle_minutes === 60 ? "einer Stunde" : ss.idle_minutes > 60 ? ss.idle_minutes / 60 + " Stunden" : ss.idle_minutes + " Minuten"} ohne Benutzung endet die Anmeldung.`)
+        + ` Abmeldung in <b class="mono" data-left></b>.` })}
+    <div class="dlg-foot" style="margin-top:20px"><button class="btn gray" type="button" data-out>Jetzt abmelden</button>${ss.max
+      ? `<button class="btn" type="button" data-close>Verstanden</button>` : `<button class="btn" type="button" data-stay>Angemeldet bleiben</button>`}</div>`);
+  d.dataset.end = end;
+  const out = qs("[data-left]", d);
+  const tick = () => {
+    const left = Math.max(0, Math.round((Number(d.dataset.end) - Date.now()) / 1000));
+    out.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    if (left === 0) { clearInterval(timer); checkSession(); }
+  };
+  const timer = setInterval(tick, 1000);
+  tick();
+  d.addEventListener("close", () => { clearInterval(timer); sessionDlg = null; });
+  const stay = qs("[data-stay]", d);
+  if (stay) stay.onclick = async () => { lastInput = Date.now(); stay.disabled = true; await GET("/api/session").catch(() => {}); d.close(); };
+  qs("[data-out]", d).onclick = async () => { d.close(); await POST("/api/logout").catch(() => {}); state.user = null; render(); };
+}
 const POST = (p, b, h) => api("POST", p, b ?? {}, h);
 const PUT = (p, b) => api("PUT", p, b ?? {});
 const DEL = (p, h) => api("DELETE", p, undefined, h);
@@ -1042,6 +1090,7 @@ async function passkeyCreate(v) {
 
 function loginPage() {
   app.innerHTML = sheet("Anmeldung", `<form novalidate>
+      ${state.expired ? callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Nach dem Anmelden geht es auf dieser Seite weiter.", "", "flat mb16") : ""}
       <div class="form-error" hidden></div>
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
@@ -1067,6 +1116,7 @@ function loginPage() {
   };
 }
 function loggedIn(r) {
+  state.expired = false; state.maxWarned = false;
   state.user = r.user; state.role = r.role || "admin"; state.totpRequired = !!r.totp_required; app.innerHTML = ""; render();
   if (r.recovery_left !== undefined) toast(`Mit Wiederherstellungscode angemeldet. Noch ${r.recovery_left} Codes übrig${r.recovery_left < 4 ? " – bitte unter Einstellungen → Konto neue erzeugen" : ""}.`);
 }
@@ -6536,6 +6586,23 @@ SET_PAGES.zugriff = async (box) => {
       </div>
       <div class="hint">Proxy-Ziel: <code>https://${esc((sys.ips || [])[0] || "IP")}:443</code> (Zertifikatsprüfung aus, selbst signiert) oder <code>http://${esc((sys.ips || [])[0] || "IP")}:80</code>; der Proxy muss dann <code>X-Forwarded-Proto: https</code> mitschicken. Websockets sind nicht nötig.</div>
       <div><button class="btn" type="submit">Speichern</button></div></form></div></div>`;
+  const sp = set.sessions, ch = set.session_choices;
+  const minutes = (m) => m < 60 ? `${m} Minuten` : m === 60 ? "1 Stunde" : `${m / 60} Stunden`;
+  const hours = (h) => h % 24 ? `${h} Stunden` : h === 24 ? "1 Tag" : `${h / 24} Tage`;
+  box.querySelector(".settings-narrow").insertAdjacentHTML("beforeend", `<div class="panel"><div class="panel-head"><div class="panel-title">Abmeldung</div></div>
+    <form class="form" data-sessions novalidate><div class="form-error" hidden></div>
+      <div class="form-grid">
+        ${field({ name: "idle_minutes", label: "Ohne Benutzung abmelden nach", type: "select", value: sp.idle_minutes, options: ch.idle_minutes.slice().sort((a, b) => a - b).map((m) => [m, minutes(m)]), hint: "Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Zwei Minuten vorher fragt die Oberfläche nach." })}
+        ${field({ name: "max_hours", label: "Höchstens angemeldet", type: "select", value: sp.max_hours, options: ch.max_hours.slice().sort((a, b) => a - b).map((h) => [h, hours(h)]), hint: "Danach ist eine neue Anmeldung nötig, auch bei Benutzung." })}
+      </div>
+      <div><button class="btn" type="submit">Speichern</button></div></form></div>`);
+  const sf = qs("[data-sessions]", box);
+  sf.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = formValues(sf);
+    try { showErrors(sf, null); await PUT("/api/settings/sessions", { idle_minutes: Number(v.idle_minutes), max_hours: Number(v.max_hours) }); toast("Gespeichert. Gilt sofort für alle Anmeldungen."); }
+    catch (err) { showErrors(sf, err); }
+  };
   const af = qs("[data-access]", box);
   const av = () => { const v = formValues(af); return { public_url: v.public_url.trim(), trusted_proxies: v.trusted_proxies.split(/[\s,]+/).filter(Boolean) }; };
   af.onsubmit = async (e) => { e.preventDefault(); try { showErrors(af, null); await PUT("/api/settings/access", av()); toast("Gespeichert."); render(); } catch (err) { showErrors(af, err); } };

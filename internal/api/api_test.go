@@ -655,3 +655,30 @@ func TestUSBPassthroughNeedsRoot(t *testing.T) {
 		t.Fatalf("not passed through: %s", usb)
 	}
 }
+
+func TestSessionPolicy(t *testing.T) {
+	cl := login(t)
+	_, out := cl.do("GET", "/api/settings", nil, false)
+	if p := out["sessions"].(map[string]any); p["idle_minutes"] != 60.0 || p["max_hours"] != 12.0 {
+		t.Fatalf("default policy: %v", p)
+	}
+	_, out = cl.do("GET", "/api/session", nil, false)
+	ss, _ := out["session"].(map[string]any)
+	if ss == nil || ss["idle_left"].(float64) < 3590 || ss["idle_minutes"] != 60.0 {
+		t.Fatalf("session info: %v", out)
+	}
+	// Idle time longer than the maximum, or a value not offered: refused.
+	if code, _ := cl.do("PUT", "/api/settings/sessions", map[string]int{"idle_minutes": 480, "max_hours": 8}, true); code != 422 {
+		t.Fatalf("idle above maximum: %d", code)
+	}
+	if code, _ := cl.do("PUT", "/api/settings/sessions", map[string]int{"idle_minutes": 5, "max_hours": 12}, true); code != 422 {
+		t.Fatalf("value not offered: %d", code)
+	}
+	if code, out := cl.do("PUT", "/api/settings/sessions", map[string]int{"idle_minutes": 15, "max_hours": 24}, true); code != 200 {
+		t.Fatalf("save: %d %v", code, out)
+	}
+	_, out = cl.do("GET", "/api/session", nil, false)
+	if ss := out["session"].(map[string]any); ss["idle_left"].(float64) > 15*60 || ss["idle_minutes"] != 15.0 {
+		t.Fatalf("policy not applied: %v", ss)
+	}
+}

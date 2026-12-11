@@ -25,6 +25,7 @@ import (
 
 const (
 	cookieName = "pk95pb_session"
+	// sessionTTL bounds every session; the setting (core.SessionPolicy) ends them sooner.
 	sessionTTL = 7 * 24 * time.Hour
 )
 
@@ -133,6 +134,7 @@ func (s *Server) routes() {
 	a("POST /api/settings/telegram/chats", s.telegramChats)
 	a("GET /api/settings/preview", s.previewMail)
 	a("PUT /api/settings/access", s.putAccess)
+	a("PUT /api/settings/sessions", s.putSessions)
 	a("POST /api/account/password", s.changePassword)
 	a("GET /api/account/totp", s.getTOTP)
 	a("POST /api/account/totp/setup", s.setupTOTP)
@@ -436,11 +438,23 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	has, _ := s.C.St.HasPasskeys("")
 	resp := map[string]any{"setup": n == 0, "version": s.C.Version, "passkeys": has}
 	if c, err := r.Cookie(cookieName); err == nil {
-		if u, err := s.C.St.SessionUser(c.Value); err == nil {
+		if userActive(r) {
+			_ = s.C.St.TouchSession(c.Value)
+		}
+		if ss, err := s.C.St.Session(c.Value, s.C.SessionLimits()); err == nil {
+			u := ss.User
 			resp["user"], resp["role"], resp["totp_required"] = u.Username, u.Role, s.mustSetUpTOTP(u)
+			resp["session"] = map[string]any{"left": ss.Left, "idle_left": ss.IdleLeft, "max": ss.Max, "idle_minutes": s.C.Sessions().IdleMinutes}
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// userActive reports a request the person caused (a change, or a read while they were using
+// the page), as opposed to the page polling in the background. Only these keep a session
+// from ending for inactivity.
+func userActive(r *http.Request) bool {
+	return r.Method != http.MethodGet || r.Header.Get("X-PK95-Active") == "1"
 }
 
 // attempt reserves one try of ip before a credential is checked, so requests running at the
@@ -537,7 +551,7 @@ func (s *Server) loggedIn(r *http.Request, u store.User, how string) {
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(cookieName); err == nil {
-		if u, err := s.C.St.SessionUser(c.Value); err == nil {
+		if u, err := s.C.St.SessionUser(c.Value, s.C.SessionLimits()); err == nil {
 			_ = s.C.St.AddAudit(store.AuditEntry{TS: time.Now().Unix(), User: u.Username, IP: s.clientIP(r), Action: "Abmeldung", Status: http.StatusOK})
 		}
 		_ = s.C.St.DeleteSession(c.Value)

@@ -438,7 +438,7 @@ func TestSelfBackupRoundTrip(t *testing.T) {
 		t.Fatalf("restored marker %q", marker)
 	}
 	// sessions do not come back with the backup (one ended since then would work again)
-	if _, err := st.SessionUser("alte-sitzung"); err == nil {
+	if _, err := st.SessionUser("alte-sitzung", store.SessionLimits{}); err == nil {
 		t.Fatal("a session from the backup must not be restored")
 	}
 	if _, err := os.Stat(filepath.Join(c.DataDir, "restore-staging")); err == nil {
