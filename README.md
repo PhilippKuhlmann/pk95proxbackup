@@ -7,6 +7,8 @@
 Weboberfläche: Darüber richtest du die Sicherungen deiner Proxmox-VE-Umgebung ein, überwachst sie und holst sie
 zurück, von der einzelnen Datei bis zum Neuaufbau nach einem Totalausfall.
 
+Teil von PK95, mehr auf [pk95.de](https://pk95.de/produkte/proxbackup/).
+
 ![Übersicht: Probleme und Hinweise, letzte Sicherung, USB-Kopie und Restore-Test auf einen Blick](docs/screenshots/uebersicht.png)
 
 ```bash
