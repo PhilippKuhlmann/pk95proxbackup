@@ -88,6 +88,18 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
   display: flex; flex-direction: column; justify-content: space-between; overflow-y: auto; transition: transform 0.2s; }
 .nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .nav-head { padding: 12px 8px 0; margin-top: 8px; border-top: 1px solid var(--line); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.025em; color: var(--muted); }
+/* foldable menu groups */
+.nav-group > .nav-head { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 8px 6px; border-left: 0; border-right: 0; border-bottom: 0; border-radius: 0;
+  background: none; font-family: inherit; text-align: left; cursor: pointer; transition: color 0.15s; }
+.nav-group > .nav-head:hover { color: var(--ink); }
+.nav-group > .nav-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--r); }
+.nav-group > .nav-head .icon { width: 14px; height: 14px; transition: transform 0.2s; }
+.nav-group.closed > .nav-head .icon { transform: rotate(-90deg); }
+.nav-sub { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.2s ease; }
+.nav-sub > .nav-list { min-height: 0; overflow: hidden; }
+.nav-group.closed .nav-sub { grid-template-rows: 0fr; }
+.nav-group.closed .nav-sub .nav-link { visibility: hidden; transition: visibility 0s 0.2s; }
+@media (prefers-reduced-motion: reduce) { .nav-sub, .nav-group > .nav-head .icon { transition: none; } }
 .nav-link { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border-radius: var(--r-lg); font-size: 14px; font-weight: 500; color: var(--ink-2); text-decoration: none; transition: background 0.15s, color 0.15s; }
 .nav-link .icon { color: var(--faint); transition: color 0.15s; }
 .nav-link:hover { background: var(--hover); color: var(--accent-ink); }

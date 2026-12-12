@@ -662,6 +662,31 @@ function themeIcon() {
   return icon(dark ? "sun" : "moon");
 }
 
+// The menu groups can be folded; the folded ones are remembered in the browser. The group
+// of the page shown is always open.
+function navClosed() {
+  try { return JSON.parse(localStorage.getItem("pk95pb-nav-zu") || "[]"); } catch (e) { return []; }
+}
+function navGroups(cur) {
+  const items = NAV.filter((n) => state.role === "files" ? (n.path && FILES_NAV.includes(n.path)) : !n.admin || state.role === "admin");
+  const link = (n) => `<li><a class="nav-link" href="${n.path}" data-go ${cur === n.path || (n.path !== "/" && cur.startsWith(n.path)) ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${esc(n.label)}</span></a></li>`;
+  const closed = navClosed();
+  let html = "", group = null;
+  const flush = () => {
+    if (!group || !group.links.length) return;
+    const shut = closed.includes(group.head) && !group.links.some((n) => cur === n.path || (n.path !== "/" && cur.startsWith(n.path)));
+    html += `<li class="nav-group${shut ? " closed" : ""}"><button class="nav-head" type="button" data-nav-head="${esc(group.head)}" aria-expanded="${!shut}">${esc(group.head)}${icon("chevron-down")}</button>
+      <div class="nav-sub"><ul class="nav-list">${group.links.map(link).join("")}</ul></div></li>`;
+  };
+  for (const n of items) {
+    if (n.head) { flush(); group = { head: n.head, links: [] }; }
+    else if (group) group.links.push(n);
+    else html += link(n);
+  }
+  flush();
+  return html;
+}
+
 function shell() {
   const cur = location.pathname;
   let collapsed = false;
@@ -685,13 +710,18 @@ function shell() {
     </nav>
     <div class="scrim" data-scrim></div>
     <aside class="sidebar" aria-label="Seitenleiste">
-      <ul class="nav-list">
-        ${NAV.filter((n) => state.role === "files" ? (n.path && FILES_NAV.includes(n.path)) : !n.admin || state.role === "admin").map((n) => n.head ? `<li class="nav-head">${esc(n.head)}</li>` :
-          `<li><a class="nav-link" href="${n.path}" data-go ${cur === n.path || (n.path !== "/" && cur.startsWith(n.path)) ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${esc(n.label)}</span></a></li>`).join("")}
-      </ul>
+      <ul class="nav-list">${navGroups(cur)}</ul>
       <a href="/einstellungen" data-go class="side-foot" style="text-decoration:none">PK95 ProxBackup v${esc(state.version)}</a>
     </aside>
     <main><div class="wrap" id="page"></div></main>`;
+  qsa("[data-nav-head]").forEach((b) => b.onclick = () => {
+    const g = b.closest(".nav-group"), open = g.classList.contains("closed");
+    g.classList.toggle("closed", !open);
+    b.setAttribute("aria-expanded", open);
+    const closed = navClosed().filter((h) => h !== b.dataset.navHead);
+    if (!open) closed.push(b.dataset.navHead);
+    try { localStorage.setItem("pk95pb-nav-zu", JSON.stringify(closed)); } catch (e) { /* ignore */ }
+  });
   qs("[data-menu]").onclick = () => document.body.classList.toggle("menu-open");
   qs("[data-scrim]").onclick = () => document.body.classList.remove("menu-open");
   qs("[data-collapse]").onclick = () => {
@@ -1000,6 +1030,8 @@ async function render() {
       const p = a.getAttribute("href");
       const on = location.pathname === p || (p !== "/" && location.pathname.startsWith(p));
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+      const g = on && a.closest(".nav-group.closed");
+      if (g) { g.classList.remove("closed"); qs("[data-nav-head]", g).setAttribute("aria-expanded", "true"); }
     });
   }
   // Encryption and delete protection used to be tabs of the settings (links in older mails).
