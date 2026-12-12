@@ -13,5 +13,7 @@ jobs/restores, NFS/SMB shares (systemd mount units) and USB rotation sets (remov
   Space Grotesk, cerulean palette, radii 2–4 px. Keep it in sync with Core, not with pk95dns.
 - New PBS/PVE API calls go into `internal/prox` and must also be simulated in `internal/fake`.
 - Mutating API requests need the header `X-PK95: 1` (CSRF guard); `web/app.js` sets it in `api()`.
+- Sessions: always check a session (`Session`/`SessionUser`) before `TouchSession`, never the other way round –
+  an ended session must not come back. `TouchSession` itself also renews only sessions still valid under the limits.
 - Layout: `internal/core` (logic, monitor, rotation), `internal/api` (HTTP), `internal/app` (wiring, TLS),
   `install/proxmox.sh` (creates the VM on a PVE host), `install/appliance.sh` (installs inside Debian 13).

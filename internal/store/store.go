@@ -489,10 +489,23 @@ func (s *Store) Session(token string, lim SessionLimits) (Session, error) {
 	return ss, nil
 }
 
-// TouchSession notes that the session was used (at most every 15 seconds a write).
-func (s *Store) TouchSession(token string) error {
+// TouchSession notes that the session was used (at most every 15 seconds a write). Only a
+// session that is still valid under lim is renewed: an ended session must never come back.
+// Callers check the session (Session, SessionUser) first and touch it afterwards, never the
+// other way round.
+func (s *Store) TouchSession(token string, lim SessionLimits) error {
 	now := time.Now().Unix()
-	_, err := s.db.Exec("UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND last_seen < ?", now, hashToken(token), now-15)
+	q := "UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND last_seen < ? AND expires_at > ?"
+	args := []any{now, hashToken(token), now - 15, now}
+	if lim.Max > 0 {
+		q += " AND created_at > ?"
+		args = append(args, now-int64(lim.Max.Seconds()))
+	}
+	if lim.Idle > 0 {
+		q += " AND max(last_seen, created_at) > ?"
+		args = append(args, now-int64(lim.Idle.Seconds()))
+	}
+	_, err := s.db.Exec(q, args...)
 	return err
 }
 

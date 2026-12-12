@@ -438,10 +438,15 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	has, _ := s.C.St.HasPasskeys("")
 	resp := map[string]any{"setup": n == 0, "version": s.C.Version, "passkeys": has}
 	if c, err := r.Cookie(cookieName); err == nil {
-		if userActive(r) {
-			_ = s.C.St.TouchSession(c.Value)
+		// Check first, renew afterwards: touching first would bring back a session that ended
+		// for inactivity (the first request after a night carries X-PK95-Active).
+		lim := s.C.SessionLimits()
+		ss, err := s.C.St.Session(c.Value, lim)
+		if err == nil && userActive(r) {
+			_ = s.C.St.TouchSession(c.Value, lim)
+			ss, err = s.C.St.Session(c.Value, lim)
 		}
-		if ss, err := s.C.St.Session(c.Value, s.C.SessionLimits()); err == nil {
+		if err == nil {
 			u := ss.User
 			resp["user"], resp["role"], resp["totp_required"] = u.Username, u.Role, s.mustSetUpTOTP(u)
 			resp["session"] = map[string]any{"left": ss.Left, "idle_left": ss.IdleLeft, "max": ss.Max, "idle_minutes": s.C.Sessions().IdleMinutes}

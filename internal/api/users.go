@@ -139,7 +139,8 @@ func (s *Server) auth(pattern string, next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "Bitte anmelden.")
 			return
 		}
-		u, err := s.C.St.SessionUser(c.Value, s.C.SessionLimits())
+		lim := s.C.SessionLimits()
+		u, err := s.C.St.SessionUser(c.Value, lim)
 		if err != nil {
 			writeErr(w, http.StatusUnauthorized, "Sitzung abgelaufen, bitte neu anmelden.")
 			return
@@ -150,7 +151,7 @@ func (s *Server) auth(pattern string, next http.HandlerFunc) http.Handler {
 			return
 		}
 		if userActive(r) {
-			_ = s.C.St.TouchSession(c.Value)
+			_ = s.C.St.TouchSession(c.Value, lim) // after SessionUser: only a valid session is renewed
 		}
 		if s.mustSetUpTOTP(u) && !totpFree[pattern] {
 			writeJSON(w, http.StatusForbidden, map[string]any{"error": "Für dieses Konto ist die Zwei-Faktor-Anmeldung vorgeschrieben – bitte zuerst einrichten.", "totp_required": true})

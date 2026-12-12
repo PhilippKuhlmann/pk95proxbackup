@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
 
 	"pk95proxbackup/internal/api"
 	"pk95proxbackup/internal/core"
@@ -680,5 +684,30 @@ func TestSessionPolicy(t *testing.T) {
 	_, out = cl.do("GET", "/api/session", nil, false)
 	if ss := out["session"].(map[string]any); ss["idle_left"].(float64) > 15*60 || ss["idle_minutes"] != 15.0 {
 		t.Fatalf("policy not applied: %v", ss)
+	}
+}
+
+// A session that ended for inactivity must not come back when the first request of the
+// next morning is marked as active.
+func TestExpiredSessionStaysEnded(t *testing.T) {
+	cl, c := setup(t)
+	if code, out := cl.do("POST", "/api/setup", map[string]string{"code": "ABCD-EFGH", "username": "admin", "password": "0123456789"}, false); code != 200 {
+		t.Fatalf("setup: %d %v", code, out)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(c.DataDir, "t.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	old := time.Now().Add(-61 * time.Minute).Unix()
+	if _, err := db.Exec("UPDATE sessions SET created_at = ?, last_seen = ?", old, old); err != nil {
+		t.Fatal(err)
+	}
+	code, out := cl.doWith("GET", "/api/session", nil, true, map[string]string{"X-PK95-Active": "1"})
+	if code != 200 || out["user"] != nil || out["session"] != nil {
+		t.Fatalf("expired session answered as signed in: %d %v", code, out)
+	}
+	if code, _ := cl.do("GET", "/api/overview", nil, false); code != 401 {
+		t.Fatalf("protected route after expiry: %d", code)
 	}
 }

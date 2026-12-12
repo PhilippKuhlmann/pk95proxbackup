@@ -49,7 +49,7 @@ func TestSessionLimits(t *testing.T) {
 		t.Fatalf("quiet session: %+v %v", ss, err)
 	}
 	// Using it renews the idle time.
-	if err := s.TouchSession("quiet"); err != nil {
+	if err := s.TouchSession("quiet", lim); err != nil {
 		t.Fatal(err)
 	}
 	if ss, _ := s.Session("quiet", lim); ss.Left < 3590 {
@@ -58,6 +58,19 @@ func TestSessionLimits(t *testing.T) {
 	// Not used for over an hour: ended.
 	age("quiet", 2*time.Hour, 61*time.Minute)
 	gone("quiet")
+
+	// An idle session that ended must not come back when it is touched before it is checked.
+	_ = s.CreateSession("revived", uid, 7*24*time.Hour)
+	age("revived", 10*time.Hour, 61*time.Minute)
+	if err := s.TouchSession("revived", lim); err != nil {
+		t.Fatal(err)
+	}
+	gone("revived")
+	// Nor one past the maximum duration.
+	_ = s.CreateSession("revived-max", uid, 7*24*time.Hour)
+	age("revived-max", 12*time.Hour+time.Minute, 30*time.Second)
+	_ = s.TouchSession("revived-max", lim)
+	gone("revived-max")
 
 	// In use all the time, but signed in 12 hours ago: ended.
 	_ = s.CreateSession("long", uid, 7*24*time.Hour)
