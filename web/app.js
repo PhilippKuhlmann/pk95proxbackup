@@ -3660,7 +3660,7 @@ PAGES["/sicherungen"] = async (el, token) => {
     if (token !== pageToken || !data) return;
     const list = data.guests.filter((g) => {
       if (filter && !`${g.vmid} ${g.name} ${g.node} ${g.cluster_name}`.toLowerCase().includes(filter)) return false;
-      if (onlyNoJob && g.in_job) return false;
+      if (onlyNoJob && (g.in_job || g.no_backup)) return false; // as the overview counts them
       if (onlyIssues) return g.chain.state !== "ok" && !g.no_backup;
       return true;
     });

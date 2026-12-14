@@ -91,3 +91,38 @@ func TestNoBackupMarkGoesAway(t *testing.T) {
 		t.Fatalf("mark of a guest in a job kept: %v", c.NoBackups())
 	}
 }
+
+// Proxmox VE lists templates as "not backed up"; the overview leaves them out like the backup
+// chain does, so its "in no backup job" matches the guests the chain shows without a job.
+func TestOverviewNoJobSkipsTemplates(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	before := clusterOf(t, c.BuildOverview(ctx))
+	fake.Current.PVE.AddTemplate(9000, "debian-13-vorlage", "pve1", "qemu")
+	fake.Current.PVE.AddTemplate(9001, "ct-vorlage", "pve1", "lxc")
+	// no job takes them, so Proxmox VE lists them as not backed up
+	pve, _, err := c.PVE(before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pve.UpdateBackupJob(ctx, "backup-nightly", prox.Params{"exclude": "112,120,130,9000,9001"}); err != nil {
+		t.Fatal(err)
+	}
+	if nb, _ := pve.NotBackedUp(ctx); len(nb) != before.NotBackedUp+2 {
+		t.Fatalf("templates not in the list of Proxmox VE: %+v", nb)
+	}
+	st := clusterOf(t, c.BuildOverview(ctx))
+	if st.NotBackedUp != before.NotBackedUp || st.Guests != before.Guests {
+		t.Fatalf("templates counted: %d in no job (before %d), %d guests (before %d)", st.NotBackedUp, before.NotBackedUp, st.Guests, before.Guests)
+	}
+	gs, _ := c.Coverage(ctx)
+	noJob := 0
+	for _, g := range gs {
+		if !g.InJob && g.NoBackup == nil {
+			noJob++
+		}
+	}
+	if noJob != st.NotBackedUp || len(gs) != st.Guests {
+		t.Fatalf("overview %d in no job of %d, chain %d of %d", st.NotBackedUp, st.Guests, noJob, len(gs))
+	}
+}

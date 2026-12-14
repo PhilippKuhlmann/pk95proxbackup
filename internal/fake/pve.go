@@ -230,6 +230,13 @@ func (p *PVE) AddGuest(id int, name, node, typ, status string) {
 	p.guests = append(p.guests, prox.Guest{VMID: id, Name: name, Node: node, Type: typ, Status: status, MaxDisk: 64 * gib, MaxMem: 4 * gib})
 }
 
+// AddTemplate adds a template (a VM or container that is never started or backed up).
+func (p *PVE) AddTemplate(id int, name, node, typ string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.guests = append(p.guests, prox.Guest{VMID: id, Name: name, Node: node, Type: typ, Status: "stopped", Template: 1, MaxDisk: 32 * gib})
+}
+
 // SetSMBIOS sets the SMBIOS UUID of a VM.
 func (p *PVE) SetSMBIOS(id int, uuid string) { p.smbios[id] = uuid }
 

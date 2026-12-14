@@ -203,15 +203,26 @@ func (c *Core) clusterState(ctx context.Context, cl PVECluster) (ClusterState, [
 	if n, err := pve.Nodes(ctx); err == nil {
 		st.Nodes = len(n)
 	}
+	// Templates and the guests of a restore test count nowhere (as in the backup chain), also
+	// not in the list "in no backup job" Proxmox VE gives, which holds them as well.
+	skip := map[int]bool{}
 	if g, err := pve.Guests(ctx); err == nil {
 		for _, x := range g {
-			if x.Template == 0 {
-				st.Guests++
+			if x.Template != 0 || isTestGuest(x.Tags) {
+				skip[x.VMID] = true
+				continue
 			}
+			st.Guests++
 		}
 	}
 	if g, err := pve.NotBackedUp(ctx); err == nil {
-		st.NotBackedUp, st.nb = len(g), g
+		nb := []prox.Guest{}
+		for _, x := range g {
+			if !skip[x.VMID] {
+				nb = append(nb, x)
+			}
+		}
+		st.NotBackedUp, st.nb = len(nb), nb
 	}
 	if j, err := pve.BackupJobs(ctx); err == nil {
 		st.Jobs = len(j)
