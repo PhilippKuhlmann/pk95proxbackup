@@ -43,7 +43,7 @@ func newTestStorageEnv(t *testing.T) *testStorageEnv {
 // ensure asks for the storage of buero/offsite, which the cluster does not have.
 func (e *testStorageEnv) ensure(ctx context.Context) string {
 	e.t.Helper()
-	name, err := e.c.EnsureStorage(ctx, e.pve, e.cfg, e.srv, "offsite", "", "pve1")
+	name, err := e.c.EnsureStorage(ctx, e.pve, e.cfg, e.srv, "offsite", "", "", "pve1")
 	if err != nil {
 		e.t.Fatal(err)
 	}

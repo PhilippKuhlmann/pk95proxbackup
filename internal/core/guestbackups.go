@@ -19,7 +19,8 @@ type GuestBackupPlace struct {
 	Server     string `json:"server"`
 	ServerName string `json:"server_name"`
 	Store      string `json:"store"`
-	Kind       string `json:"kind"` // fixed, cloud, usb, archive
+	NS         string `json:"ns,omitempty"` // namespace
+	Kind       string `json:"kind"`         // fixed, cloud, usb, archive
 	Label      string `json:"label,omitempty"`
 	Count      int    `json:"count"`
 	Protected  int    `json:"protected"`
@@ -96,40 +97,52 @@ func (c *Core) FindGuestBackups(ctx context.Context, typ, id string) (GuestBacku
 					pl.Kind = "cloud"
 				}
 				if !pl.Mounted {
-					if g, ok := c.StoreContentCached(srv.ID, u.Store).Groups[group]; ok {
-						pl.Count, pl.Last = g.Count, g.Last
-					}
-				} else {
-					snaps, err := pbs.Snapshots(ctx, u.Store, "")
-					if err != nil {
+					if g, ok := c.StoreContentCached(srv.ID, u.Store).Groups[group]; ok && g.Count > 0 {
+						pl.Count, pl.Last, pl.NS = g.Count, g.Last, g.NS
 						mu.Lock()
-						out.Errors = append(out.Errors, srv.Name+" / "+u.Store+": "+err.Error())
+						out.Places = append(out.Places, pl)
 						mu.Unlock()
+					}
+					continue
+				}
+				snaps, err := pbs.AllSnapshots(ctx, u.Store)
+				if err != nil {
+					mu.Lock()
+					out.Errors = append(out.Errors, srv.Name+" / "+u.Store+": "+err.Error())
+					mu.Unlock()
+					continue
+				}
+				// one place per namespace that holds backups of the guest
+				byNS := map[string]*GuestBackupPlace{}
+				var order []string
+				for _, sn := range snaps {
+					if sn.Type != typ || sn.ID != id {
 						continue
 					}
-					for _, sn := range snaps {
-						if sn.Type != typ || sn.ID != id {
-							continue
-						}
-						pl.Count++
-						if sn.Protected {
-							pl.Protected++
-						}
-						if sn.Time > pl.Last {
-							pl.Last = sn.Time
-						}
-						mu.Lock()
-						if sn.Comment != "" && sn.Time > newest {
-							newest, out.Name = sn.Time, sn.Comment
-						}
-						mu.Unlock()
+					p := byNS[sn.NS]
+					if p == nil {
+						x := pl
+						x.NS = sn.NS
+						p = &x
+						byNS[sn.NS] = p
+						order = append(order, sn.NS)
 					}
-				}
-				if pl.Count > 0 {
+					p.Count++
+					if sn.Protected {
+						p.Protected++
+					}
+					p.Last = max(p.Last, sn.Time)
 					mu.Lock()
-					out.Places = append(out.Places, pl)
+					if sn.Comment != "" && sn.Time > newest {
+						newest, out.Name = sn.Time, sn.Comment
+					}
 					mu.Unlock()
 				}
+				mu.Lock()
+				for _, ns := range order {
+					out.Places = append(out.Places, *byNS[ns])
+				}
+				mu.Unlock()
 			}
 		}()
 	}
@@ -177,7 +190,10 @@ func (c *Core) FindGuestBackups(ctx context.Context, typ, id string) (GuestBacku
 		if a.ServerName != b.ServerName {
 			return a.ServerName < b.ServerName
 		}
-		return a.Store < b.Store
+		if a.Store != b.Store {
+			return a.Store < b.Store
+		}
+		return a.NS < b.NS
 	})
 	sort.Strings(out.InJob)
 	return out, nil
@@ -190,15 +206,16 @@ type GuestDeleteResult struct {
 	Failed  []string `json:"failed"` // datastores that could not be cleaned
 }
 
-// DeleteGuestBackups removes the backups of a guest from the given datastores ("server/store").
-// Protected backups stay.
+// DeleteGuestBackups removes the backups of a guest from the given datastores
+// ("server/store" or "server/store/namespace"). Protected backups stay.
 func (c *Core) DeleteGuestBackups(ctx context.Context, typ, id string, places []string) (GuestDeleteResult, error) {
 	res := GuestDeleteResult{Kept: []string{}, Failed: []string{}}
 	if err := checkGuestID(typ, id); err != nil {
 		return res, err
 	}
 	for _, p := range places {
-		srvID, store, ok := strings.Cut(p, "/")
+		srvID, rest, ok := strings.Cut(p, "/")
+		store, ns, _ := strings.Cut(rest, "/")
 		if !ok || store == "" {
 			res.Failed = append(res.Failed, p+": unbekannter Datastore")
 			continue
@@ -209,7 +226,10 @@ func (c *Core) DeleteGuestBackups(ctx context.Context, typ, id string, places []
 			continue
 		}
 		where := srv.Name + " / " + store
-		snaps, err := pbs.Snapshots(ctx, store, "")
+		if ns != "" {
+			where += " / " + ns
+		}
+		snaps, err := pbs.Snapshots(ctx, store, ns)
 		if err != nil {
 			res.Failed = append(res.Failed, where+": "+err.Error())
 			continue
@@ -228,14 +248,14 @@ func (c *Core) DeleteGuestBackups(ctx context.Context, typ, id string, places []
 		deleted := 0
 		if protected == 0 && len(mine) > 0 {
 			// the whole group at once (owner and notes go too)
-			if err := pbs.DeleteGroup(ctx, store, "", typ, id); err != nil {
+			if err := pbs.DeleteGroup(ctx, store, ns, typ, id); err != nil {
 				res.Failed = append(res.Failed, where+": "+err.Error())
 				continue
 			}
 			deleted = len(mine)
 		} else {
 			for _, t := range mine {
-				if err := pbs.DeleteSnapshot(ctx, store, "", typ, id, t); err != nil {
+				if err := pbs.DeleteSnapshot(ctx, store, ns, typ, id, t); err != nil {
 					res.Failed = append(res.Failed, where+": "+err.Error())
 					break
 				}
@@ -247,7 +267,7 @@ func (c *Core) DeleteGuestBackups(ctx context.Context, typ, id string, places []
 		}
 		res.Deleted += deleted
 		c.forgetSnapshots(srv.ID, store, typ, id, deleted)
-		if groups, err := pbs.Groups(ctx, store); err == nil {
+		if groups, err := pbs.AllGroups(ctx, store); err == nil {
 			c.SaveContent(srv.ID, store, groups)
 		}
 	}

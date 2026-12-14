@@ -25,6 +25,7 @@ type TestStorage struct {
 	PBS     string `json:"pbs"`     // ID
 	Storage string `json:"storage"`
 	Store   string `json:"store"`
+	NS      string `json:"ns,omitempty"`  // namespace
 	Token   string `json:"token"`         // its login on the Backup Server: user@realm!name
 	Key     string `json:"key,omitempty"` // fingerprint of its encryption key
 	Retry   int64  `json:"retry,omitempty"`
@@ -163,7 +164,7 @@ func (c *Core) removeTestStorage(ctx context.Context, cl PVECluster, t TestStora
 	}
 	if i := slices.IndexFunc(storages, func(s prox.Storage) bool { return s.Storage == t.Storage }); i >= 0 {
 		s := storages[i]
-		if s.Type != "pbs" || s.Username != t.Token || s.Datastore != t.Store || s.Namespace != "" || enckey.ID(s.EncryptionKey) != enckey.ID(t.Key) {
+		if s.Type != "pbs" || s.Username != t.Token || s.Datastore != t.Store || s.Namespace != t.NS || enckey.ID(s.EncryptionKey) != enckey.ID(t.Key) {
 			return "Seine Einstellungen wurden inzwischen geändert.", false, nil
 		}
 		if keep, err = c.storageUse(ctx, pve, cl, t.Storage); keep != "" || err != nil {

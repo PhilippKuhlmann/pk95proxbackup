@@ -18,8 +18,9 @@ import (
 
 // GroupSeen is a backup group of a datastore: newest backup and number of backups.
 type GroupSeen struct {
-	Last  int64 `json:"last"`
-	Count int   `json:"count"`
+	Last  int64  `json:"last"`
+	Count int    `json:"count"`
+	NS    string `json:"ns,omitempty"` // namespace of the newest backup
 }
 
 // StoreContent is what a datastore held when it was last read.
@@ -28,11 +29,18 @@ type StoreContent struct {
 	Groups map[string]GroupSeen `json:"groups"` // "vm/100"
 }
 
-// SaveContent remembers the groups of a datastore.
+// SaveContent remembers the groups of a datastore. Groups of the same guest in several
+// namespaces (prox.PBS.AllGroups) count together.
 func (c *Core) SaveContent(srvID, store string, groups []prox.Group) {
 	sc := StoreContent{At: time.Now().Unix(), Groups: map[string]GroupSeen{}}
 	for _, g := range groups {
-		sc.Groups[g.Type+"/"+g.ID] = GroupSeen{Last: g.LastBackup, Count: g.Count}
+		k := g.Type + "/" + g.ID
+		x := sc.Groups[k]
+		ns := x.NS
+		if x.Count == 0 || g.LastBackup > x.Last {
+			ns = g.NS
+		}
+		sc.Groups[k] = GroupSeen{Last: max(x.Last, g.LastBackup), Count: x.Count + g.Count, NS: ns}
 	}
 	_ = c.St.SetSetting("content:"+usageKey(srvID, store), sc)
 }
@@ -75,6 +83,7 @@ type BackupRef struct {
 	Server     string `json:"server"`
 	ServerName string `json:"server_name"`
 	Store      string `json:"store"`
+	NS         string `json:"ns,omitempty"` // namespace of the newest backup there
 	Last       int64  `json:"last"`
 	Count      int    `json:"count"`
 	Kind       string `json:"kind"`           // fixed, cloud (S3), usb, archive
@@ -287,7 +296,8 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 					}
 					seen = content.At
 				} else {
-					groups, err := pbs.Groups(ctx, u.Store)
+					// All namespaces: Proxmox VE storages often write into one per cluster.
+					groups, err := pbs.AllGroups(ctx, u.Store)
 					if err != nil {
 						continue
 					}
@@ -296,7 +306,7 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 				}
 				mu.Lock()
 				for g, x := range content.Groups {
-					refs[g] = append(refs[g], BackupRef{Server: srv.ID, ServerName: srv.Name, Store: u.Store, Last: x.Last, Count: x.Count, Kind: kind, Seen: seen, Label: label})
+					refs[g] = append(refs[g], BackupRef{Server: srv.ID, ServerName: srv.Name, Store: u.Store, NS: x.NS, Last: x.Last, Count: x.Count, Kind: kind, Seen: seen, Label: label})
 					if (kind == "fixed" || kind == "cloud") && (strings.HasPrefix(g, "vm/") || strings.HasPrefix(g, "ct/")) {
 						fixedServers[srv.ID+"|"+kind] = true
 					}

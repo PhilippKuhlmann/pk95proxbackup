@@ -109,6 +109,10 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   der nur die kopierten Datastores lesen darf.
 - **PBS in Proxmox VE eintragen** mit einem Klick: Die Appliance legt auf dem PBS einen eigenen Token an, der nur diesen
   Datastore benutzen darf, und trägt den Speicher in Proxmox VE ein.
+- **Namespaces:** Sichert Proxmox VE in einen Namespace (z. B. einen je Cluster), zählen diese Sicherungen überall mit –
+  Sicherungskette, Wiederherstellen, Restore-Tests, Notfall-Wiederherstellung, Langzeitschutz, Löschalarm und die Liste
+  der Sicherungen eines Datastores. Zum Wiederherstellen nutzt die Appliance einen Speicher, der genau diesen Namespace
+  liest, und trägt ihn bei Bedarf selbst ein.
 - **Bandbreite und Zeitfenster:** je Backup-Server Grenzen für Empfangen und Senden – immer oder zu festen Zeiten
   (z. B. Mo–Fr 7–19 Uhr), für alle oder bestimmte Adressen (Traffic Control von PBS). Je Kopierjob eine Obergrenze und
   „spätestens fertig um“: Läuft die Kopie dann noch, hält die Appliance sie an, der nächste Lauf setzt fort. Für

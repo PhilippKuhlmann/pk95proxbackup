@@ -303,15 +303,20 @@ func (p *PBS) BackupOnto(st, owner, typ, id string, t time.Time, size int64) err
 }
 
 func (p *PBS) AddSnapshot(st, typ, id string, t, size int64) {
+	p.AddSnapshotNS(st, "", typ, id, t, size)
+}
+
+// AddSnapshotNS adds a snapshot to a namespace of a datastore ("" = the root namespace).
+func (p *PBS) AddSnapshotNS(st, ns, typ, id string, t, size int64) {
 	s := p.stores[st]
-	// a snapshot is unique by type, ID and time (as in PBS): early in a month a daily backup
-	// and the seeded month-end backup of VM 100 fall on the same minute
+	// a snapshot is unique by namespace, type, ID and time (as in PBS): early in a month a
+	// daily backup and the seeded month-end backup of VM 100 fall on the same minute
 	for _, x := range s.snaps {
-		if x.Type == typ && x.ID == id && x.Time == t {
+		if x.NS == ns && x.Type == typ && x.ID == id && x.Time == t {
 			return
 		}
 	}
-	s.snaps = append(s.snaps, prox.Snapshot{Type: typ, ID: id, Time: t, Size: size, Owner: "pk95-pve@pbs!pve-cluster", Verification: &struct {
+	s.snaps = append(s.snaps, prox.Snapshot{NS: ns, Type: typ, ID: id, Time: t, Size: size, Owner: "pk95-pve@pbs!pve-cluster", Verification: &struct {
 		State string `json:"state"`
 	}{State: "ok"}})
 }
@@ -787,7 +792,7 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "protected":
 			t, _ := strconv.ParseInt(f.Get("backup-time"), 10, 64)
 			for i := range s.snaps {
-				if sn := s.snaps[i]; sn.Type == f.Get("backup-type") && sn.ID == f.Get("backup-id") && sn.Time == t {
+				if sn := s.snaps[i]; sn.NS == f.Get("ns") && sn.Type == f.Get("backup-type") && sn.ID == f.Get("backup-id") && sn.Time == t {
 					s.snaps[i].Protected = boolv(f.Get("protected"))
 					data(w, nil)
 					return
@@ -799,13 +804,13 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				t, _ := strconv.ParseInt(f.Get("backup-time"), 10, 64)
 				keep := s.snaps[:0]
 				for _, sn := range s.snaps {
-					if sn.Type == f.Get("backup-type") && sn.ID == f.Get("backup-id") && sn.Time == t && sn.Protected {
+					if sn.NS == f.Get("ns") && sn.Type == f.Get("backup-type") && sn.ID == f.Get("backup-id") && sn.Time == t && sn.Protected {
 						apiErr(w, 400, "cannot remove protected snapshot")
 						return
 					}
 				}
 				for _, sn := range s.snaps {
-					if !(sn.Type == f.Get("backup-type") && sn.ID == f.Get("backup-id") && sn.Time == t) {
+					if !(sn.NS == f.Get("ns") && sn.Type == f.Get("backup-type") && sn.ID == f.Get("backup-id") && sn.Time == t) {
 						keep = append(keep, sn)
 					}
 				}
@@ -817,7 +822,7 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				apiErr(w, 400, "datastore is not mounted")
 				return
 			}
-			data(w, withFiles(s.snaps))
+			data(w, withFiles(inNS(s.snaps, f.Get("ns"))))
 		case "download-decoded":
 			if b, ok := p.blob(seg[2], f.Get("backup-type"), f.Get("backup-id"), f.Get("backup-time"), f.Get("file-name")); ok {
 				w.Header().Set("Content-Type", "application/octet-stream")
@@ -853,7 +858,7 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if m == "DELETE" {
 				keep, kept := s.snaps[:0], 0
 				for _, sn := range s.snaps {
-					if sn.Type != f.Get("backup-type") || sn.ID != f.Get("backup-id") {
+					if sn.NS != f.Get("ns") || sn.Type != f.Get("backup-type") || sn.ID != f.Get("backup-id") {
 						keep = append(keep, sn)
 					} else if sn.Protected {
 						keep = append(keep, sn)
@@ -873,7 +878,7 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			groups := map[string]*prox.Group{}
-			for _, sn := range s.snaps {
+			for _, sn := range inNS(s.snaps, f.Get("ns")) {
 				k := sn.Type + "/" + sn.ID
 				g := groups[k]
 				if g == nil {
@@ -888,6 +893,25 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			out := []prox.Group{}
 			for _, g := range groups {
 				out = append(out, *g)
+			}
+			data(w, out)
+		case "namespace":
+			if !s.mounted {
+				apiErr(w, 400, "datastore '"+seg[2]+"' is not mounted")
+				return
+			}
+			// like PBS: the root namespace and every other one, parents before children
+			seen := map[string]bool{"": true}
+			out := []map[string]string{{"ns": ""}}
+			for _, sn := range s.snaps {
+				parts := strings.Split(sn.NS, "/")
+				for i := range parts {
+					ns := strings.Join(parts[:i+1], "/")
+					if sn.NS != "" && !seen[ns] {
+						seen[ns] = true
+						out = append(out, map[string]string{"ns": ns})
+					}
+				}
 			}
 			data(w, out)
 		default:
@@ -1250,6 +1274,17 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // withFiles adds the archives Proxmox VE writes: VMs one image per disk (VM 101 has a data
 // disk), containers one pxar archive.
+// inNS returns the snapshots of one namespace, as a listing of Proxmox Backup Server does.
+func inNS(snaps []prox.Snapshot, ns string) []prox.Snapshot {
+	var out []prox.Snapshot
+	for _, sn := range snaps {
+		if sn.NS == ns {
+			out = append(out, sn)
+		}
+	}
+	return out
+}
+
 func withFiles(snaps []prox.Snapshot) []prox.Snapshot {
 	out := make([]prox.Snapshot, len(snaps))
 	for i, sn := range snaps {

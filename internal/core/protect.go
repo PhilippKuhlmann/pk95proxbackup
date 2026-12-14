@@ -379,7 +379,11 @@ var autoProtectMu sync.Mutex
 const autoProtectEvery = 6 * time.Hour
 
 func snapKey(srv, store string, s prox.Snapshot) string {
-	return srv + "|" + store + "|" + s.Type + "|" + s.ID + "|" + strconv.FormatInt(s.Time, 10)
+	typ := s.Type
+	if s.NS != "" { // keys of the root namespace stay as they were before namespaces counted
+		typ = s.NS + ":" + typ
+	}
+	return srv + "|" + store + "|" + typ + "|" + s.ID + "|" + strconv.FormatInt(s.Time, 10)
 }
 
 func (c *Core) autoProtect() autoProtectState {
@@ -433,7 +437,7 @@ func wantedProtected(snaps []prox.Snapshot, months, years int, now time.Time) ma
 			continue
 		}
 		t := time.Unix(s.Time, 0).In(now.Location())
-		g := s.Type + "/" + s.ID
+		g := s.NS + "|" + s.Type + "/" + s.ID
 		m := t.Year()*12 + int(t.Month()) - 1
 		if months > 0 && m < curMonth && m >= curMonth-months {
 			k := g + "|" + strconv.Itoa(m)
@@ -480,7 +484,7 @@ func (c *Core) RunAutoProtect(ctx context.Context) error {
 			if ds.BackingDevice != "" { // removable disks: their content is managed by the rotation
 				continue
 			}
-			snaps, err := pbs.Snapshots(ctx, ds.Name, "")
+			snaps, err := pbs.AllSnapshots(ctx, ds.Name) // every namespace
 			if err != nil {
 				problems = append(problems, srv.Name+" / "+ds.Name+": "+err.Error())
 				continue
@@ -496,7 +500,7 @@ func (c *Core) RunAutoProtect(ctx context.Context) error {
 				if st.Exempt[k] || s.Protected {
 					continue // lifted by hand, or protected already (by hand or by us)
 				}
-				if err := pbs.SetProtected(ctx, ds.Name, "", s.Type, s.ID, s.Time, true); err != nil {
+				if err := pbs.SetProtected(ctx, ds.Name, s.NS, s.Type, s.ID, s.Time, true); err != nil {
 					problems = append(problems, fmt.Sprintf("%s / %s %s/%s: %v", srv.Name, ds.Name, s.Type, s.ID, err))
 					continue
 				}
@@ -514,7 +518,7 @@ func (c *Core) RunAutoProtect(ctx context.Context) error {
 					continue
 				}
 				if s, ok := exists[k]; ok && s.Protected {
-					if err := pbs.SetProtected(ctx, ds.Name, "", s.Type, s.ID, s.Time, false); err != nil {
+					if err := pbs.SetProtected(ctx, ds.Name, s.NS, s.Type, s.ID, s.Time, false); err != nil {
 						problems = append(problems, fmt.Sprintf("%s / %s %s/%s: %v", srv.Name, ds.Name, s.Type, s.ID, err))
 						continue
 					}
@@ -545,18 +549,18 @@ func (c *Core) RunAutoProtect(ctx context.Context) error {
 
 // ProtectSnapshot protects one snapshot by hand or lifts the protection. Lifting an automatic
 // protection by hand keeps the appliance from setting it again.
-func (c *Core) ProtectSnapshot(ctx context.Context, srvID, store, typ, id string, t int64, on bool) error {
+func (c *Core) ProtectSnapshot(ctx context.Context, srvID, store, ns, typ, id string, t int64, on bool) error {
 	pbs, _, err := c.PBS(srvID)
 	if err != nil {
 		return err
 	}
-	if err := pbs.SetProtected(ctx, store, "", typ, id, t, on); err != nil {
+	if err := pbs.SetProtected(ctx, store, ns, typ, id, t, on); err != nil {
 		return err
 	}
 	autoProtectMu.Lock()
 	defer autoProtectMu.Unlock()
 	st := c.autoProtect()
-	k := snapKey(srvID, store, prox.Snapshot{Type: typ, ID: id, Time: t})
+	k := snapKey(srvID, store, prox.Snapshot{NS: ns, Type: typ, ID: id, Time: t})
 	if on {
 		delete(st.Exempt, k)
 	} else if _, mine := st.Protected[k]; mine {
@@ -607,7 +611,8 @@ func (c *Core) WatchDeletions(ctx context.Context) {
 			if ds.BackingDevice != "" {
 				continue
 			}
-			snaps, err := pbs.Snapshots(ctx, ds.Name, "")
+			// every namespace; a guest counts once over all of them
+			snaps, err := pbs.AllSnapshots(ctx, ds.Name)
 			if err != nil {
 				continue
 			}

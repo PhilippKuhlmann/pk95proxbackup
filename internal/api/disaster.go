@@ -56,7 +56,7 @@ func suggestStage(name string) int {
 
 func (s *Server) disasterGuests(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	pbs, _, err := s.C.PBS(q.Get("pbs"))
+	pbs, srv, err := s.C.PBS(q.Get("pbs"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -64,12 +64,27 @@ func (s *Server) disasterGuests(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	store := q.Get("store")
-	list, err := s.sourceGuests(ctx, pbs, store)
+	all, err := s.sourceGuests(ctx, srv, store)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	snaps, err := pbs.Snapshots(ctx, store, "")
+	// A guest with backups in two namespaces counts once, with its newest backup (the
+	// recovery restores that one, see core.StartDisaster).
+	var list []sourceGuest
+	at := map[string]int{}
+	for _, g := range all {
+		k := g.Type + "/" + strconv.Itoa(g.VMID)
+		if i, ok := at[k]; ok {
+			if g.Last > list[i].Last {
+				list[i] = g
+			}
+			continue
+		}
+		at[k] = len(list)
+		list = append(list, g)
+	}
+	snaps, err := pbs.AllSnapshots(ctx, store)
 	if err != nil {
 		fail(w, err)
 		return

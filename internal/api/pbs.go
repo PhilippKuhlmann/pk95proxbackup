@@ -683,7 +683,8 @@ func (s *Server) datastoreAction(w http.ResponseWriter, r *http.Request) {
 
 type snapshotView struct {
 	prox.Snapshot
-	AutoProtected bool `json:"auto_protected,omitempty"` // protected by the appliance (monthly/yearly)
+	NS            string `json:"ns,omitempty"`             // namespace
+	AutoProtected bool   `json:"auto_protected,omitempty"` // protected by the appliance (monthly/yearly)
 }
 
 func (s *Server) snapshots(w http.ResponseWriter, r *http.Request) {
@@ -693,7 +694,12 @@ func (s *Server) snapshots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	store := r.PathValue("store")
-	snaps, err := pbs.Snapshots(r.Context(), store, r.URL.Query().Get("ns"))
+	var snaps []prox.Snapshot
+	if q := r.URL.Query(); q.Has("ns") {
+		snaps, err = pbs.Snapshots(r.Context(), store, q.Get("ns"))
+	} else {
+		snaps, err = pbs.AllSnapshots(r.Context(), store) // every namespace
+	}
 	if err != nil {
 		fail(w, err)
 		return
@@ -703,7 +709,7 @@ func (s *Server) snapshots(w http.ResponseWriter, r *http.Request) {
 	out := make([]snapshotView, 0, len(snaps))
 	for _, sn := range snaps {
 		_, mine := auto[core.SnapKey(srv.ID, store, sn)]
-		out = append(out, snapshotView{Snapshot: sn, AutoProtected: mine && sn.Protected})
+		out = append(out, snapshotView{Snapshot: sn, NS: sn.NS, AutoProtected: mine && sn.Protected})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"snapshots": out})
 }
@@ -731,6 +737,7 @@ func (s *Server) deleteSnapshot(w http.ResponseWriter, r *http.Request) {
 // protectSnapshot protects a snapshot from pruning and deletion, or lifts the protection.
 func (s *Server) protectSnapshot(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		NS        string `json:"ns"` // namespace
 		Type      string `json:"type"`
 		ID        string `json:"bid"`
 		Time      int64  `json:"time"`
@@ -745,7 +752,7 @@ func (s *Server) protectSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	store := r.PathValue("store")
-	if err := s.C.ProtectSnapshot(r.Context(), srv.ID, store, req.Type, req.ID, req.Time, req.Protected); err != nil {
+	if err := s.C.ProtectSnapshot(r.Context(), srv.ID, store, req.NS, req.Type, req.ID, req.Time, req.Protected); err != nil {
 		fail(w, err)
 		return
 	}

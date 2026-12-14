@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -256,6 +257,9 @@ func (p *PBS) VerifyAll(ctx context.Context, store string) (string, error) {
 
 // Snapshot is an entry of /admin/datastore/{store}/snapshots.
 type Snapshot struct {
+	// NS is the namespace of the snapshot. Proxmox Backup Server does not send it (a listing
+	// covers one namespace); the simulation uses it to file snapshots.
+	NS           string         `json:"-"`
 	Type         string         `json:"backup-type"`
 	ID           string         `json:"backup-id"`
 	Time         int64          `json:"backup-time"`
@@ -277,11 +281,35 @@ type SnapshotFile struct {
 	CryptMode string `json:"crypt-mode,omitempty"`
 }
 
-// Snapshots lists all snapshots of a datastore (root namespace or ns).
+// Snapshots lists all snapshots of one namespace of a datastore ("" = the root namespace).
 func (p *PBS) Snapshots(ctx context.Context, store, ns string) ([]Snapshot, error) {
 	var out []Snapshot
 	err := p.Do(ctx, http.MethodGet, "/admin/datastore/"+url.PathEscape(store)+"/snapshots", Params{"ns": EmptyNil(ns)}, &out)
+	for i := range out {
+		out[i].NS = ns
+	}
 	return out, err
+}
+
+// AllSnapshots lists the snapshots of every namespace of a datastore (Snapshot.NS says
+// where). When the namespaces cannot be listed, only the root namespace is read.
+func (p *PBS) AllSnapshots(ctx context.Context, store string) ([]Snapshot, error) {
+	nss, err := p.Namespaces(ctx, store)
+	if err != nil {
+		nss = []string{""}
+	}
+	var out []Snapshot
+	for _, ns := range nss {
+		list, err := p.Snapshots(ctx, store, ns)
+		if err != nil {
+			if ns == "" {
+				return nil, err
+			}
+			continue // a namespace removed in the meantime
+		}
+		out = append(out, list...)
+	}
+	return out, nil
 }
 
 // DeleteSnapshot removes one snapshot.
@@ -312,13 +340,61 @@ type Group struct {
 	Count      int    `json:"backup-count"`
 	Owner      string `json:"owner"`
 	Comment    string `json:"comment"`
+	// NS is the namespace of the group (set by AllGroups; not part of the API answer).
+	NS string `json:"ns,omitempty"`
 }
 
-// Groups lists the backup groups of a datastore.
+// Groups lists the backup groups of the root namespace of a datastore.
 func (p *PBS) Groups(ctx context.Context, store string) ([]Group, error) {
+	return p.GroupsIn(ctx, store, "")
+}
+
+// GroupsIn lists the backup groups of one namespace ("" = the root namespace).
+func (p *PBS) GroupsIn(ctx context.Context, store, ns string) ([]Group, error) {
 	var out []Group
-	err := p.Do(ctx, http.MethodGet, "/admin/datastore/"+url.PathEscape(store)+"/groups", nil, &out)
+	err := p.Do(ctx, http.MethodGet, "/admin/datastore/"+url.PathEscape(store)+"/groups", Params{"ns": EmptyNil(ns)}, &out)
+	for i := range out {
+		out[i].NS = ns
+	}
 	return out, err
+}
+
+// Namespaces lists the namespaces of a datastore, the root namespace ("") first.
+func (p *PBS) Namespaces(ctx context.Context, store string) ([]string, error) {
+	var list []struct {
+		NS string `json:"ns"`
+	}
+	if err := p.Do(ctx, http.MethodGet, "/admin/datastore/"+url.PathEscape(store)+"/namespace", nil, &list); err != nil {
+		return nil, err
+	}
+	out := []string{""}
+	for _, n := range list {
+		if n.NS != "" && !slices.Contains(out, n.NS) {
+			out = append(out, n.NS)
+		}
+	}
+	return out, nil
+}
+
+// AllGroups lists the backup groups of every namespace of a datastore (Group.NS says where).
+// When the namespaces cannot be listed, only the root namespace is read.
+func (p *PBS) AllGroups(ctx context.Context, store string) ([]Group, error) {
+	nss, err := p.Namespaces(ctx, store)
+	if err != nil {
+		nss = []string{""}
+	}
+	var out []Group
+	for _, ns := range nss {
+		gs, err := p.GroupsIn(ctx, store, ns)
+		if err != nil {
+			if ns == "" {
+				return nil, err
+			}
+			continue // a namespace removed in the meantime
+		}
+		out = append(out, gs...)
+	}
+	return out, nil
 }
 
 // Job is a sync, prune or verify job with its run state (GET /admin/sync etc.).

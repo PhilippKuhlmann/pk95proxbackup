@@ -78,7 +78,7 @@ func TestAutoProtect(t *testing.T) {
 		t.Fatal("protected snapshot deleted")
 	}
 	// lifted by hand: stays lifted
-	if err := c.ProtectSnapshot(ctx, "local", "backup", one.Type, one.ID, one.Time, false); err != nil {
+	if err := c.ProtectSnapshot(ctx, "local", "backup", "", one.Type, one.ID, one.Time, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.RunAutoProtect(ctx); err != nil {
@@ -214,5 +214,39 @@ func TestCopyWindow(t *testing.T) {
 	}
 	if c.SetCopyWindow("local", "x", "25:00") == nil {
 		t.Fatal("bad time accepted")
+	}
+}
+
+// Month ends of backups in a namespace are protected in their namespace, and the same guest in
+// two namespaces is judged per namespace.
+func TestAutoProtectNamespaces(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	now := time.Now()
+	monthEnd := time.Date(now.Year(), now.Month(), 0, 21, 0, 0, 0, now.Location()) // end of last month
+	for _, ns := range []string{"pve-ha01", "pve-ha02"} {
+		fake.Current.Local.AddSnapshotNS("backup", ns, "vm", "141", monthEnd.Add(-24*time.Hour).Unix(), 1<<30)
+		fake.Current.Local.AddSnapshotNS("backup", ns, "vm", "141", monthEnd.Unix(), 1<<30)
+	}
+	if err := c.SetProtectSettings(core.ProtectSettings{Months: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RunAutoProtect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pbs, _, _ := c.PBS("local")
+	for _, ns := range []string{"pve-ha01", "pve-ha02"} {
+		snaps, err := pbs.Snapshots(ctx, "backup", ns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range snaps {
+			if want := s.Time == monthEnd.Unix(); s.Protected != want {
+				t.Errorf("%s %s/%s %s: protected %v, want %v", ns, s.Type, s.ID, time.Unix(s.Time, 0).Format("02.01. 15:04"), s.Protected, want)
+			}
+		}
+	}
+	if _, ok := c.AutoProtected()[core.SnapKey("local", "backup", prox.Snapshot{NS: "pve-ha01", Type: "vm", ID: "141", Time: monthEnd.Unix()})]; !ok {
+		t.Fatal("not remembered as protected by the appliance")
 	}
 }

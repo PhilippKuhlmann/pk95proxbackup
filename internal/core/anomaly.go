@@ -347,7 +347,7 @@ func (c *Core) AckAnomaly(ctx context.Context, id, by string) error {
 		if err != nil {
 			return err
 		}
-		snap := prox.Snapshot{Type: a.Type, ID: a.GuestID, Time: a.Kept}
+		snap := prox.Snapshot{NS: a.NS, Type: a.Type, ID: a.GuestID, Time: a.Kept}
 		if _, auto := c.AutoProtected()[snapKey(a.ServerID, a.Store, snap)]; !auto {
 			if err := pbs.SetProtected(ctx, a.Store, a.NS, a.Type, a.GuestID, a.Kept, false); err != nil && !prox.IsStatus(err, 404) {
 				return fmt.Errorf("Schutz aufheben: %w", err)

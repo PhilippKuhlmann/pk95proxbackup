@@ -258,7 +258,7 @@ func (c *Core) runDR(ctx context.Context, run *DRRun, pve *prox.PVE, cl PVEClust
 			return
 		}
 	}
-	snaps, err := pbs.Snapshots(bg, run.Store, "")
+	snaps, err := pbs.AllSnapshots(bg, run.Store) // every namespace
 	if err != nil {
 		c.drFailAll(run, "Sicherungen von "+run.Store+" nicht lesbar: "+err.Error())
 		return
@@ -295,7 +295,7 @@ func (c *Core) runDR(ctx context.Context, run *DRRun, pve *prox.PVE, cl PVEClust
 			continue
 		}
 		set(func(g *DRGuest) { g.Backup = snap.Time })
-		storage, err := c.storageForKey(bg, storages, pve, cl, srv, run.Store, snap.Fingerprint, run.Node)
+		storage, err := c.storageForKey(bg, storages, pve, cl, srv, run.Store, snap.NS, snap.Fingerprint, run.Node)
 		if err != nil {
 			set(func(g *DRGuest) { g.Status, g.Info = "error", err.Error() })
 			continue

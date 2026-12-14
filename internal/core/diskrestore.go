@@ -26,6 +26,7 @@ type DiskRestoreRequest struct {
 	Cluster string `json:"cluster"`
 	Server  string `json:"pbs"`
 	Store   string `json:"store"`
+	NS      string `json:"ns"` // namespace of the backup
 	Source  int    `json:"bid"`
 	Time    int64  `json:"time"`
 	Drive   string `json:"drive"`  // scsi1, virtio0, …
@@ -134,7 +135,7 @@ func (c *Core) StartDiskRestore(ctx context.Context, req DiskRestoreRequest) (Di
 		}
 	}
 	// The backup and its disks.
-	snaps, err := c.PBSClient(srv).Snapshots(ctx, req.Store, "")
+	snaps, err := c.PBSClient(srv).Snapshots(ctx, req.Store, req.NS)
 	if err != nil {
 		return DiskRestoreJob{}, nil, err
 	}
@@ -200,7 +201,7 @@ func (c *Core) StartDiskRestore(ctx context.Context, req DiskRestoreRequest) (Di
 	if c.EnsureStorage == nil {
 		return DiskRestoreJob{}, nil, errors.New("Speicher für die Sicherung nicht verfügbar")
 	}
-	volStorage, err := c.EnsureStorage(ctx, pve, cl, srv, req.Store, snap.Fingerprint, target.Node)
+	volStorage, err := c.EnsureStorage(ctx, pve, cl, srv, req.Store, req.NS, snap.Fingerprint, target.Node)
 	if err != nil {
 		return DiskRestoreJob{}, nil, fmt.Errorf("Datastore %s in Proxmox VE: %w", req.Store, err)
 	}

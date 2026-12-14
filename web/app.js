@@ -2444,7 +2444,7 @@ async function snapshotsDialog(srv, store) {
   const body = qs("[data-body]", d);
   const draw = () => {
     const f = qs("[data-filter]", d).value.trim().toLowerCase();
-    const list = snaps.filter((s) => !f || `${s["backup-type"]}/${s["backup-id"]} ${s.comment || ""}`.toLowerCase().includes(f));
+    const list = snaps.filter((s) => !f || `${s["backup-type"]}/${s["backup-id"]} ${s.ns || ""} ${s.comment || ""}`.toLowerCase().includes(f));
     qs("[data-count]", d).textContent = `${list.length} von ${snaps.length} Sicherungen`;
     // filtered down to one guest: offer to delete all of its backups
     const groups = [...new Set(list.map((s) => s["backup-type"] + "/" + s["backup-id"]))];
@@ -2454,26 +2454,26 @@ async function snapshotsDialog(srv, store) {
       snaps = (await GET(`/api/pbs/${srv.id}/datastores/${enc(store)}/snapshots`)).snapshots; draw();
     });
     body.innerHTML = list.length ? `<div class="table-wrap" style="max-height:60dvh;overflow:auto"><table class="resp"><thead><tr><th>Gast</th><th>Zeitpunkt</th><th class="num">Größe</th><th>Geprüft</th><th></th></tr></thead><tbody>
-      ${list.slice(0, 500).map((s) => `<tr><td data-l="Gast"><span class="tag mono">${esc(s["backup-type"])}</span> <b>${esc(s["backup-id"])}</b>${s.comment ? `<div class="t-sub">${esc(s.comment)}</div>` : ""}</td>
+      ${list.slice(0, 500).map((s) => `<tr><td data-l="Gast"><span class="tag mono">${esc(s["backup-type"])}</span> <b>${esc(s["backup-id"])}</b>${s.comment ? `<div class="t-sub">${esc(s.comment)}</div>` : ""}${s.ns ? `<div class="t-sub">Namespace ${esc(s.ns)}</div>` : ""}</td>
         <td data-l="Zeitpunkt" class="nowrap">${fmtTime(s["backup-time"], true)}</td><td class="num" data-l="Größe">${fmtBytes(s.size)}</td>
         <td data-l="Geprüft">${s.verification ? (s.verification.state === "ok" ? pill("OK", "green") : pill("Fehler", "rose")) : '<span class="muted small">nein</span>'} ${s.protected ? `<span class="pill blue" title="${s.auto_protected ? "Von der Appliance geschützt (Monats- oder Jahresstand)" : "Geschützt: wird weder aufgeräumt noch gelöscht"}">${icon("shield")}${s.auto_protected ? "auto-geschützt" : "geschützt"}</span>` : ""} ${keyPill(s.fingerprint)}</td>
-        <td class="act"><button class="ib" type="button" title="${s.protected ? "Schutz aufheben" : "Schützen"}" aria-label="${s.protected ? "Schutz aufheben" : "Schützen"}" aria-pressed="${s.protected ? "true" : "false"}" data-prot="${esc(s["backup-type"])}|${esc(s["backup-id"])}|${s["backup-time"]}">${icon("shield")}</button><button class="ib red" type="button" title="Löschen" aria-label="Löschen" data-del="${esc(s["backup-type"])}|${esc(s["backup-id"])}|${s["backup-time"]}" ${s.protected ? "disabled" : ""}>${icon("trash")}</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">${icon("archive")}<b>Keine Sicherungen</b></div>`;
+        <td class="act"><button class="ib" type="button" title="${s.protected ? "Schutz aufheben" : "Schützen"}" aria-label="${s.protected ? "Schutz aufheben" : "Schützen"}" aria-pressed="${s.protected ? "true" : "false"}" data-prot="${esc(s["backup-type"])}|${esc(s["backup-id"])}|${s["backup-time"]}|${esc(s.ns || "")}">${icon("shield")}</button><button class="ib red" type="button" title="Löschen" aria-label="Löschen" data-del="${esc(s["backup-type"])}|${esc(s["backup-id"])}|${s["backup-time"]}|${esc(s.ns || "")}" ${s.protected ? "disabled" : ""}>${icon("trash")}</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">${icon("archive")}<b>Keine Sicherungen</b></div>`;
     qsa("[data-prot]", body).forEach((b) => b.onclick = async () => {
-      const [t, id, time] = b.dataset.prot.split("|");
-      const sn = snaps.find((s) => s["backup-type"] === t && s["backup-id"] === id && s["backup-time"] === +time);
+      const [t, id, time, ns] = b.dataset.prot.split("|");
+      const sn = snaps.find((s) => s["backup-type"] === t && s["backup-id"] === id && s["backup-time"] === +time && (s.ns || "") === ns);
       const on = !sn.protected;
       if (!on && !(await confirmDialog({ title: `Schutz von ${t}/${id} vom ${fmtTime(+time, true)} aufheben?`, tone: "", ic: "shield", button: "Aufheben",
         text: (sn.auto_protected ? "Die Appliance hat diesen Stand als Monats- oder Jahresstand geschützt und schützt ihn danach nicht wieder. " : "") + "Ohne Schutz räumt die Aufbewahrung ihn irgendwann weg, und er lässt sich löschen." }))) return;
       await run(b, async () => {
-        await PUT(`/api/pbs/${srv.id}/datastores/${enc(store)}/protected`, { type: t, bid: id, time: +time, protected: on });
+        await PUT(`/api/pbs/${srv.id}/datastores/${enc(store)}/protected`, { ns, type: t, bid: id, time: +time, protected: on });
         sn.protected = on; sn.auto_protected = false; draw();
       }, on ? "Geschützt." : "Schutz aufgehoben.");
     });
     qsa("[data-del]", body).forEach((b) => b.onclick = async () => {
-      const [t, id, time] = b.dataset.del.split("|");
+      const [t, id, time, ns] = b.dataset.del.split("|");
       const token = await askPassword({ title: `Sicherung ${t}/${id} vom ${fmtTime(+time, true)} löschen?`, text: "Das lässt sich nicht rückgängig machen. Der Platz wird beim nächsten „Speicher freigeben“ frei.", button: "Löschen" });
       if (!token) return;
-      await run(b, async () => { await DEL(`/api/pbs/${srv.id}/datastores/${enc(store)}/snapshots?type=${enc(t)}&bid=${enc(id)}&time=${time}`, confirmHeader(token)); snaps = snaps.filter((s) => !(s["backup-type"] === t && s["backup-id"] === id && s["backup-time"] === +time)); draw(); }, "Gelöscht.");
+      await run(b, async () => { await DEL(`/api/pbs/${srv.id}/datastores/${enc(store)}/snapshots?type=${enc(t)}&bid=${enc(id)}&time=${time}${ns ? "&ns=" + enc(ns) : ""}`, confirmHeader(token)); snaps = snaps.filter((s) => !((s.ns || "") === ns && s["backup-type"] === t && s["backup-id"] === id && s["backup-time"] === +time)); draw(); }, "Gelöscht.");
     });
   };
   qs("[data-filter]", d).oninput = draw;
@@ -3433,7 +3433,8 @@ function archiveForm(done) {
         if (!st) { box.innerHTML = ""; return; }
         box.innerHTML = `<span class="muted small">Lade …</span>`;
         try {
-          const g = (await GET(`/api/restore/source?pbs=${enc(pbs)}&store=${enc(st)}`)).guests;
+          const seen = new Set();
+          const g = (await GET(`/api/restore/source?pbs=${enc(pbs)}&store=${enc(st)}`)).guests.filter((x) => { const k = x.type + "/" + x.vmid; return !seen.has(k) && seen.add(k); });
           box.innerHTML = g.length ? g.map((x) => `<label class="check"><input type="checkbox" class="plain" value="${x.type === "lxc" ? "ct" : "vm"}/${x.vmid}"><span class="ct"><span><b>${x.vmid}</b> ${esc(x.name || "")}</span><small>${x.type === "lxc" ? "Container" : "VM"} · ${x.count} Sicherungen, neueste ${fmtTime(x.last_backup, true)}${x.exists ? "" : " · gibt es nicht mehr"}</small></span></label>`).join("") : `<span class="muted small">Keine Sicherungen in diesem Datastore.</span>`;
         } catch (e) { box.innerHTML = `<span class="bad small">${esc(e.message)}</span>`; }
       };
@@ -3760,9 +3761,9 @@ PAGES["/wiederherstellen"] = async (el, token) => {
     if (!src) { el.innerHTML = pageHead("Wiederherstellen", "", "", ["/wiederherstellen", "Quelle wählen"]) + callout("red", "Quelle nicht gefunden", esc(store)); return; }
     if (q.get("vmid") && src.mounted) {
       const list = (await GET(`/api/restore/source?pbs=${enc(server)}&store=${enc(store)}`)).guests;
-      const sg = list.find((x) => String(x.vmid) === q.get("vmid") && (!q.get("type") || x.type === q.get("type")));
+      const sg = list.find((x) => String(x.vmid) === q.get("vmid") && (!q.get("type") || x.type === q.get("type")) && (x.ns || "") === (q.get("ns") || ""));
       if (sg && token === pageToken) {
-        return restoreGuest(el, token, { ...sg, backups: [{ server, server_name: src.server_name, store, count: sg.count, last: sg.last_backup }] }, src);
+        return restoreGuest(el, token, { ...sg, backups: [{ server, server_name: src.server_name, store, ns: sg.ns || "", count: sg.count, last: sg.last_backup }] }, src);
       }
     }
     return restoreSourceList(el, token, src);
@@ -3892,11 +3893,11 @@ async function restoreSourceList(el, token, x) {
   catch (e) { qs("[data-list]", el).innerHTML = callout("red", "Inhalt nicht lesbar", esc(e.message)); return; }
   if (token !== pageToken) return;
   qs("[data-list]", el).innerHTML = list.length ? `<div class="panel flush"><div class="panel-head"><div class="panel-title">Server wählen</div></div><div class="table-wrap"><table class="resp"><thead><tr><th>Server</th><th>Neueste Sicherung hier</th><th>Stände</th><th>In Proxmox</th><th></th></tr></thead><tbody>
-    ${list.map((g) => `<tr><td data-l="Server"><div class="t-main"><span class="tag mono">${guestKind(g.type)}</span> ${g.vmid} ${esc(g.name || "")}</div></td>
+    ${list.map((g) => `<tr><td data-l="Server"><div class="t-main"><span class="tag mono">${guestKind(g.type)}</span> ${g.vmid} ${esc(g.name || "")}</div>${g.ns ? `<div class="t-sub">Namespace ${esc(g.ns)}</div>` : ""}</td>
       <td data-l="Neueste Sicherung">${fmtTime(g.last_backup, true)}<div class="t-sub">${fmtAgo(g.last_backup)}</div></td>
       <td data-l="Stände" class="small">${g.count}</td>
       <td data-l="In Proxmox" class="small">${g.exists ? `${esc(g.cluster_name)} · ${esc(g.node)}` : '<span class="muted">in keinem verbundenen Proxmox VE</span>'}</td>
-      <td class="act"><a class="btn sm" href="${srcHref(x)}&vmid=${g.vmid}&type=${g.type}" data-go>${icon("restore")} Auswählen</a></td></tr>`).join("")}
+      <td class="act"><a class="btn sm" href="${srcHref(x)}&vmid=${g.vmid}&type=${g.type}${g.ns ? "&ns=" + enc(g.ns) : ""}" data-go>${icon("restore")} Auswählen</a></td></tr>`).join("")}
     </tbody></table></div></div>` : empty("Auf dieser Quelle liegen keine Sicherungen", "", "", "archive");
 }
 
@@ -3918,8 +3919,8 @@ async function deleteGuestDialog(typ, id, name, done) {
       `Der nächste Lauf legt wieder eine Sicherung an. Erst unter <a href="/jobs" data-go>Sicherungsjobs</a> herausnehmen oder in Proxmox VE ausschließen.`) : "") +
     (r.errors.length ? callout("yellow", "Nicht alles erreichbar", esc(r.errors.join(" · "))) : "") +
     (r.places.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th></th><th>Wo</th><th class="num">Stände</th><th>Neueste</th></tr></thead><tbody>
-      ${r.places.map((p, i) => `<tr><td><input type="checkbox" data-place="${i}" ${p.mounted ? "checked" : "disabled"} aria-label="${esc(p.server_name)} / ${esc(p.store)}"></td>
-        <td data-l="Wo"><b>${esc(p.server_name)} / ${esc(p.store)}</b>${kindName[p.kind] ? ` ${pill(kindName[p.kind], "blue")}` : ""}${p.label ? `<div class="t-sub">${esc(p.label)}</div>` : ""}
+      ${r.places.map((p, i) => `<tr><td><input type="checkbox" data-place="${i}" ${p.mounted ? "checked" : "disabled"} aria-label="${esc(p.server_name)} / ${esc(p.store)}${p.ns ? " / " + esc(p.ns) : ""}"></td>
+        <td data-l="Wo"><b>${esc(p.server_name)} / ${esc(p.store)}${p.ns ? " / " + esc(p.ns) : ""}</b>${kindName[p.kind] ? ` ${pill(kindName[p.kind], "blue")}` : ""}${p.label ? `<div class="t-sub">${esc(p.label)}</div>` : ""}
           ${p.mounted ? "" : `<div class="t-sub">nicht angesteckt – beim nächsten Anstecken hier löschen</div>`}</td>
         <td data-l="Stände" class="num">${p.count}${p.protected ? `<div class="t-sub">${p.protected} geschützt, bleib${p.protected === 1 ? "t" : "en"}</div>` : ""}</td>
         <td data-l="Neueste">${fmtTime(p.last, true)}</td></tr>`).join("")}</tbody></table></div>
@@ -3955,7 +3956,7 @@ async function deleteGuestDialog(typ, id, name, done) {
       return;
     }
     try {
-      const places = chosen().map((p) => `${p.server}/${p.store}`).join(",");
+      const places = chosen().map((p) => `${p.server}/${p.store}${p.ns ? "/" + p.ns : ""}`).join(",");
       const res = await DEL(`/api/guests/backups?type=${typ}&bid=${enc(id)}&confirm=${enc(qs("[data-confirm]", d).value)}&places=${enc(places)}`, confirmHeader(token));
       delete d.dataset.busy;
       d.close();
@@ -3977,14 +3978,14 @@ async function restoreGuest(el, token, g, source) {
     source ? [srcHref(source), "Zurück zu „" + source.label + "“"] : ["/wiederherstellen", "Anderen Server wählen"]) +
     `<div class="grid grid-restore">
       <div class="panel flush"><div class="panel-head"><div class="panel-title">1. Stand wählen</div>${can("admin") ? `<button class="link-btn small" type="button" data-delall>Alle Sicherungen löschen …</button>` : ""}</div>
-        ${g.backups.length > 1 ? `<div style="padding:0 16px 12px">${field({ name: "src", label: "Sicherungen auf", type: "select", options: g.backups.map((b, i) => [i, `${b.server_name} / ${b.store} (${b.count})`]) })}</div>` : `<p class="panel-intro">${esc(g.backups[0].server_name)} / ${esc(g.backups[0].store)}</p>`}
+        ${g.backups.length > 1 ? `<div style="padding:0 16px 12px">${field({ name: "src", label: "Sicherungen auf", type: "select", options: g.backups.map((b, i) => [i, `${b.server_name} / ${b.store}${b.ns ? " / " + b.ns : ""} (${b.count})`]) })}</div>` : `<p class="panel-intro">${esc(g.backups[0].server_name)} / ${esc(g.backups[0].store)}${g.backups[0].ns ? " / " + esc(g.backups[0].ns) : ""}</p>`}
         <div data-snaps><div class="row flex"><span class="spinner"></span> Lade …</div></div></div>
       <div data-right></div></div>`;
   const srcSel = qs('[name="src"]', el);
   if (srcSel) srcSel.onchange = () => { src = +srcSel.value; loadSnaps(); };
   const delAll = qs("[data-delall]", el);
   if (delAll) delAll.onclick = () => deleteGuestDialog(typ, String(g.vmid), g.name, () => go("/wiederherstellen"));
-  const queryAt = (t) => { const b = g.backups[src]; return `cluster=${enc(g.cluster)}&pbs=${enc(b.server)}&store=${enc(b.store)}&type=${typ}&bid=${g.vmid}&time=${t}`; };
+  const queryAt = (t) => { const b = g.backups[src]; return `cluster=${enc(g.cluster)}&pbs=${enc(b.server)}&store=${enc(b.store)}${b.ns ? "&ns=" + enc(b.ns) : ""}&type=${typ}&bid=${g.vmid}&time=${t}`; };
   const query = () => queryAt(sel);
   // ver lets the file browser look at the other backups: versions of a file, open one of them.
   const ver = {
@@ -4021,7 +4022,7 @@ async function restoreGuest(el, token, g, source) {
     const box = qs("[data-snaps]", el);
     box.innerHTML = `<div class="row flex"><span class="spinner"></span> Lade …</div>`;
     try {
-      snaps = (await GET(`/api/guests/snapshots?pbs=${enc(b.server)}&store=${enc(b.store)}&type=${typ}&bid=${g.vmid}`)).snapshots;
+      snaps = (await GET(`/api/guests/snapshots?pbs=${enc(b.server)}&store=${enc(b.store)}${b.ns ? "&ns=" + enc(b.ns) : ""}&type=${typ}&bid=${g.vmid}`)).snapshots;
       // Unusual backups of this guest on this datastore (see VMs & Container).
       const an = (await GET("/api/anomalies").catch(() => ({ anomalies: [] }))).anomalies || [];
       odd = new Set(an.filter((a) => a.server_id === b.server && a.store === b.store && a.type === typ && a.guest_id === String(g.vmid)).map((a) => a.time));
@@ -4045,7 +4046,7 @@ async function restoreGuest(el, token, g, source) {
         text: `Nur dieser Stand von ${kind} ${g.vmid} auf ${esc(b.server_name)} / ${esc(b.store)} – die anderen bleiben. Das lässt sich nicht rückgängig machen; der Platz wird beim nächsten „Speicher freigeben“ frei.` });
       if (!token) return;
       await run(btn, async () => {
-        await DEL(`/api/pbs/${enc(b.server)}/datastores/${enc(b.store)}/snapshots?type=${typ}&bid=${g.vmid}&time=${t}`, confirmHeader(token));
+        await DEL(`/api/pbs/${enc(b.server)}/datastores/${enc(b.store)}/snapshots?type=${typ}&bid=${g.vmid}&time=${t}${b.ns ? "&ns=" + enc(b.ns) : ""}`, confirmHeader(token));
         await loadSnaps();
       }, "Stand gelöscht.");
     });
@@ -4419,7 +4420,7 @@ async function restoreDisk(g, b, time, files) {
       await loadSt();
     },
     submit: async (v) => {
-      const job = await POST("/api/restore/disk", { cluster: g.cluster, pbs: b.server, store: b.store, bid: g.vmid, time, drive: v.drive, target: Number(v.target), storage: v.storage });
+      const job = await POST("/api/restore/disk", { cluster: g.cluster, pbs: b.server, store: b.store, ns: b.ns || "", bid: g.vmid, time, drive: v.drive, target: Number(v.target), storage: v.storage });
       diskJobDialog(job);
     },
   });
@@ -4561,7 +4562,7 @@ async function restoreWhole(g, typ, b, time) {
     submit: async (v) => {
       const replace = v.mode === "replace";
       if (replace && !(await confirmDialog({ title: `${g.vmid} ${g.name} wirklich ersetzen?`, text: `Der aktuelle Stand wird durch die Sicherung vom ${fmtTime(time, true)} ersetzt. Das lässt sich nicht rückgängig machen.`, button: "Ersetzen" }))) return false;
-      const r = await POST("/api/restore", { cluster: g.cluster, node: replace ? homeNode : v.node, pbs: b.server, store: b.store, type: typ, bid: String(g.vmid), time,
+      const r = await POST("/api/restore", { cluster: g.cluster, node: replace ? homeNode : v.node, pbs: b.server, store: b.store, ns: b.ns || "", type: typ, bid: String(g.vmid), time,
         vmid: Number(v.vmid), storage: v.storage, start: v.start, live: !!v.live, replace, confirm: v.confirm });
       showTask(r.source, r.upid, replace ? `${g.vmid} wird ersetzt` : `Wiederherstellung als ${v.vmid}`);
     },

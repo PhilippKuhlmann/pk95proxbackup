@@ -240,7 +240,7 @@ func (c *Core) guestNames(ctx context.Context) map[string]string {
 
 // diskContents lists the newest backup of each guest on a datastore (for the copy report).
 func (c *Core) diskContents(ctx context.Context, pbs *prox.PBS, store string) []notify.Row {
-	snaps, err := pbs.Snapshots(ctx, store, "")
+	snaps, err := pbs.AllSnapshots(ctx, store) // every namespace
 	if err != nil {
 		return nil
 	}

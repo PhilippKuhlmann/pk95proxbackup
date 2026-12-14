@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,6 +125,7 @@ func (s *Server) restoreSources(w http.ResponseWriter, r *http.Request) {
 type sourceGuest struct {
 	Type        string `json:"type"` // qemu, lxc (like the guest list)
 	VMID        int    `json:"vmid"`
+	NS          string `json:"ns,omitempty"` // namespace of its backups on the datastore
 	Name        string `json:"name"`
 	Last        int64  `json:"last_backup"`
 	Count       int    `json:"count"`
@@ -137,14 +139,14 @@ type sourceGuest struct {
 // restoreSourceGuests lists the guests backed up on one datastore.
 func (s *Server) restoreSourceGuests(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	pbs, _, err := s.C.PBS(q.Get("pbs"))
+	_, srv, err := s.C.PBS(q.Get("pbs"))
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	out, err := s.sourceGuests(ctx, pbs, q.Get("store"))
+	out, err := s.sourceGuests(ctx, srv, q.Get("store"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -152,10 +154,12 @@ func (s *Server) restoreSourceGuests(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"guests": out})
 }
 
-// sourceGuests lists the guests backed up on a datastore, named and placed by the connected
-// Proxmox VE systems (or by their backups, when none knows them any more).
-func (s *Server) sourceGuests(ctx context.Context, pbs *prox.PBS, store string) ([]sourceGuest, error) {
-	groups, err := pbs.Groups(ctx, store)
+// sourceGuests lists the guests backed up on a datastore (all namespaces; a guest with backups
+// in two namespaces is listed twice), named and placed by the connected Proxmox VE systems (or
+// by their backups, when none knows them any more).
+func (s *Server) sourceGuests(ctx context.Context, srv core.PBSServer, store string) ([]sourceGuest, error) {
+	pbs := s.C.PBSClient(srv)
+	groups, err := pbs.AllGroups(ctx, store)
 	if err != nil {
 		return nil, err
 	}
@@ -165,9 +169,11 @@ func (s *Server) sourceGuests(ctx context.Context, pbs *prox.PBS, store string) 
 		g  prox.Guest
 		cl core.PVECluster
 	}
-	byKey := map[string]known{}
+	byKey := map[string][]known{} // in the order of the clusters
+	nsOf := map[string][]string{} // cluster → namespaces of the datastore its storages write to
 	for _, cl := range clusters {
-		list, err := s.C.PVEClient(cl).Guests(ctx)
+		pve := s.C.PVEClient(cl)
+		list, err := pve.Guests(ctx)
 		if err != nil {
 			continue
 		}
@@ -177,10 +183,28 @@ func (s *Server) sourceGuests(ctx context.Context, pbs *prox.PBS, store string) 
 				t = "ct"
 			}
 			k := t + "/" + strconv.Itoa(g.VMID)
-			if _, ok := byKey[k]; !ok {
-				byKey[k] = known{g, cl}
+			byKey[k] = append(byKey[k], known{g, cl})
+		}
+		if sts, err := pve.Storages(ctx); err == nil {
+			for _, st := range sts {
+				if m, ok := s.matchServer(st); ok && m.ID == srv.ID && st.Type == "pbs" && st.Datastore == store {
+					nsOf[cl.ID] = append(nsOf[cl.ID], st.Namespace)
+				}
 			}
 		}
+	}
+	// pick: with the same VMID in several clusters, the one that writes into the namespace.
+	pick := func(k, ns string) (known, bool) {
+		list := byKey[k]
+		for _, x := range list {
+			if slices.Contains(nsOf[x.cl.ID], ns) {
+				return x, true
+			}
+		}
+		if len(list) > 0 {
+			return list[0], true
+		}
+		return known{}, false
 	}
 	out := []sourceGuest{}
 	for _, g := range groups {
@@ -188,11 +212,11 @@ func (s *Server) sourceGuests(ctx context.Context, pbs *prox.PBS, store string) 
 			continue
 		}
 		id, _ := strconv.Atoi(g.ID)
-		sg := sourceGuest{Type: "qemu", VMID: id, Name: g.Comment, Last: g.LastBackup, Count: g.Count}
+		sg := sourceGuest{Type: "qemu", VMID: id, NS: g.NS, Name: g.Comment, Last: g.LastBackup, Count: g.Count}
 		if g.Type == "ct" {
 			sg.Type = "lxc"
 		}
-		if k, ok := byKey[g.Type+"/"+g.ID]; ok {
+		if k, ok := pick(g.Type+"/"+g.ID, g.NS); ok {
 			sg.Exists, sg.Name, sg.Cluster, sg.ClusterName, sg.Node, sg.Status = true, k.g.Name, k.cl.ID, k.cl.Name, k.g.Node, k.g.Status
 		} else if len(clusters) > 0 {
 			// Deleted meanwhile: restore into the first cluster.
@@ -201,7 +225,12 @@ func (s *Server) sourceGuests(ctx context.Context, pbs *prox.PBS, store string) 
 		out = append(out, sg)
 	}
 	s.nameFromBackups(ctx, pbs, store, out)
-	sort.Slice(out, func(i, j int) bool { return out[i].VMID < out[j].VMID })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].VMID != out[j].VMID {
+			return out[i].VMID < out[j].VMID
+		}
+		return out[i].NS < out[j].NS
+	})
 	return out, nil
 }
 
@@ -222,13 +251,13 @@ func (s *Server) nameFromBackups(ctx context.Context, pbs *prox.PBS, store strin
 	if missing == 0 {
 		return
 	}
-	snaps, err := pbs.Snapshots(ctx, store, "")
+	snaps, err := pbs.AllSnapshots(ctx, store)
 	if err != nil {
 		return
 	}
-	newest := map[string]prox.Snapshot{}
+	newest := map[string]prox.Snapshot{} // ns|type/id
 	for _, sn := range snaps {
-		k := sn.Type + "/" + sn.ID
+		k := sn.NS + "|" + sn.Type + "/" + sn.ID
 		if sn.Time > newest[k].Time {
 			newest[k] = sn
 		}
@@ -244,14 +273,14 @@ func (s *Server) nameFromBackups(ctx context.Context, pbs *prox.PBS, store strin
 		if g.Type == "lxc" {
 			typ, file = "ct", "pct.conf.blob"
 		}
-		sn, ok := newest[typ+"/"+strconv.Itoa(g.VMID)]
+		sn, ok := newest[g.NS+"|"+typ+"/"+strconv.Itoa(g.VMID)]
 		if !ok {
 			continue
 		}
 		if c := strings.TrimSpace(strings.SplitN(sn.Comment, "\n", 2)[0]); c != "" && g.Name == "" {
 			g.Name = c
 		}
-		key := store + "/" + typ + "/" + sn.ID + "/" + strconv.FormatInt(sn.Time, 10)
+		key := store + "/" + sn.NS + "/" + typ + "/" + sn.ID + "/" + strconv.FormatInt(sn.Time, 10)
 		backupNameMu.Lock()
 		name, cached := backupNames[key]
 		backupNameMu.Unlock()
@@ -266,7 +295,7 @@ func (s *Server) nameFromBackups(ctx context.Context, pbs *prox.PBS, store strin
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			conf, err := pbs.SnapshotFile(ctx, store, "", typ, sn.ID, sn.Time, file)
+			conf, err := pbs.SnapshotFile(ctx, store, sn.NS, typ, sn.ID, sn.Time, file)
 			if err != nil {
 				return
 			}

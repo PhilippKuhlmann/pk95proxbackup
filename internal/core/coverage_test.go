@@ -133,3 +133,46 @@ func TestCoverage(t *testing.T) {
 		t.Fatalf("summary (guests outside a job do not count): %+v", sum)
 	}
 }
+
+// Backups that Proxmox VE writes into a namespace of the datastore count like those in the
+// root namespace (they used to show as a gap in the chain).
+func TestCoverageFindsBackupsInNamespaces(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	fake.Current.PVE.AddGuest(141, "ha-dienst", "pve1", "qemu", "running")
+	var seen map[string]map[string]any
+	_, _ = c.Coverage(ctx)
+	if err := c.St.GetSetting("guest-first-seen", &seen); err != nil || seen["cluster/141"] == nil {
+		t.Fatalf("first sighting not kept: %v %v", seen, err)
+	}
+	seen["cluster/141"]["due"] = time.Now().Add(-48 * time.Hour).Unix()
+	if err := c.St.SetSetting("guest-first-seen", seen); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	fake.Current.Local.AddSnapshotNS("backup", "pve-ha01", "vm", "141", now.Add(-26*time.Hour).Unix(), 8<<30)
+	fake.Current.Local.AddSnapshotNS("backup", "pve-ha01/prod", "vm", "141", now.Add(-2*time.Hour).Unix(), 8<<30)
+	gs, errs := c.Coverage(ctx)
+	if len(errs) != 0 {
+		t.Fatalf("errors: %v", errs)
+	}
+	g := guestOf(t, gs, 141)
+	if g.Chain.Backup.State != "ok" || !strings.Contains(g.Chain.Backup.Where, "Diese Appliance") {
+		t.Fatalf("backup in a namespace not found: %+v", g.Chain.Backup)
+	}
+	local := ""
+	servers, _ := c.Servers()
+	for _, s := range servers {
+		if s.Local {
+			local = s.ID
+		}
+	}
+	sc := c.StoreContentCached(local, "backup")
+	if x := sc.Groups["vm/141"]; x.Count != 2 || x.Last != now.Add(-2*time.Hour).Unix() {
+		t.Fatalf("groups of both namespaces not counted together: %+v", x)
+	}
+	// The root namespace still holds the other guests.
+	if x := guestOf(t, gs, 100); x.Chain.Backup.State != "ok" {
+		t.Fatalf("root namespace: %+v", x.Chain.Backup)
+	}
+}
