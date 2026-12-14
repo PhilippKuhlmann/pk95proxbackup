@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"pk95proxbackup/internal/core"
 	"pk95proxbackup/internal/fake"
 )
 
@@ -123,5 +124,37 @@ func TestRestoreFromNamespace(t *testing.T) {
 	}
 	if n := snaps(""); n != before {
 		t.Fatalf("root namespace touched: %d → %d", before, n)
+	}
+}
+
+// The overview counts gaps from a stored summary; opening "VMs & Container" brings it in step
+// with what that page shows, so a summary left from an older count does not linger.
+func TestGuestsPageRefreshesOverviewCount(t *testing.T) {
+	admin, c := setup(t)
+	if code, out := admin.do("POST", "/api/setup", map[string]string{"code": "ABCD-EFGH", "username": "admin", "password": "0123456789"}, false); code != 200 {
+		t.Fatalf("setup: %d %v", code, out)
+	}
+	stale := core.CoverageSummary{At: time.Now().Add(-time.Hour).Unix(), Total: 13, Bad: 13, Names: []string{"1001 utm"}}
+	if err := c.St.SetSetting("coverage-summary", stale); err != nil {
+		t.Fatal(err)
+	}
+	code, out := admin.do("GET", "/api/guests", nil, false)
+	if code != 200 {
+		t.Fatalf("guests: %d %v", code, out)
+	}
+	bad := 0
+	for _, x := range out["guests"].([]any) {
+		g := x.(map[string]any)
+		if g["in_job"] == true && g["chain"].(map[string]any)["state"] == "bad" {
+			bad++
+		}
+	}
+	got := c.CoverageSummaryInfo()
+	if got.At <= stale.At || got.Bad != bad || (bad == 0 && len(got.Names) != 0) {
+		t.Fatalf("summary not refreshed: %+v (page: %d with a gap)", got, bad)
+	}
+	_, ov := admin.do("GET", "/api/overview", nil, false)
+	if cov := ov["coverage"].(map[string]any); cov["bad"].(float64) != float64(bad) {
+		t.Fatalf("overview: %v, page: %d", cov, bad)
 	}
 }

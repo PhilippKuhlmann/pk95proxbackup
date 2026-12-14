@@ -59,9 +59,12 @@ var contentMu sync.Mutex
 func (c *Core) scheduleContentScan(now time.Time) {
 	var last int64
 	_ = c.St.GetSetting("contentscan", &last)
-	if now.Unix()-last < int64(contentScanEvery.Seconds()) {
+	// The first round after a start always scans: the stored summary may come from an older
+	// version that counted differently, and the overview would show it until the next scan.
+	if c.contentScanned.Load() && now.Unix()-last < int64(contentScanEvery.Seconds()) {
 		return
 	}
+	c.contentScanned.Store(true)
 	_ = c.St.SetSetting("contentscan", now.Unix())
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -73,7 +76,7 @@ func (c *Core) scheduleContentScan(now time.Time) {
 // RefreshCoverage reads all datastores (remembering their content) and stores the summary.
 func (c *Core) RefreshCoverage(ctx context.Context) CoverageSummary {
 	guests, _ := c.Coverage(ctx)
-	c.saveCoverageSummary(guests)
+	c.SaveCoverageSummary(guests)
 	c.checkRTO(guests, time.Now())
 	return c.CoverageSummaryInfo()
 }
@@ -591,7 +594,8 @@ type CoverageSummary struct {
 	Names []string `json:"names,omitempty"` // a few broken ones
 }
 
-func (c *Core) saveCoverageSummary(guests []GuestCoverage) {
+// SaveCoverageSummary stores the counts the overview shows (from a full, fresh Coverage).
+func (c *Core) SaveCoverageSummary(guests []GuestCoverage) {
 	s := CoverageSummary{At: time.Now().Unix()}
 	for _, g := range guests {
 		if !g.InJob {

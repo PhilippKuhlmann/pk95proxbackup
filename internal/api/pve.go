@@ -901,6 +901,10 @@ func (s *Server) guests(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	out, errs := s.C.Coverage(ctx)
+	if ctx.Err() == nil {
+		// The overview counts from the stored summary: keep it in step with this page.
+		s.C.SaveCoverageSummary(out)
+	}
 	wg.Wait()
 	writeJSON(w, http.StatusOK, map[string]any{"guests": out, "errors": append(errs, perms...)})
 }

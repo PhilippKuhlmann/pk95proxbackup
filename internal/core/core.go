@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -134,24 +135,26 @@ type Core struct {
 	ovAt        time.Time
 	ovMu        sync.Mutex
 	refresh     chan struct{}
-	health      healthRuntime
-	pveRoute    pveRouteRuntime
-	update      updateRuntime
-	upgrades    upgradeRuntime
-	selfBackup  selfBackupRuntime
-	localPBS    localPBSRuntime
-	hostBackup  hostBackupRuntime
-	diskRestore diskRestoreRuntime
-	rtStorage   rtStorageRuntime
-	space       spaceRuntime
-	jobRuns     jobRunsRuntime
-	upcoming    upcomingRuntime
-	plan        planRuntime
-	unplug      unplugRuntime
-	usageAt     map[string]time.Time // last usage value written per datastore
-	diskSeen    map[string]string    // rotation disk → "present/mounted" at the last look
-	foreign     foreignRuntime
-	anomaly     anomalyRuntime
+	// contentScanned: the datastores were read since the start (see scheduleContentScan)
+	contentScanned atomic.Bool
+	health         healthRuntime
+	pveRoute       pveRouteRuntime
+	update         updateRuntime
+	upgrades       upgradeRuntime
+	selfBackup     selfBackupRuntime
+	localPBS       localPBSRuntime
+	hostBackup     hostBackupRuntime
+	diskRestore    diskRestoreRuntime
+	rtStorage      rtStorageRuntime
+	space          spaceRuntime
+	jobRuns        jobRunsRuntime
+	upcoming       upcomingRuntime
+	plan           planRuntime
+	unplug         unplugRuntime
+	usageAt        map[string]time.Time // last usage value written per datastore
+	diskSeen       map[string]string    // rotation disk → "present/mounted" at the last look
+	foreign        foreignRuntime
+	anomaly        anomalyRuntime
 }
 
 // New creates the core.

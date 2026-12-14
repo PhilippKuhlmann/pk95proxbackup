@@ -176,3 +176,36 @@ func TestCoverageFindsBackupsInNamespaces(t *testing.T) {
 		t.Fatalf("root namespace: %+v", x.Chain.Backup)
 	}
 }
+
+// After a start the first round reads the datastores at once, even when the last scan (by the
+// version before an update) was only a minute ago: its summary may have counted differently.
+func TestContentScanRunsAfterStart(t *testing.T) {
+	c := newCore(t)
+	now := time.Now()
+	stale := core.CoverageSummary{At: now.Add(-time.Minute).Unix(), Total: 13, Bad: 13, Names: []string{"1001 utm"}}
+	_ = c.St.SetSetting("coverage-summary", stale)
+	_ = c.St.SetSetting("contentscan", now.Add(-time.Minute).Unix())
+
+	c.ScheduleContentScanForTest(now)
+	deadline := time.Now().Add(20 * time.Second)
+	for c.CoverageSummaryInfo().At == stale.At {
+		if time.Now().After(deadline) {
+			t.Fatal("no scan after the start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := c.CoverageSummaryInfo(); got.Bad == 13 {
+		t.Fatalf("summary still the old one: %+v", got)
+	}
+	core.WaitContentScanForTest() // the scan has finished
+
+	// Later rounds keep to the interval.
+	var last int64
+	_ = c.St.GetSetting("contentscan", &last)
+	c.ScheduleContentScanForTest(now.Add(time.Minute))
+	var again int64
+	_ = c.St.GetSetting("contentscan", &again)
+	if again != last {
+		t.Fatalf("scanned again within %v", core.ContentScanEvery)
+	}
+}

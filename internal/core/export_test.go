@@ -149,3 +149,11 @@ func SetDRTimingForTest(boot, poll time.Duration) func() {
 
 // MoveMonthlyRecipientsForTest moves the recipients of older monthly report settings.
 func (c *Core) MoveMonthlyRecipientsForTest() error { return c.moveMonthlyRecipients() }
+
+// ScheduleContentScanForTest exposes scheduleContentScan; WaitContentScanForTest waits until a
+// running scan has finished.
+func (c *Core) ScheduleContentScanForTest(now time.Time) { c.scheduleContentScan(now) }
+func WaitContentScanForTest()                            { contentMu.Lock(); contentMu.Unlock() }
+
+// ContentScanEvery is the interval of the datastore scan.
+const ContentScanEvery = contentScanEvery
