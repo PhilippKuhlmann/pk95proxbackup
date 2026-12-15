@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -118,7 +117,7 @@ func (c *Core) BuildMonthlyReport(ctx context.Context, month string) (MonthlyRep
 	if err != nil {
 		return MonthlyReport{}, err
 	}
-	host, _ := os.Hostname()
+	host := Hostname()
 	rep := MonthlyReport{Month: month, Title: monthNames[from.Month()] + " " + from.Format("2006"), From: from.Unix(), To: to.Unix(),
 		Built: time.Now().Unix(), Host: host}
 	evs, err := c.St.EventsBetween(ctx, rep.From, rep.To)

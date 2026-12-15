@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"pk95proxbackup/internal/outbound"
 )
 
 // Runner executes commands on a host.
@@ -47,7 +48,10 @@ func (l Local) Run(ctx context.Context, name string, args ...string) (string, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd, err := outbound.Command(ctx, name, args...)
+	if err != nil {
+		return "", err
+	}
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -142,8 +146,7 @@ func (s *SSH) dial(ctx context.Context) (*ssh.Client, error) {
 			return nil
 		},
 	}
-	d := net.Dialer{Timeout: 10 * time.Second}
-	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(s.Host, strconv.Itoa(port)))
+	conn, err := outbound.Dial(ctx, 10*time.Second, net.JoinHostPort(s.Host, strconv.Itoa(port)))
 	if err != nil {
 		return nil, fmt.Errorf("SSH zu %s nicht erreichbar: %w", s.Host, err)
 	}

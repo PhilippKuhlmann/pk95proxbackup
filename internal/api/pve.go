@@ -444,8 +444,8 @@ type noStorageCreate struct{}
 
 // storageCtx is the context for work of a request that may need a storage: only
 // administrators may have one added.
-func storageCtx(r *http.Request) context.Context {
-	if currentUser(r).Role == "admin" {
+func (s *Server) storageCtx(r *http.Request) context.Context {
+	if currentUser(r).Role == "admin" && !s.Demo {
 		return r.Context()
 	}
 	return context.WithValue(r.Context(), noStorageCreate{}, true)
@@ -461,7 +461,7 @@ func (e errStorageNeedsAdmin) Error() string { return e.msg }
 // added – that hands a PBS token and possibly an encryption key to the cluster, the same as
 // adding a storage by hand (admin).
 func (s *Server) ensureStorageFor(r *http.Request, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, ns, keyFP, node string) (string, error) {
-	return s.ensurePVEStorage(storageCtx(r), pve, cl, srv, store, ns, keyFP, node)
+	return s.ensurePVEStorage(s.storageCtx(r), pve, cl, srv, store, ns, keyFP, node)
 }
 
 // onNode reports whether a storage is available on a node (a storage without a node list is
@@ -495,6 +495,9 @@ func (s *Server) ensureStorage(ctx context.Context, pve *prox.PVE, cl core.PVECl
 			return "", err
 		}
 		return st.Storage, nil
+	}
+	if !mayCreate && s.Demo {
+		return "", errDemo
 	}
 	if !mayCreate {
 		what := "Für " + srv.Name + " / " + store
@@ -987,6 +990,9 @@ func (s *Server) pveStorageEntry(ctx context.Context, pve *prox.PVE, srv core.PB
 func (s *Server) readAccess(ctx context.Context, srv core.PBSServer, store, ns, authID string) error {
 	if authID == "" || strings.HasPrefix(authID, "root@pam") {
 		return nil
+	}
+	if s.Demo && ctx.Value(noStorageCreate{}) != nil {
+		return nil // looking at a backup grants nothing
 	}
 	key := srv.ID + "|" + store + "|" + ns + "|" + authID
 	s.limMu.Lock()

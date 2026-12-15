@@ -1,5 +1,6 @@
 # Builds the appliance binaries on every tag v* and attaches them to a GitHub release.
 # install/appliance.sh downloads pk95proxbackup-linux-<arch> and SHA256SUMS from the latest release.
+# The same tag publishes the image of the public demo (Dockerfile.demo), which is not an appliance.
 name: release
 
 on:
@@ -44,3 +45,48 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --title "PK95 ProxBackup $GITHUB_REF_NAME" --generate-notes
+
+  demo-image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/philippkuhlmann/pk95proxbackup-demo
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          version=1.0.0
+          case "$GITHUB_REF" in refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;; esac
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          docker build --platform linux/amd64 -f Dockerfile.demo --build-arg VERSION="$version" \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.version="$version" \
+            --label org.opencontainers.image.description="Demo von PK95 ProxBackup mit Beispieldaten, nicht die Appliance" \
+            -t "$IMAGE:$version" .
+      # Runs with nothing allowed, and even a switched-off PK95_DEMO must stay the demo.
+      - name: Smoke test
+        run: |
+          docker run -d --name demo -p 127.0.0.1:8080:8080 --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges -e PK95_DEMO=0 "$IMAGE:$VERSION"
+          trap 'docker logs demo' ERR
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/api/session | tee session.json
+          grep -q '"username":"demo"' session.json
+          grep -q "\"version\":\"$VERSION\"" session.json
+          curl -fsS -c jar -H 'X-PK95: 1' -d '{"username":"demo","password":"pk95-demo-2026"}' http://127.0.0.1:8080/api/login
+          curl -fsS -b jar http://127.0.0.1:8080/api/pve | grep -q 'Proxmox-Cluster Musterstadt'
+          test "$(curl -sS -o locked.json -w '%{http_code}' -b jar -X PUT -H 'X-PK95: 1' -d '{}' http://127.0.0.1:8080/api/settings)" = 403
+          grep -q 'In der Demo nicht möglich.' locked.json
+          test "$(docker inspect -f '{{.Config.User}}' demo)" = 65532:65532
+          docker stop demo && test "$(docker inspect -f '{{.State.ExitCode}}' demo)" = 0
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"

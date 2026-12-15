@@ -152,7 +152,7 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if err := s.startSession(w, u.ID); err != nil {
+	if err := s.startSession(w, r, u.ID); err != nil {
 		fail(w, err)
 		return
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -320,7 +319,7 @@ type RemovalCheck struct {
 }
 
 func confirmWord() string {
-	h, _ := os.Hostname()
+	h := Hostname()
 	if h == "" {
 		return "entfernen"
 	}

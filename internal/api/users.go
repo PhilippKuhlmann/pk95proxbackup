@@ -252,7 +252,7 @@ func (s *Server) audit(r *http.Request, user, pattern string, status int) {
 	if q := r.URL.Query(); q.Get("bid") != "" {
 		target = append(target, q.Get("type")+"/"+q.Get("bid"))
 	}
-	_ = s.C.St.AddAudit(store.AuditEntry{TS: time.Now().Unix(), User: user, IP: s.clientIP(r), Action: action, Target: strings.Join(target, " · "), Status: status})
+	s.addAudit(store.AuditEntry{TS: time.Now().Unix(), User: user, IP: s.clientIP(r), Action: action, Target: strings.Join(target, " · "), Status: status})
 }
 
 // ---- accounts ----

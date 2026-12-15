@@ -63,6 +63,7 @@ einziges Programm ohne weitere Abhängigkeiten. Alle Funktionen im Einzelnen bes
 
 ## Inhalt
 
+- [Demo](#demo)
 - [Voraussetzungen](#voraussetzungen)
 - [Installation](#installation)
   - [Als VM auf Proxmox VE (empfohlen)](#als-vm-auf-proxmox-ve-empfohlen)
@@ -76,6 +77,33 @@ einziges Programm ohne weitere Abhängigkeiten. Alle Funktionen im Einzelnen bes
 - [Sicherheit](#sicherheit)
 - [Entwicklung](#entwicklung)
 - [Funktionen im Detail](docs/funktionen.md)
+
+## Demo
+
+Zum Ansehen ohne Proxmox und ohne VM:
+
+```bash
+docker run --rm -p 8080:8080 ghcr.io/philippkuhlmann/pk95proxbackup-demo:latest
+```
+
+Dann `http://localhost:8080` öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die Anmeldeseite
+zeigt beides). Zu sehen ist die Umgebung der Muster GmbH: ein Cluster mit zwei Knoten, der eigene Backup-Server, ein
+zweiter in der Außenstelle, Wechselplatten, Restore-Tests und 90 Nächte Verlauf, dazu ein paar Probleme, wie sie im
+Alltag vorkommen. Alle Zeiten sind relativ zum Start.
+
+- **Nur lesen.** Ansehen, filtern, in Sicherungen blättern und Formulare öffnen geht wie sonst. Alles, was etwas
+  speichert, ändert, startet, hochlädt oder verschickt, antwortet „In der Demo nicht möglich.“, auch über die API;
+  ebenso das Herunterladen von Schlüsseln, der Konfiguration und von Dateien aus Sicherungen. Erlaubt sind An- und
+  Abmelden und Vorschauen, die nur rechnen. Die Sperre nach Fehlversuchen bleibt an und zählt je Besucheradresse.
+- **Nichts ist echt, nichts geht nach außen.** Proxmox VE, Backup-Server, GitHub und SSH sind Nachbildungen im
+  Programm; jede andere Verbindung und jeder Prozess wird verweigert.
+- **Bei jedem Start frisch**, in einem temporären Verzeichnis. `docker restart` setzt die Demo zurück.
+- **Hinter einem HTTPS-Proxy:** Die Demo spricht HTTP auf Port 8080. Mit `-e PK95_TRUSTED_PROXIES=<Adresse oder Netz des
+  Proxys>` gilt die Besucheradresse aus `X-Forwarded-For`; ohne die Variable wird der Header nicht gelesen, und alle
+  Besucher zählen zusammen als der Proxy.
+
+**Das Image ist nur die Demo, keine Appliance:** Es läuft immer im Demo-Modus und sichert nichts. Die echte Appliance
+ist eine VM, siehe [Installation](#installation). Das normale Programm startet dieselbe Demo mit `PK95_DEMO=1`.
 
 ## Voraussetzungen
 
@@ -341,6 +369,8 @@ Release: Tag `vX.Y.Z` pushen – der Workflow baut `pk95proxbackup-linux-amd64/a
 | `PK95PB_HTTP_REDIRECT` | `:80` | leitet auf HTTPS um (leer = aus) |
 | `PK95PB_DATA_DIR` | `/var/lib/pk95proxbackup` | Datenbank, Zertifikat, SSH-Schlüssel, Einrichtungscode |
 | `PK95PB_NO_TLS` | – | `1` = nur HTTP (Entwicklung) |
-| `PK95PB_DEMO` | – | `1` = simulierte Server |
+| `PK95PB_DEMO` | – | `1` = simulierte Server (Entwicklung, alles änderbar) |
+| `PK95_DEMO` | – | `1` = öffentliche [Demo](#demo): nur lesen, Daten bei jedem Start neu, HTTP auf `:8080` |
+| `PK95_TRUSTED_PROXIES` | – | Reverse Proxys (IP-Adressen oder Netze, mit Komma getrennt), deren `X-Forwarded-For` gilt – zusätzlich zu denen unter Einstellungen → Zugriff; in der Demo gelten nur diese |
 
 Eigene Einstellungen für den Dienst in `/etc/pk95proxbackup/env`.

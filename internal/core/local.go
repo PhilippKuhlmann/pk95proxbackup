@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"strings"
 
+	"pk95proxbackup/internal/outbound"
 	"pk95proxbackup/internal/prox"
 )
 
@@ -67,7 +67,7 @@ func (c *Core) EnsureLocalServer(ctx context.Context) error {
 	if _, err := r.Run(ctx, "proxmox-backup-manager", "acl", "update", "/", "Admin", "--auth-id", tok.TokenID); err != nil {
 		return err
 	}
-	host, _ := os.Hostname()
+	host := Hostname()
 	s := PBSServer{
 		ID: "local", Name: "Diese Appliance (" + host + ")", Local: true, Host: c.LocalPBSHost, Port: c.LocalPBSPort,
 		PublicHost: PrimaryIP(), AuthID: tok.TokenID, Secret: tok.Value, Fingerprint: fp,
@@ -81,6 +81,12 @@ func (c *Core) EnsureLocalServer(ctx context.Context) error {
 
 // PrimaryIP returns the address of the interface with the default route.
 func PrimaryIP() string {
+	if i := identity.Load(); i != nil {
+		if len(i.IPs) == 0 {
+			return ""
+		}
+		return i.IPs[0]
+	}
 	conn, err := net.Dial("udp", "192.0.2.1:9") // no packet is sent
 	if err == nil {
 		defer conn.Close()
@@ -93,6 +99,9 @@ func PrimaryIP() string {
 
 // LocalIPs lists the non-loopback addresses of this machine.
 func LocalIPs() []string {
+	if i := identity.Load(); i != nil {
+		return append([]string{}, i.IPs...)
+	}
 	var out []string
 	addrs, _ := net.InterfaceAddrs()
 	for _, a := range addrs {
@@ -107,8 +116,12 @@ func LocalIPs() []string {
 func ReadSelfUUID() string {
 	b, err := os.ReadFile("/sys/class/dmi/id/product_uuid")
 	if err != nil {
-		out, err2 := exec.Command("dmidecode", "-s", "system-uuid").Output()
-		if err2 != nil {
+		cmd, err := outbound.Command(context.Background(), "dmidecode", "-s", "system-uuid")
+		if err != nil {
+			return ""
+		}
+		out, err := cmd.Output()
+		if err != nil {
 			return ""
 		}
 		b = out

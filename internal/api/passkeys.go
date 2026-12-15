@@ -109,7 +109,7 @@ func (s *Server) loginPasskey(w http.ResponseWriter, r *http.Request) {
 	refuse := func(why, msg string) {
 		bad = true
 		log.Printf("Anmeldung mit Passkey abgelehnt (%s): %s", ip, why)
-		_ = s.C.St.AddAudit(store.AuditEntry{TS: time.Now().Unix(), User: name, IP: ip, Action: "Anmeldung mit Passkey fehlgeschlagen", Status: http.StatusUnauthorized})
+		s.addAudit(store.AuditEntry{TS: time.Now().Unix(), User: name, IP: ip, Action: "Anmeldung mit Passkey fehlgeschlagen", Status: http.StatusUnauthorized})
 		time.Sleep(400 * time.Millisecond)
 		writeErr(w, http.StatusUnauthorized, msg)
 	}
@@ -156,7 +156,7 @@ func (s *Server) loginPasskey(w http.ResponseWriter, r *http.Request) {
 		refuse("signature counter went back", no)
 		return
 	}
-	if err := s.startSession(w, u.ID); err != nil {
+	if err := s.startSession(w, r, u.ID); err != nil {
 		fail(w, err)
 		return
 	}

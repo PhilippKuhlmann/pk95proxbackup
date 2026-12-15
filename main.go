@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"pk95proxbackup/internal/api"
@@ -19,6 +20,10 @@ import (
 
 // version is set by the release build (-ldflags "-X main.version=…").
 var version = "1.0.0"
+
+// demoOnly is set in the image of the public demo (Dockerfile.demo): that program is never an
+// appliance, whatever the environment says.
+var demoOnly = ""
 
 func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
@@ -40,11 +45,20 @@ func main() {
 		Demo:     os.Getenv("PK95PB_DEMO") == "1",
 		NoTLS:    os.Getenv("PK95PB_NO_TLS") == "1",
 	}
-	core.UpdateGuard(cfg.DataDir, version)
+	if cfg.PublicDemo = demoOnly != "" || on(os.Getenv("PK95_DEMO")); cfg.PublicDemo {
+		cfg.Listen = env("PK95PB_LISTEN", ":8080")
+	} else {
+		core.UpdateGuard(cfg.DataDir, version)
+	}
+	proxies, err := api.ParseProxies(os.Getenv("PK95_TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatalf("PK95_TRUSTED_PROXIES: %v", err)
+	}
+	cfg.TrustedProxies = proxies
 	// The path as it is now: after an update /proc/self/exe points to the renamed old file.
 	exe, exeErr := os.Executable()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := app.Run(ctx, cfg)
+	err = app.Run(ctx, cfg)
 	stop()
 	if errors.Is(err, app.ErrRestart) {
 		// Start again in place (same process for systemd), with the program now on disk.
@@ -58,6 +72,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// on reads a switch from the environment: 1, true, yes, on.
+func on(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 func env(key, def string) string {

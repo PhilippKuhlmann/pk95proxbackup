@@ -1,0 +1,29 @@
+# Public demo of PK95 ProxBackup (ghcr.io/philippkuhlmann/pk95proxbackup-demo): the web UI against
+# simulated Proxmox servers, read-only, data new at every start, no connection to the outside.
+# This is NOT the appliance: that is a Debian VM (install/proxmox.sh). The program in this image is
+# built to run as the demo only (main.demoOnly), no setting turns that off.
+#
+#   docker build -f Dockerfile.demo -t pk95proxbackup-demo .
+
+# Pinned patch release (security fixes reach the image only with a new pin).
+FROM golang:1.26.12-trixie AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY main.go ./
+COPY internal ./internal
+COPY web ./web
+ARG VERSION=1.0.0
+# Pure Go (modernc.org/sqlite): a static binary; timetzdata brings the time zones along.
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags timetzdata \
+	-ldflags "-s -w -X main.version=${VERSION} -X main.demoOnly=1" -o /out/pk95proxbackup-demo . \
+	&& mkdir -m 1777 /out/tmp
+
+# Nothing else in the image: no shell, no tools, no CA certificates.
+FROM scratch
+COPY --from=build /out/ /
+ENV PK95_DEMO=1 TZ=Europe/Berlin
+USER 65532:65532
+EXPOSE 8080
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/pk95proxbackup-demo"]

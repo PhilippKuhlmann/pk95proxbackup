@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"pk95proxbackup/internal/notify"
+	"pk95proxbackup/internal/outbound"
 	"pk95proxbackup/internal/prox"
 	"pk95proxbackup/internal/shares"
 )
@@ -88,7 +89,7 @@ func (c *Core) dialProbe(host string, port int) netProbe {
 		if c.NetDial != nil {
 			return c.NetDial(ctx, addr)
 		}
-		conn, err := (&net.Dialer{Timeout: netProbeTimeout}).DialContext(ctx, "tcp", addr)
+		conn, err := outbound.Dial(ctx, netProbeTimeout, addr)
 		if err != nil {
 			return err
 		}
@@ -581,6 +582,9 @@ func (c *Core) flowsOut(me NetFlow) []NetFlow {
 
 // nameservers reads the DNS servers of this machine (not a resolver on the machine itself).
 func nameservers(file string) []string {
+	if i := identity.Load(); i != nil {
+		return append([]string{}, i.DNS...)
+	}
 	out := []string{}
 	b, _ := os.ReadFile(file)
 	for _, line := range strings.Split(string(b), "\n") {

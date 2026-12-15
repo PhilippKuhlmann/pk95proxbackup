@@ -214,7 +214,7 @@ func (s *Server) renderReport(run core.RestoreTestRun, images func(file string) 
 	if end == 0 {
 		end = time.Now().Unix()
 	}
-	host, _ := os.Hostname()
+	host := core.Hostname()
 	data := map[string]any{"Run": &run, "Rows": rows, "Shots": shots, "Counts": cs, "Title": title, "Summary": summary,
 		"Word": status[run.Status][0], "Start": clock(run.Start, true), "End": clock(run.End, true), "Total": secs(end - run.Start),
 		"Host": host, "Version": s.C.Version, "Now": time.Now().Format("02.01.2006 15:04"), "Tools": tools}

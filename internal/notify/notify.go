@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"pk95proxbackup/internal/outbound"
 )
 
 // Settings configure the channels.
@@ -146,17 +148,19 @@ func sendMail(s Settings, m Message, to []string) error {
 	if s.SMTPHost == "" || len(to) == 0 || s.MailFrom == "" {
 		return errors.New("Server, Absender und Empfänger angeben")
 	}
+	if outbound.Closed() {
+		return nil // public demo: goes nowhere, counts as delivered
+	}
 	addr := net.JoinHostPort(s.SMTPHost, strconv.Itoa(s.SMTPPort))
 	msg := BuildMail(s, m, to)
 
-	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	var conn net.Conn
 	var err error
 	tlsCfg := &tls.Config{ServerName: s.SMTPHost, MinVersion: tls.VersionTLS12}
 	if s.SMTPSec == "tls" {
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, tlsCfg)
+		conn, err = outbound.DialTLS(context.Background(), 15*time.Second, addr, tlsCfg)
 	} else {
-		conn, err = dialer.Dial("tcp", addr)
+		conn, err = outbound.Dial(context.Background(), 15*time.Second, addr)
 	}
 	if err != nil {
 		return err
@@ -311,6 +315,9 @@ func sendHookRaw(ctx context.Context, s Settings, m Message) error {
 	if s.HookURL == "" {
 		return errors.New("keine URL")
 	}
+	if outbound.Closed() {
+		return nil // public demo: goes nowhere, counts as delivered
+	}
 	var req *http.Request
 	var err error
 	prio := map[string]string{"info": "3", "warning": "4", "critical": "5"}[m.Severity]
@@ -356,7 +363,7 @@ func sendHookRaw(ctx context.Context, s Settings, m Message) error {
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	resp, err := outbound.Client(20 * time.Second).Do(req)
 	if err != nil {
 		return err
 	}

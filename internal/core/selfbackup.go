@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/crypto/scrypt"
 
+	"pk95proxbackup/internal/outbound"
 	"pk95proxbackup/internal/prox"
 	"pk95proxbackup/internal/store"
 )
@@ -221,7 +222,7 @@ func OpenConfig(data []byte, password string) ([]byte, error) {
 
 // buildConfigArchive packs the configuration as tar.gz.
 func (c *Core) buildConfigArchive() ([]byte, ConfigManifest, error) {
-	host, _ := os.Hostname()
+	host := Hostname()
 	man := ConfigManifest{Format: 1, Version: c.Version, Host: host, Created: time.Now().Unix()}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -572,8 +573,11 @@ func uploadWithClient(ctx context.Context, srv PBSServer, st string, data []byte
 	repo := srv.AuthID + "@" + host + ":" + strconv.Itoa(port) + ":" + st
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "backup", "pk95proxbackup.conf:"+file, "--repository", repo,
+	cmd, err := outbound.Command(ctx, bin, "backup", "pk95proxbackup.conf:"+file, "--repository", repo,
 		"--backup-type", selfBackupType, "--backup-id", selfBackupID)
+	if err != nil {
+		return err
+	}
 	cmd.Env = append(os.Environ(), "PBS_PASSWORD="+srv.Secret, "PBS_FINGERPRINT="+srv.Fingerprint, "LC_ALL=C")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

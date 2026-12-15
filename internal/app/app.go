@@ -16,16 +16,20 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"pk95proxbackup/internal/api"
 	"pk95proxbackup/internal/core"
 	"pk95proxbackup/internal/fake"
 	"pk95proxbackup/internal/hostexec"
+	"pk95proxbackup/internal/outbound"
 	"pk95proxbackup/internal/store"
 	"pk95proxbackup/web"
 )
@@ -36,8 +40,15 @@ type Config struct {
 	Listen   string
 	HTTPPort string // plain HTTP listener that redirects to HTTPS ("" = off)
 	DataDir  string
-	Demo     bool
+	Demo     bool // simulated servers for development; everything can be changed
 	NoTLS    bool
+
+	// PublicDemo (PK95_DEMO) shows the simulated servers to the public: one shared account,
+	// read-only, nothing leaves the program, the data are new at every start. It speaks plain
+	// HTTP (an HTTPS proxy stands in front) and never touches DataDir.
+	PublicDemo bool
+	// TrustedProxies (PK95_TRUSTED_PROXIES) are reverse proxies whose X-Forwarded-For counts.
+	TrustedProxies []netip.Prefix
 }
 
 // ErrRestart is returned by Run when the program should start again (after an update or a
@@ -46,6 +57,15 @@ var ErrRestart = errors.New("restart")
 
 // Run starts everything and blocks until ctx is done.
 func Run(ctx context.Context, cfg Config) error {
+	if cfg.PublicDemo {
+		dir, err := os.MkdirTemp("", "pk95proxbackup-demo-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		defer outbound.Close()()
+		cfg.DataDir, cfg.Demo, cfg.NoTLS, cfg.HTTPPort = dir, true, true, ""
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return err
 	}
@@ -72,20 +92,29 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if cfg.Demo {
 		fake.SeedHistory = true
-		stop, err := fake.Setup(c)
+		setup := fake.Setup
+		if cfg.PublicDemo {
+			setup = setupPublicDemo
+		}
+		stop, err := setup(c)
 		if err != nil {
 			return err
 		}
 		defer stop()
 	}
-	if err := ensureSetupCode(st, cfg.DataDir); err != nil {
-		return err
+	if !cfg.PublicDemo { // the demo has its account already
+		if err := ensureSetupCode(st, cfg.DataDir); err != nil {
+			return err
+		}
 	}
 	go c.Run(ctx)
 
+	handler := api.New(c, web.FS, !cfg.NoTLS)
+	handler.Demo, handler.Proxies = cfg.PublicDemo, cfg.TrustedProxies
+
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           api.New(c, web.FS, !cfg.NoTLS),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -100,7 +129,6 @@ func Run(ctx context.Context, cfg Config) error {
 		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		go func() { errc <- srv.ListenAndServeTLS("", "") }()
 		if cfg.HTTPPort != "" {
-			handler := srv.Handler
 			redir := &http.Server{Addr: cfg.HTTPPort, ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				// A reverse proxy that already speaks HTTPS to the browser may talk plain HTTP to
 				// us: serve it instead of redirecting (which would loop).
@@ -143,6 +171,19 @@ func Run(ctx context.Context, cfg Config) error {
 		return ErrRestart
 	}
 	return err
+}
+
+// setupPublicDemo starts the simulated servers with the data of the public demo and the one
+// account all visitors share.
+func setupPublicDemo(c *core.Core) (func(), error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(api.DemoPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.St.CreateUser(api.DemoUser, string(hash)); err != nil {
+		return nil, err
+	}
+	return fake.SetupPublic(c)
 }
 
 // ensureSetupCode writes a one-time code while no account exists and shows it on the console.

@@ -6,7 +6,6 @@ import (
 	"crypto/des"
 	"crypto/rand"
 	"crypto/sha1"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -21,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"pk95proxbackup/internal/outbound"
 )
 
 // Screenshot grabs the screen of a running VM through the VNC console of Proxmox VE
@@ -56,8 +57,7 @@ type wsConn struct {
 
 func (p *PVE) dialWebsocket(ctx context.Context, path string) (*wsConn, error) {
 	tr := pinnedTransport(p.Finger)
-	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: tr.TLSClientConfig}
-	raw, err := d.DialContext(ctx, "tcp", net.JoinHostPort(p.Host, strconv.Itoa(p.Port)))
+	raw, err := outbound.DialTLS(ctx, 10*time.Second, net.JoinHostPort(p.Host, strconv.Itoa(p.Port)), tr.TLSClientConfig)
 	if err != nil {
 		return nil, fmt.Errorf("VNC-Websocket: %w", err)
 	}

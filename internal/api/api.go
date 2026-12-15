@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +34,13 @@ type Server struct {
 	C      *core.Core
 	Web    fs.FS
 	Secure bool // cookies only over HTTPS
-	mux    *http.ServeMux
+	// Proxies are the reverse proxies of PK95_TRUSTED_PROXIES, next to those of the settings.
+	Proxies []netip.Prefix
+	// Demo is the public demo: everything can be looked at, nothing changed (see demo.go).
+	Demo bool
+
+	mux      *http.ServeMux
+	patterns []string // all routes of the API, as registered
 
 	limMu    sync.Mutex
 	fails    map[string][]time.Time
@@ -66,6 +72,9 @@ type ctxKey struct{}
 // noteProxy remembers a reverse proxy in front of the appliance (signed-in requests only, so
 // a visitor cannot plant an address in the settings).
 func (s *Server) noteProxy(r *http.Request) {
+	if s.Demo { // one visitor must not change what the next one sees
+		return
+	}
 	if r.Header.Get("X-Forwarded-For") == "" {
 		return
 	}
@@ -84,24 +93,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 	}
+	if s.Demo && !s.demoAllows(r) {
+		writeErr(w, http.StatusForbidden, errDemo.Error())
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
 func (s *Server) routes() {
 	m := s.mux
-	// public
-	m.HandleFunc("GET /api/session", s.getSession)
-	m.HandleFunc("POST /api/login", s.login)
-	m.HandleFunc("POST /api/login/totp", s.loginTOTP)
-	m.HandleFunc("POST /api/login/passkey/start", s.startPasskeyLogin)
-	m.HandleFunc("POST /api/login/passkey", s.loginPasskey)
-	m.HandleFunc("POST /api/invite/check", s.checkInvite)
-	m.HandleFunc("POST /api/invite/accept", s.acceptInvite)
-	m.HandleFunc("POST /api/logout", s.logout)
-	m.HandleFunc("POST /api/setup", s.setup)
-	m.HandleFunc("POST /api/setup/restore", s.setupRestore)
+	pub := func(pattern string, h http.HandlerFunc) {
+		s.patterns = append(s.patterns, pattern)
+		m.HandleFunc(pattern, h)
+	}
+	pub("GET /api/session", s.getSession)
+	pub("POST /api/login", s.login)
+	pub("POST /api/login/totp", s.loginTOTP)
+	pub("POST /api/login/passkey/start", s.startPasskeyLogin)
+	pub("POST /api/login/passkey", s.loginPasskey)
+	pub("POST /api/invite/check", s.checkInvite)
+	pub("POST /api/invite/accept", s.acceptInvite)
+	pub("POST /api/logout", s.logout)
+	pub("POST /api/setup", s.setup)
+	pub("POST /api/setup/restore", s.setupRestore)
 
-	a := func(pattern string, h http.HandlerFunc) { m.Handle(pattern, s.auth(pattern, h)) }
+	a := func(pattern string, h http.HandlerFunc) {
+		s.patterns = append(s.patterns, pattern)
+		m.Handle(pattern, s.auth(pattern, h))
+	}
 
 	// Accounts and audit log
 	a("GET /api/users", s.listUsers)
@@ -365,6 +384,10 @@ func fail(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, "Nicht gefunden.")
 		return
 	}
+	if errors.Is(err, errDemo) {
+		writeErr(w, http.StatusForbidden, errDemo.Error())
+		return
+	}
 	writeErr(w, http.StatusBadGateway, err.Error())
 }
 
@@ -383,36 +406,6 @@ func randomToken(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func remoteIP(r *http.Request) string {
-	h, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return h
-}
-
-// clientIP is the address of the caller: behind a trusted reverse proxy the last address in
-// X-Forwarded-For that is not a trusted proxy itself.
-func (s *Server) clientIP(r *http.Request) string {
-	ip := remoteIP(r)
-	xff := r.Header.Get("X-Forwarded-For")
-	if xff == "" || !s.C.TrustsProxy(ip) {
-		return ip
-	}
-	parts := strings.Split(xff, ",")
-	for i := len(parts) - 1; i >= 0; i-- {
-		p := strings.TrimSpace(parts[i])
-		if net.ParseIP(p) == nil {
-			break
-		}
-		ip = p
-		if !s.C.TrustsProxy(p) {
-			break
-		}
-	}
-	return ip
 }
 
 // ---- auth ----
@@ -437,6 +430,9 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	n, _ := s.C.St.UserCount()
 	has, _ := s.C.St.HasPasskeys("")
 	resp := map[string]any{"setup": n == 0, "version": s.C.Version, "passkeys": has}
+	if s.Demo {
+		resp["demo"] = map[string]string{"username": DemoUser, "password": DemoPassword} // shown on the login page
+	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		// Check first, renew afterwards: touching first would bring back a session that ended
 		// for inactivity (the first request after a night carries X-PK95-Active).
@@ -466,6 +462,7 @@ func userActive(r *http.Request) bool {
 // same time count against the limit as well. done(true) gives the try back (success or no
 // check made); done(false) keeps it as failure. allowed is false when the limit is reached.
 func (s *Server) attempt(ip string) (done func(ok bool), allowed bool) {
+	ip = s.limitKey(ip)
 	s.limMu.Lock()
 	defer s.limMu.Unlock()
 	var keep []time.Time
@@ -500,17 +497,18 @@ func (s *Server) attempt(ip string) (done func(ok bool), allowed bool) {
 }
 
 func (s *Server) failed(ip string) {
+	ip = s.limitKey(ip)
 	s.limMu.Lock()
 	s.fails[ip] = append(s.fails[ip], time.Now())
 	s.limMu.Unlock()
 }
 
-func (s *Server) startSession(w http.ResponseWriter, userID int64) error {
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int64) error {
 	tok := randomToken(32)
 	if err := s.C.St.CreateSession(tok, userID, sessionTTL); err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.Secure,
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.overHTTPS(r),
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	return nil
 }
@@ -531,7 +529,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	u, err := s.C.St.UserByName(strings.TrimSpace(req.Username))
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(req.Password)) != nil {
 		bad = true
-		_ = s.C.St.AddAudit(store.AuditEntry{TS: time.Now().Unix(), User: strings.TrimSpace(req.Username), IP: ip, Action: "Anmeldung fehlgeschlagen", Status: http.StatusUnauthorized})
+		s.addAudit(store.AuditEntry{TS: time.Now().Unix(), User: strings.TrimSpace(req.Username), IP: ip, Action: "Anmeldung fehlgeschlagen", Status: http.StatusUnauthorized})
 		time.Sleep(400 * time.Millisecond)
 		writeErr(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch.")
 		return
@@ -540,7 +538,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"totp": true, "ticket": s.newTicket(u.ID)})
 		return
 	}
-	if err := s.startSession(w, u.ID); err != nil {
+	if err := s.startSession(w, r, u.ID); err != nil {
 		fail(w, err)
 		return
 	}
@@ -550,18 +548,21 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 // loggedIn notes a sign-in.
 func (s *Server) loggedIn(r *http.Request, u store.User, how string) {
+	if s.Demo {
+		return
+	}
 	_ = s.C.St.NoteLogin(u.ID)
-	_ = s.C.St.AddAudit(store.AuditEntry{TS: time.Now().Unix(), User: u.Username, IP: s.clientIP(r), Action: how, Status: http.StatusOK})
+	s.addAudit(store.AuditEntry{TS: time.Now().Unix(), User: u.Username, IP: s.clientIP(r), Action: how, Status: http.StatusOK})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(cookieName); err == nil {
 		if u, err := s.C.St.SessionUser(c.Value, s.C.SessionLimits()); err == nil {
-			_ = s.C.St.AddAudit(store.AuditEntry{TS: time.Now().Unix(), User: u.Username, IP: s.clientIP(r), Action: "Abmeldung", Status: http.StatusOK})
+			s.addAudit(store.AuditEntry{TS: time.Now().Unix(), User: u.Username, IP: s.clientIP(r), Action: "Abmeldung", Status: http.StatusOK})
 		}
 		_ = s.C.St.DeleteSession(c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.Secure, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.overHTTPS(r), SameSite: http.SameSiteStrictMode})
 	ok(w)
 }
 
@@ -617,7 +618,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = os.Remove(SetupCodePath(s.C.DataDir))
-	_ = s.startSession(w, id)
+	_ = s.startSession(w, r, id)
 	s.C.Event("info", "Appliance", "Einrichtung abgeschlossen", "Konto „"+req.Username+"“ angelegt.")
 	writeJSON(w, http.StatusOK, map[string]any{"user": req.Username})
 }
