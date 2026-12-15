@@ -54,6 +54,8 @@ type PVE struct {
 	// every node answers on its own address with its own certificate; a node that is down
 	// drops the connection
 	nodeAddr map[string]string
+	cluster  string   // name in /cluster/status
+	ips      []string // addresses in /cluster/status, by node
 	nodeFP   map[string]string
 	down     map[string]bool
 }
@@ -86,6 +88,14 @@ func (p *PVE) SetNodeEndpoint(name, addr, fingerprint string) {
 		p.nodeAddr, p.nodeFP = map[string]string{}, map[string]string{}
 	}
 	p.nodeAddr[name], p.nodeFP[name] = addr, fingerprint
+}
+
+// nodeIP is the address of node i in /cluster/status.
+func (p *PVE) nodeIP(i int) string {
+	if i < len(p.ips) {
+		return p.ips[i]
+	}
+	return fmt.Sprintf("192.168.10.%d", 11+i)
 }
 
 // NodeAddr returns where the simulated node answers (host and port).
@@ -388,9 +398,9 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		data(w, out)
 	case path == "/cluster/status":
-		out := []prox.ClusterMember{{Type: "cluster", Name: "zuhause"}}
+		out := []prox.ClusterMember{{Type: "cluster", Name: p.cluster}}
 		for i, n := range p.nodes {
-			out = append(out, prox.ClusterMember{Type: "node", Name: n, IP: fmt.Sprintf("192.168.10.%d", 11+i), Online: 1, Local: map[bool]int{true: 1}[i == 0]})
+			out = append(out, prox.ClusterMember{Type: "node", Name: n, IP: p.nodeIP(i), Online: 1, Local: map[bool]int{true: 1}[i == 0]})
 		}
 		data(w, out)
 	case len(seg) == 4 && seg[0] == "nodes" && seg[2] == "certificates" && seg[3] == "info":

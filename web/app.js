@@ -168,8 +168,20 @@ async function api(method, path, body, headers = {}) {
     if (state.user) sessionEnded(); throw new Error(data.error || "Bitte anmelden.");
   }
   if (res.status === 403 && data.totp_required && !state.totpRequired) { state.totpRequired = true; go("/einstellungen/konto"); }
-  if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status, data });
+  if (!res.ok) throw apiError(res, data);
   return data;
+}
+// apiError is the error for a failed answer. In the public demo a locked request answers 403:
+// that is said once, here, as a toast, so showErrors and toastErr leave it out (toasted).
+function apiError(res, data, text) {
+  const err = Object.assign(new Error(data.error || text || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status, data });
+  if (state.demo && res.status === 403) { demoToast(); err.toasted = true; }
+  return err;
+}
+function demoToast() {
+  qsa(".toast", toastBox).forEach((e) => e.remove()); // one is enough, however often somebody clicks
+  const el = toast("In der Demo nicht möglich.", "error");
+  setTimeout(() => el.remove(), 5000);
 }
 const GET = (p) => api("GET", p);
 
@@ -235,7 +247,7 @@ async function upload(path, fd) {
   catch (e) { throw new Error("Appliance nicht erreichbar."); }
   let data = {};
   try { data = await res.json(); } catch (e) { /* empty */ }
-  if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status });
+  if (!res.ok) throw apiError(res, data);
   return data;
 }
 
@@ -261,8 +273,17 @@ async function waitForRestart(title, wantVersion, mustGoDown) {
 }
 
 // ---------- toasts ----------
+const toastBox = document.getElementById("toasts");
 function toast(text, kind = "ok") {
-  const box = document.getElementById("toasts");
+  // A dialog covers the page and makes it inert: the toasts go with the open dialog then.
+  const dlg = qsa("dialog[open]").pop();
+  if (dlg) {
+    if (toastBox.parentNode !== dlg) dlg.appendChild(toastBox);
+    dlg.addEventListener("close", () => document.body.appendChild(toastBox), { once: true });
+    toastBox.popover = "manual";
+    toastBox.showPopover?.(); // above the dialog, not cut off by its edge
+  }
+  const box = toastBox;
   const el = document.createElement("div");
   el.className = "toast " + (kind === "error" ? "error" : "");
   el.setAttribute("role", kind === "error" ? "alert" : "status");
@@ -270,8 +291,9 @@ function toast(text, kind = "ok") {
   el.querySelector("button").onclick = () => el.remove();
   box.appendChild(el);
   if (kind !== "error") setTimeout(() => el.remove(), 4000);
+  return el;
 }
-const toastErr = (e) => toast(e.message || String(e), "error");
+const toastErr = (e) => { if (!e?.toasted) toast(e.message || String(e), "error"); };
 
 // ---------- dialogs ----------
 // dlgHead renders the head of a dialog: icon, title and an optional text (both HTML).
@@ -472,7 +494,7 @@ function showErrors(root, err) {
   qsa("[aria-invalid]", root).forEach((e) => e.removeAttribute("aria-invalid"));
   const box = qs(".form-error", root);
   if (box) { box.hidden = true; box.textContent = ""; }
-  if (!err) return;
+  if (!err || err.toasted) return;
   let shown = false;
   if (err.fields) {
     for (const [k, msg] of Object.entries(err.fields)) {
@@ -687,6 +709,17 @@ function navGroups(cur) {
   return html;
 }
 
+// demoBanner stands on every page of the public demo.
+const demoBanner = () => (state.demo ? `<div class="demo-banner" role="note" data-demo-banner>${icon("info")}<p><b>Demo</b>: Alle Daten sind Beispieldaten, nichts davon ist echt. Du kannst alles ansehen, Speichern und Ändern ist gesperrt.</p></div>` : "");
+// Downloads are plain links: in the demo the browser would show or save the refusal instead.
+const DEMO_LOCKED_LINKS = /^\/api\/(restore\/download|selfbackup\/download|enckeys\/)/;
+document.addEventListener("click", (e) => {
+  const a = state.demo && e.target.closest && e.target.closest("a[href]");
+  if (!a || !DEMO_LOCKED_LINKS.test(a.getAttribute("href"))) return;
+  e.preventDefault();
+  demoToast();
+}, true);
+
 function shell() {
   const cur = location.pathname;
   let collapsed = false;
@@ -713,7 +746,7 @@ function shell() {
       <ul class="nav-list">${navGroups(cur)}</ul>
       <a href="/einstellungen" data-go class="side-foot" style="text-decoration:none">PK95 ProxBackup v${esc(state.version)}</a>
     </aside>
-    <main><div class="wrap" id="page"></div></main>`;
+    <main>${demoBanner()}<div class="wrap" id="page"></div></main>`;
   qsa("[data-nav-head]").forEach((b) => b.onclick = () => {
     const g = b.closest(".nav-group"), open = g.classList.contains("closed");
     g.classList.toggle("closed", !open);
@@ -1013,7 +1046,7 @@ async function render() {
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.version = s.version; state.passkeys = !!s.passkeys; state.user = s.user || null; state.role = s.role || "admin"; state.totpRequired = !!s.totp_required;
+      state.setup = s.setup; state.version = s.version; state.passkeys = !!s.passkeys; state.demo = s.demo || null; state.user = s.user || null; state.role = s.role || "admin"; state.totpRequired = !!s.totp_required;
     } catch (e) {
       app.innerHTML = `<div class="sheet-page"><div class="sheet"><div class="sheet-body">${esc(e.message)}</div></div></div>`;
       return;
@@ -1123,6 +1156,7 @@ async function passkeyCreate(v) {
 function loginPage() {
   app.innerHTML = sheet("Anmeldung", `<form novalidate>
       ${state.expired ? callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Nach dem Anmelden geht es auf dieser Seite weiter.", "", "flat mb16") : ""}
+      ${state.demo ? `<div class="callout flat mb16" role="note" data-demo-banner><div class="ct"><div class="cb">Demo-Modus: Benutzer <b class="mono">${esc(state.demo.username)}</b>, Passwort <b class="mono">${esc(state.demo.password)}</b>. Alle Daten sind Beispieldaten.</div></div></div>` : ""}
       <div class="form-error" hidden></div>
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
@@ -6416,7 +6450,7 @@ async function monthlyPanel(p) {
     if (!/^image\/(png|jpeg)$/.test(file.type)) throw new Error("Bitte ein PNG oder JPEG.");
     if (file.size > 512 * 1024) throw new Error("Das Logo darf höchstens 512 KB groß sein.");
     const r = await fetch("/api/report/monthly/logo", { method: "PUT", headers: { "X-PK95": "1", "Content-Type": file.type }, body: file });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Logo nicht gespeichert.");
+    if (!r.ok) throw apiError(r, await r.json().catch(() => ({})), "Logo nicht gespeichert.");
     await monthlyPanel(p);
   }, "Logo gespeichert.");
   const fileIn = qs("[data-logofile]", p);

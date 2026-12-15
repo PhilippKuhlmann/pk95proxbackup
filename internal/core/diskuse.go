@@ -121,6 +121,9 @@ func narrowSelf(vms []SelfVM, macs map[string]bool) []SelfVM {
 // localMACs are the hardware addresses of this machine's network cards.
 func localMACs() map[string]bool {
 	out := map[string]bool{}
+	if identity.Load() != nil {
+		return out
+	}
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
 		if i.Flags&net.FlagLoopback == 0 && len(i.HardwareAddr) == 6 {

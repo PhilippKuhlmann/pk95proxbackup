@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"os"
 	"sort"
 	"time"
 
@@ -193,7 +192,7 @@ func (s *Server) paperEncKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	host, _ := os.Hostname()
+	host := core.Hostname()
 	var b bytes.Buffer
 	err = paperTmpl.Execute(&b, map[string]any{"Name": k.Name, "Fingerprint": k.Fingerprint, "Paper": paper, "QR": template.HTML(qr), "Host": host,
 		"Now": time.Now().Format("02.01.2006 15:04"), "Created": time.Unix(k.Created, 0).Format("02.01.2006 15:04")})

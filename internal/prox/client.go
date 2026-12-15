@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"pk95proxbackup/internal/outbound"
 )
 
 // Client is a connection to one PBS or PVE API.
@@ -73,15 +75,14 @@ func certFingerprint(der []byte) string {
 // FetchFingerprint connects to host:port and returns the SHA-256 fingerprint of the server
 // certificate (trust on first use: the UI shows it for confirmation).
 func FetchFingerprint(ctx context.Context, host string, port int) (string, error) {
-	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 8 * time.Second}, Config: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // only reads the certificate
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	conn, err := outbound.DialTLS(ctx, 8*time.Second, net.JoinHostPort(host, strconv.Itoa(port)), &tls.Config{InsecureSkipVerify: true}) //nolint:gosec // only reads the certificate
 	if err != nil {
 		return "", fmt.Errorf("keine Verbindung zu %s:%d: %w", host, port, err)
 	}
 	defer conn.Close()
-	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
+	certs := conn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
 		return "", errors.New("der Server hat kein Zertifikat geschickt")
 	}
@@ -95,7 +96,7 @@ func pinnedTransport(fingerprint string) *http.Transport {
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     60 * time.Second,
 		MaxIdleConnsPerHost: 4,
-		DialContext:         (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
+		DialContext:         outbound.DialContext(8 * time.Second),
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true, //nolint:gosec // verified below by pinning
 			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {

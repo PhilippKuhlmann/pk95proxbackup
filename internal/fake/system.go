@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"pk95proxbackup/internal/outbound"
 	"pk95proxbackup/internal/prox"
 )
 
@@ -137,6 +138,7 @@ func PVESmartNVMe(used, mediaErrors, hours, temp int) map[string]any {
 type GitHub struct {
 	*httptest.Server
 	Version string
+	Page    string // address of the project shown to people ("": this server)
 	Binary  []byte
 	BadSum  bool // SHA256SUMS does not match the binary
 }
@@ -149,7 +151,11 @@ func NewGitHub(version string) *GitHub {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/releases/latest"):
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tag, "html_url": g.URL + "/releases/tag/" + tag,
+			page := g.URL
+			if g.Page != "" {
+				page = g.Page
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": tag, "html_url": page + "/releases/tag/" + tag,
 				"published_at": time.Now().Add(-26 * time.Hour).UTC().Format(time.RFC3339),
 				"body":         "## Neu\n- Festplatten werden per SMART überwacht\n- Update per Klick\n- Die Konfiguration der Appliance wird täglich gesichert"})
 		case strings.HasSuffix(r.URL.Path, "/releases/download/"+tag+"/SHA256SUMS"):
@@ -187,7 +193,7 @@ func scanRemote(rm prox.Remote, password string) ([]map[string]string, error) {
 	}
 	req, _ := http.NewRequest(http.MethodGet, "https://"+net.JoinHostPort(rm.Host, strconv.Itoa(port))+"/api2/json/config/datastore", nil)
 	req.Header.Set("Authorization", "PBSAPIToken="+rm.AuthID+":"+password)
-	cl := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	cl := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DialContext: outbound.DialContext(3 * time.Second), TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("error trying to connect: %v", err)

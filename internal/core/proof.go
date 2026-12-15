@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,7 +79,7 @@ func (c *Core) BuildProof(ctx context.Context, req ProofRequest) (ProofReport, e
 	if req.To > now.Unix() {
 		req.To = now.Unix()
 	}
-	host, _ := os.Hostname()
+	host := Hostname()
 	rep := ProofReport{From: req.From, To: req.To, Built: now.Unix(), Host: host, For: strings.TrimSpace(req.For), By: req.By,
 		Days: int(math.Ceil(time.Unix(req.To, 0).Sub(time.Unix(req.From, 0)).Hours()/24 - 0.1))} // DST: 745 h are 31 days
 	if oldest := now.Add(-eventsKept).Unix(); req.From < oldest {

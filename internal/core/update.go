@@ -11,7 +11,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"pk95proxbackup/internal/notify"
+	"pk95proxbackup/internal/outbound"
 )
 
 // Updates: the appliance looks for new releases on GitHub and installs one on request. The
@@ -198,7 +198,7 @@ func ghRequest(ctx context.Context, url, version string) (*http.Response, error)
 	// No data about the appliance or its owner goes out, only the program version.
 	req.Header.Set("User-Agent", "pk95proxbackup/"+version)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	return (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	return outbound.Client(5 * time.Minute).Do(req)
 }
 
 // CheckUpdate asks GitHub for the newest release.
@@ -389,7 +389,11 @@ func (c *Core) swapBinary(ctx context.Context, bin []byte, info UpdateInfo) erro
 	}
 	// Test run: the new program must start and name the expected version.
 	tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	out, err := exec.CommandContext(tctx, tmp, "-version").Output()
+	var out []byte
+	cmd, err := outbound.Command(tctx, tmp, "-version")
+	if err == nil {
+		out, err = cmd.Output()
+	}
 	cancel()
 	if err != nil || strings.TrimSpace(string(out)) != info.Latest {
 		os.Remove(tmp)

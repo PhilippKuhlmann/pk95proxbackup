@@ -2,13 +2,13 @@ package api
 
 import (
 	"net/http"
-	"os"
 	"strconv"
 	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
+	"pk95proxbackup/internal/core"
 	"pk95proxbackup/internal/store"
 	"pk95proxbackup/internal/totp"
 )
@@ -152,7 +152,7 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 	s.limMu.Lock()
 	delete(s.tickets, req.Ticket)
 	s.limMu.Unlock()
-	if err := s.startSession(w, u.ID); err != nil {
+	if err := s.startSession(w, r, u.ID); err != nil {
 		fail(w, err)
 		return
 	}
@@ -191,7 +191,7 @@ func (s *Server) setupTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	account := u.Username
-	if h, err := os.Hostname(); err == nil && h != "" {
+	if h := core.Hostname(); h != "" {
 		account += "@" + h
 	}
 	uri := totp.URI(totpIssuer, account, st.Pending)

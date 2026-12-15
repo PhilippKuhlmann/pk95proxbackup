@@ -45,7 +45,7 @@ func (s *Server) confirmPassword(w http.ResponseWriter, r *http.Request) {
 	u, err := s.C.St.UserByName(cur.Username)
 	if err != nil || u.ID != cur.ID || bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(req.Password)) != nil {
 		bad = true
-		_ = s.C.St.AddAudit(store.AuditEntry{TS: time.Now().Unix(), User: cur.Username, IP: ip, Action: "Passwortbestätigung fehlgeschlagen", Status: http.StatusForbidden})
+		s.addAudit(store.AuditEntry{TS: time.Now().Unix(), User: cur.Username, IP: ip, Action: "Passwortbestätigung fehlgeschlagen", Status: http.StatusForbidden})
 		time.Sleep(400 * time.Millisecond)
 		// not 401: that would sign the browser out
 		writeErr(w, http.StatusForbidden, "Das Passwort stimmt nicht.")

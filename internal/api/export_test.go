@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"net/http"
+	"time"
+)
 
 // PermHintForTest exposes permHint.
 var PermHintForTest = permHint
@@ -11,3 +14,12 @@ func SetRightsTimeoutForTest(d time.Duration) func() {
 	rightsTimeout = d
 	return func() { rightsTimeout = old }
 }
+
+// PatternsForTest lists all registered routes of the API.
+func (s *Server) PatternsForTest() []string { return s.patterns }
+
+// DemoOpenForTest lists the routes the public demo leaves open.
+func DemoOpenForTest() map[string]bool { return demoOpen }
+
+// ClientIPForTest exposes clientIP.
+func (s *Server) ClientIPForTest(r *http.Request) string { return s.clientIP(r) }

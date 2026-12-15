@@ -8,6 +8,10 @@ jobs/restores, NFS/SMB shares (systemd mount units) and USB rotation sets (remov
 - Format: `gofmt -w .`; check JS: `node --check web/app.js`
 - Demo UI with simulated servers: `.claude/launch.json` → `demo`, or
   `PK95PB_DEMO=1 PK95PB_NO_TLS=1 PK95PB_LISTEN=127.0.0.1:18095 PK95PB_HTTP_REDIRECT= PK95PB_DATA_DIR=data/demo go run .`
+- Public demo (`PK95_DEMO=1`, image from `Dockerfile.demo`): read-only lock in `internal/api/demo.go`; every new route is
+  locked until it is on the list there (reads too), data in `internal/fake/public.go` only from the example ranges.
+- Connections and processes only through `internal/outbound` (the demo closes it), own host name and addresses only
+  through `core.Hostname`/`PrimaryIP`/`LocalIPs`.
 - UI language: German. Code/comments: English.
 - Design: copy of PK95 Core (`~/code/PK95Core/resources/views`, Tailwind classes ported to `web/style.css`).
   Space Grotesk, cerulean palette, radii 2–4 px. Keep it in sync with Core, not with pk95dns.

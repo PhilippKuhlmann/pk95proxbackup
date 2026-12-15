@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -319,7 +318,7 @@ func (c *Core) scheduleHandbook(now time.Time) {
 
 // BuildHandbook reads everything the handbook shows and stores the section hashes.
 func (c *Core) BuildHandbook(ctx context.Context) Handbook {
-	host, _ := os.Hostname()
+	host := Hostname()
 	h := Handbook{Built: time.Now().Unix(), Host: host, Version: c.Version, IPs: LocalIPs(), Settings: c.HandbookSettingsOf(),
 		Servers: []HBServer{}, Clusters: []HBCluster{}, Guests: []HBGuest{}, NoBackup: []HBGuest{}, Rotations: []HBRotation{}, Archives: []HBArchive{},
 		Keys: []HBKey{}, Accounts: []HBAccount{}, Shares: []HBShare{}, Problems: []string{}, Titles: handbookTitles}

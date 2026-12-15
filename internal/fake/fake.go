@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,11 +15,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"pk95proxbackup/internal/core"
 	"pk95proxbackup/internal/hostexec"
 	"pk95proxbackup/internal/notify"
+	"pk95proxbackup/internal/outbound"
 	"pk95proxbackup/internal/prox"
 	"pk95proxbackup/internal/shares"
 	appstore "pk95proxbackup/internal/store"
@@ -203,8 +206,16 @@ func boolv(v string) bool { return v == "1" || v == "true" }
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
+// Writes counts the requests to the simulated servers that are not just reads (tests).
+var Writes atomic.Int64
+
 func startTLS(h http.Handler) (*httptest.Server, string) {
-	s := httptest.NewUnstartedServer(h)
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			Writes.Add(1)
+		}
+		h.ServeHTTP(w, r)
+	}))
 	s.StartTLS()
 	sum := sha256.Sum256(s.Certificate().Raw)
 	return s, prox.FormatFingerprint(fmt.Sprintf("%x", sum[:]))
@@ -222,8 +233,31 @@ type Servers struct {
 // Current holds the servers of the last Setup.
 var Current Servers
 
+// world are the names and addresses that differ between the demo for development and the
+// public demo (see public.go).
+type world struct {
+	public                             bool
+	cluster, clusterID, office, copyOf string   // names of the connections
+	applianceIP, officeIP              string   // where Proxmox VE reaches the Backup Servers
+	nodeIPs                            []string // pve1, pve2
+	share, shareSource                 string
+	handbook                           core.HandbookSettings
+}
+
+var devWorld = world{
+	cluster: "Cluster Zuhause", clusterID: "zuhause", office: "PBS Büro (extern)", copyOf: "Kopie von Zuhause",
+	applianceIP: "192.168.10.20", officeIP: "10.20.0.5", nodeIPs: []string{"192.168.10.11", "192.168.10.12"},
+	share: "Synology NAS", shareSource: "192.168.10.5:/volume1/pbs",
+	handbook: core.HandbookSettings{
+		Contacts: "IT-Service Beispiel GmbH – Hotline 0123 456789 (rund um die Uhr)\nAnsprechpartnerin im Haus: Anna Beispiel, 0170 1234567",
+		Order:    "1. 100 dc01 – Anmeldung und DNS\n2. 101 sql01 – Warenwirtschaft\n3. 102 nextcloud – Dateien\n4. alles Übrige",
+		Notes:    "Wechselplatten: Platte A im Tresor Büro, Platte B nimmt Frau Beispiel mit nach Hause.\nUmschlag mit Wiederherstellungs-Passwort und Papierschlüssel: Bankschließfach Sparkasse."},
+}
+
 // Setup starts the simulated servers and registers them (once) in the store.
-func Setup(c *core.Core) (func(), error) {
+func Setup(c *core.Core) (func(), error) { return setup(c, devWorld) }
+
+func setup(c *core.Core, w world) (func(), error) {
 	local := NewPBS("pbs-appliance", 120*gib)
 	local.AddStore("backup", "/mnt/datastore/backup", "", 2000*gib, 0)
 	local.AddStore("nas-backup", "/mnt/pk95/nas/nas-backup", "", 4000*gib, 0)
@@ -259,6 +293,7 @@ func Setup(c *core.Core) (func(), error) {
 	}
 
 	pve := NewPVE([]string{"pve1", "pve2"})
+	pve.cluster, pve.ips = w.clusterID, w.nodeIPs
 	pve.OnBackup = local.BackupOnto
 	pve.NoPrivs = PVENoPrivs
 	pve.AddGuest(100, "dc01", "pve1", "qemu", "running")
@@ -439,6 +474,9 @@ func Setup(c *core.Core) (func(), error) {
 
 	// Updates: a newer release on a simulated GitHub, installed only in memory.
 	gh := NewGitHub(NextMinor(c.Version))
+	if w.public { // nothing to install: the demo shows the version it runs
+		gh.Version, gh.Page = c.Version, "https://github.com/"+core.UpdateRepo
+	}
 	core.GitHubAPI, core.GitHubWeb = gh.URL, gh.URL
 	c.InstallBinary = func(ctx context.Context, _ []byte, version string) error {
 		select {
@@ -494,9 +532,10 @@ func Setup(c *core.Core) (func(), error) {
 		}
 		return office
 	}
+	officeHost := ""
 	// Port checks: everything answers but SSH on the office server, which is not set up.
 	c.NetDial = func(ctx context.Context, addr string) error {
-		if strings.HasSuffix(addr, "127.0.0.1:22") {
+		if addr == net.JoinHostPort(officeHost, "22") {
 			return fmt.Errorf("dial tcp %s: connect: connection refused", addr)
 		}
 		return ctx.Err()
@@ -508,19 +547,40 @@ func Setup(c *core.Core) (func(), error) {
 		p, _ := strconv.Atoi(u.Port())
 		return u.Hostname(), p
 	}
+	if w.public {
+		// Real-looking addresses; the closed way out leads them to the simulated servers.
+		for _, s := range []*httptest.Server{gh.Server, tg} {
+			outbound.Route(s.Listener.Addr().String(), s.Listener.Addr().String())
+		}
+		at := map[string]string{ls.URL: "127.0.0.1:8007", os_.URL: w.officeIP + ":8007", ps.URL: w.nodeIPs[0] + ":8006", ps2.URL: w.nodeIPs[1] + ":8006"}
+		for _, s := range []*httptest.Server{ls, os_, ps, ps2} {
+			outbound.Route(at[s.URL], s.Listener.Addr().String())
+		}
+		real := host
+		host = func(s *httptest.Server) (string, int) {
+			if a, ok := at[s.URL]; ok {
+				h, p, _ := net.SplitHostPort(a)
+				n, _ := strconv.Atoi(p)
+				return h, n
+			}
+			return real(s)
+		}
+	}
 	lh, lp := host(ls)
 	c.LocalPBSHost, c.LocalPBSPort = lh, lp
 	oh, op := host(os_)
+	officeHost = oh
 	ph, pp := host(ps)
-	pve.SetNodeEndpoint("pve1", ps.Listener.Addr().String(), pfp)
-	pve.SetNodeEndpoint("pve2", ps2.Listener.Addr().String(), pfp2)
+	ph2, pp2 := host(ps2)
+	pve.SetNodeEndpoint("pve1", net.JoinHostPort(ph, strconv.Itoa(pp)), pfp)
+	pve.SetNodeEndpoint("pve2", net.JoinHostPort(ph2, strconv.Itoa(pp2)), pfp2)
 	c.PVEPeerAddr = func(node, _ string) (string, int) { return pve.NodeAddr(node) }
 	// The ports change on every start: always (re)write the connections.
 	_ = c.St.Put(core.KindPBS, "local", core.PBSServer{ID: "local", Name: "Diese Appliance (pk95-backup)", Local: true, Host: lh, Port: lp,
-		PublicHost: "192.168.10.20", AuthID: "root@pam!pk95proxbackup", Secret: "demo", Fingerprint: lfp})
-	_ = c.St.Put(core.KindPBS, "buero", core.PBSServer{ID: "buero", Name: "PBS Büro (extern)", Host: oh, Port: op,
-		PublicHost: "10.20.0.5", AuthID: "root@pam!pk95", Secret: "demo", Fingerprint: ofp, SSHEnabled: false})
-	_ = c.St.Put(core.KindPVE, "cluster", core.PVECluster{ID: "cluster", Name: "Cluster Zuhause", Host: ph, Port: pp,
+		PublicHost: w.applianceIP, AuthID: "root@pam!pk95proxbackup", Secret: "demo", Fingerprint: lfp})
+	_ = c.St.Put(core.KindPBS, "buero", core.PBSServer{ID: "buero", Name: w.office, Host: oh, Port: op,
+		PublicHost: w.officeIP, AuthID: "root@pam!pk95", Secret: "demo", Fingerprint: ofp, SSHEnabled: false})
+	_ = c.St.Put(core.KindPVE, "cluster", core.PVECluster{ID: "cluster", Name: w.cluster, Host: ph, Port: pp,
 		TokenID: "root@pam!pk95", Secret: "demo", Fingerprint: pfp})
 	aclMu.Lock()
 	acls = map[string][]string{
@@ -528,7 +588,11 @@ func Setup(c *core.Core) (func(), error) {
 		"/datastore/backup|pk95-pve@pbs":             {"DatastorePowerUser", "DatastoreReader"},
 	}
 	aclMu.Unlock()
-	pve.AddStorage(prox.Storage{Storage: "pbs-appliance", Type: "pbs", Content: "backup", Server: "192.168.10.20", Datastore: "backup", Username: "pk95-pve@pbs!pve-cluster", Fingerprint: lfp})
+	pve.AddStorage(prox.Storage{Storage: "pbs-appliance", Type: "pbs", Content: "backup", Server: w.applianceIP, Datastore: "backup", Username: "pk95-pve@pbs!pve-cluster", Fingerprint: lfp})
+	if w.public { // nothing is added on demand there: the files in all datastores can be looked at
+		pve.AddStorage(prox.Storage{Storage: "pbs-nas", Type: "pbs", Content: "backup", Server: w.applianceIP, Datastore: "nas-backup", Username: "pk95-pve@pbs!pve-cluster", Fingerprint: lfp})
+		pve.AddStorage(prox.Storage{Storage: "pbs-aussenstelle", Type: "pbs", Content: "backup", Server: w.officeIP, Datastore: "offsite", Username: "pk95-pve@pbs!pve-cluster", Fingerprint: ofp})
+	}
 	pve.AddStorage(prox.Storage{Storage: "local", Type: "dir", Content: "iso,vztmpl,backup"})
 	pve.AddStorage(prox.Storage{Storage: "local-lvm", Type: "lvmthin", Content: "images,rootdir", VGName: "pve"})
 	pve.AddStorage(prox.Storage{Storage: "tank", Type: "zfspool", Content: "images,rootdir", Pool: "tank/vmdata"})
@@ -577,20 +641,17 @@ func Setup(c *core.Core) (func(), error) {
 	{
 		var hb core.HandbookSettings
 		if c.St.GetSetting("handbook", &hb) != nil || hb.Contacts == "" {
-			_ = c.St.SetSetting("handbook", core.HandbookSettings{
-				Contacts: "IT-Service Beispiel GmbH – Hotline 0123 456789 (rund um die Uhr)\nAnsprechpartnerin im Haus: Anna Beispiel, 0170 1234567",
-				Order:    "1. 100 dc01 – Anmeldung und DNS\n2. 101 sql01 – Warenwirtschaft\n3. 102 nextcloud – Dateien\n4. alles Übrige",
-				Notes:    "Wechselplatten: Platte A im Tresor Büro, Platte B nimmt Frau Beispiel mit nach Hause.\nUmschlag mit Wiederherstellungs-Passwort und Papierschlüssel: Bankschließfach Sparkasse."})
+			_ = c.St.SetSetting("handbook", w.handbook)
 		}
 	}
 	seedSpaceHistory(c, local, "local", "backup", now)
 	_ = c.St.SetSetting("space", map[string]core.StoreSpace{})
-	seedBackupHistory(c, now)
+	seedBackupHistory(c, w.cluster, now)
 	pve.AddJob(prox.BackupJob{ID: "backup-nightly", Schedule: "21:00", Storage: "pbs-appliance", Mode: "snapshot", All: 1, Exclude: "112,120,130", Comment: "Jede Nacht alles", NotesTemplate: "{{guestname}}", NotificationMode: "notification-system"})
 
 	var x struct{}
 	if c.St.Get(core.KindShare, "nas", &x) != nil {
-		_ = c.St.Put(core.KindShare, "nas", shares.Share{ID: "nas", Name: "Synology NAS", ServerID: "local", Type: "nfs", Source: "192.168.10.5:/volume1/pbs", Store: "nas-backup"})
+		_ = c.St.Put(core.KindShare, "nas", shares.Share{ID: "nas", Name: w.share, ServerID: "local", Type: "nfs", Source: w.shareSource, Store: "nas-backup"})
 	}
 	if c.St.Get(core.KindRotation, "demo", &x) != nil {
 		day := now.AddDate(0, 0, -14).Unix()
@@ -608,7 +669,7 @@ func Setup(c *core.Core) (func(), error) {
 	local.AddJob("prune", map[string]string{"id": "pk95-prune-backup", "store": "backup", "schedule": "daily", "keep-last": "3", "keep-daily": "14", "keep-weekly": "8", "keep-monthly": "12"}, now.Add(-10*time.Hour).Unix(), "OK")
 	local.AddJob("verify", map[string]string{"id": "pk95-verify-backup", "store": "backup", "schedule": "sat 04:00"}, now.Add(-72*time.Hour).Unix(), "OK")
 	local.AddJob("sync", map[string]string{"id": "pk95-sync-offsite", "store": "backup", "remote-store": "offsite", "remote": "pk95-buero", "schedule": "*-*-* 03:00", "comment": "Kopie ins Büro (Push über Pull)"}, now.Add(-20*time.Hour).Unix(), "OK")
-	offsite.AddJob("sync", map[string]string{"id": "pk95-sync-home", "store": "offsite", "remote-store": "backup", "remote": "pk95-local", "schedule": "*-*-* 03:00", "comment": "Kopie von Zuhause"}, now.Add(-20*time.Hour).Unix(), "OK")
+	offsite.AddJob("sync", map[string]string{"id": "pk95-sync-home", "store": "offsite", "remote-store": "backup", "remote": "pk95-local", "schedule": "*-*-* 03:00", "comment": w.copyOf}, now.Add(-20*time.Hour).Unix(), "OK")
 	local.updateDatastore("backup", url.Values{"gc-schedule": {"daily"}, "comment": {"Hauptspeicher (2 TB virtuelle Disk)"}})
 	local.updateDatastore("nas-backup", url.Values{"gc-schedule": {"sun 06:00"}, "comment": {"Synology per NFS"}})
 
@@ -925,7 +986,7 @@ var SeedHistory bool
 // seedBackupHistory records 90 nights of the backup job as events (once per data directory),
 // like the appliance does after each run: VM 102 failed four nights ago, VM 111 joined the job
 // 60 days ago, one night the backup server could not be reached.
-func seedBackupHistory(c *core.Core, now time.Time) {
+func seedBackupHistory(c *core.Core, cluster string, now time.Time) {
 	if !SeedHistory {
 		return
 	}
@@ -961,7 +1022,7 @@ func seedBackupHistory(c *core.Core, now time.Time) {
 			status, sev, title = "warning", "warning", fmt.Sprintf("Datensicherung unvollständig – %d von %d Servern gesichert", ok, len(rows))
 		}
 		b, _ := json.Marshal(notify.Details{Status: status, RowsTitle: "Gesicherte Server", Rows: rows, Link: "/sicherungen"})
-		_, _ = c.St.AddEvent(appstore.Event{TS: t.Unix(), Severity: sev, Source: "Cluster Zuhause", Title: title, Details: b})
+		_, _ = c.St.AddEvent(appstore.Event{TS: t.Unix(), Severity: sev, Source: cluster, Title: title, Details: b})
 	}
 	_ = c.St.SetSetting("demo-history", true)
 }

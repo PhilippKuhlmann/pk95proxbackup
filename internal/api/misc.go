@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -216,7 +215,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) system(w http.ResponseWriter, r *http.Request) {
-	host, _ := os.Hostname()
+	host := core.Hostname()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": s.C.Version, "hostname": host, "ips": core.LocalIPs(), "ssh_key": hostexec.PublicKey(s.C.Signer),
 		"local_pbs": s.C.HasPBS(), "user": currentUser(r).Username, "time": time.Now().Unix(),
@@ -227,8 +226,12 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	ns := s.C.NotifySettings()
 	hasPass, hasToken, hasTG := ns.SMTPPass != "", ns.HookToken != "", ns.TelegramToken != ""
 	ns.SMTPPass, ns.HookToken, ns.TelegramToken = "", "", ""
+	clientIP, proxyIP := s.clientIP(r), remoteIP(r)
+	if s.Demo {
+		clientIP, proxyIP = demoClientIP, demoClientIP // the proxy in front of the demo is nobody's business
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"notify": ns, "categories": notify.Categories, "has_smtp_password": hasPass, "has_hook_token": hasToken, "has_telegram_token": hasTG,
-		"access": s.C.Access(), "sessions": s.C.Sessions(), "session_choices": map[string]any{"idle_minutes": core.SessionIdleChoices, "max_hours": core.SessionMaxChoices}, "seen_proxy": s.C.SeenProxy(), "public_url": s.C.PublicURL(), "client_ip": s.clientIP(r), "remote_ip": remoteIP(r),
+		"access": s.C.Access(), "sessions": s.C.Sessions(), "session_choices": map[string]any{"idle_minutes": core.SessionIdleChoices, "max_hours": core.SessionMaxChoices}, "seen_proxy": s.C.SeenProxy(), "public_url": s.C.PublicURL(), "client_ip": clientIP, "remote_ip": proxyIP,
 		"notify_failures": s.C.NotifyFailures()})
 }
 

@@ -318,7 +318,7 @@ func (s *Server) restoreDisk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.By = currentUser(r).Username
-	ctx, cancel := context.WithTimeout(storageCtx(r), time.Minute)
+	ctx, cancel := context.WithTimeout(s.storageCtx(r), time.Minute)
 	defer cancel()
 	job, errs, err := s.C.StartDiskRestore(ctx, req)
 	if err != nil {

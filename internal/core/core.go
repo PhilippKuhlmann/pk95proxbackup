@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -416,7 +415,7 @@ func (c *Core) event(severity, source, title, body string, d *notify.Details, fi
 
 // Message builds a notification with the appliance's name and address.
 func (c *Core) Message(severity, source, title, body string, d *notify.Details) notify.Message {
-	host, _ := os.Hostname()
+	host := Hostname()
 	return notify.Message{Severity: severity, Source: source, Title: title, Body: body, Details: d,
 		Host: host, URL: c.PublicURL(), Version: c.Version, Time: time.Now()}
 }
