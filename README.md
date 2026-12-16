@@ -374,3 +374,10 @@ Release: Tag `vX.Y.Z` pushen – der Workflow baut `pk95proxbackup-linux-amd64/a
 | `PK95_TRUSTED_PROXIES` | – | Reverse Proxys (IP-Adressen oder Netze, mit Komma getrennt), deren `X-Forwarded-For` gilt – zusätzlich zu denen unter Einstellungen → Zugriff; in der Demo gelten nur diese |
 
 Eigene Einstellungen für den Dienst in `/etc/pk95proxbackup/env`.
+
+## Lizenz
+
+PK95 ProxBackup ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE)
+(AGPL-3.0-only), Copyright © 2026 Philipp Kuhlmann. Du darfst es nutzen, ändern und weitergeben. Gibst du es weiter
+oder bietest du eine geänderte Version über ein Netzwerk an, gehört der Quellcode unter derselben Lizenz dazu.
+Mitgelieferte Bibliotheken, Schriften und Daten behalten ihre eigenen Lizenzen.
