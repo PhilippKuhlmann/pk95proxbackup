@@ -4064,11 +4064,11 @@ async function restoreGuest(el, token, g, source) {
     if (token !== pageToken) return;
     sel = snaps[0]?.["backup-time"] || null;
     box.innerHTML = `<div class="rows" style="max-height:62vh;overflow:auto">${snaps.map((sn, i) => `
-      <label class="row" style="cursor:pointer;align-items:center"><input type="radio" name="snap" value="${sn["backup-time"]}" ${i === 0 ? "checked" : ""} style="accent-color:var(--c600)">
-        <div class="grow"><div class="title"><b>${fmtTime(sn["backup-time"], true)}</b> ${i === 0 ? pill("neueste", "blue") : ""}</div>
+      <label class="row snap-row"><input type="radio" name="snap" value="${sn["backup-time"]}" ${i === 0 ? "checked" : ""} style="accent-color:var(--c600)">
+        <div class="grow"><div class="title"><b>${fmtTime(sn["backup-time"], true)}</b>${i === 0 ? pill("neueste", "blue") : ""}
+          ${odd.has(sn["backup-time"]) ? `<span class="flex" title="Ungewöhnlich viele neue Daten oder viel kleiner als sonst – siehe VMs &amp; Container">${pill("auffällig", "amber")}</span>` : ""}${sn.protected ? pill("geschützt", "blue") : ""}
+          ${keyPill(sn.fingerprint)}${sn.verification ? (sn.verification.state === "ok" ? pill("geprüft", "green") : pill("defekt", "rose")) : ""}</div>
         <div class="t-sub">${fmtAgo(sn["backup-time"])} · ${fmtBytes(sn.size)}${sn.comment ? " · " + esc(sn.comment) : ""}</div></div>
-        ${odd.has(sn["backup-time"]) ? `<span title="Ungewöhnlich viele neue Daten oder viel kleiner als sonst – siehe VMs &amp; Container">${pill("auffällig", "amber")}</span>` : ""} ${sn.protected ? pill("geschützt", "blue") : ""}
-        ${keyPill(sn.fingerprint)} ${sn.verification ? (sn.verification.state === "ok" ? pill("geprüft", "green") : pill("defekt", "rose")) : ""}
         ${can("admin") ? `<button class="ib red" type="button" data-delsnap="${sn["backup-time"]}" ${sn.protected ? "disabled" : ""}
           title="${sn.protected ? "Geschützt – erst unter Datastores → Sicherungen den Schutz aufheben" : "Diesen Stand löschen"}" aria-label="Stand vom ${fmtTime(sn["backup-time"], true)} löschen">${icon("trash")}</button>` : ""}</label>`).join("") || `<div class="row muted">Keine Stände.</div>`}</div>`;
     qsa('[name="snap"]', box).forEach((r) => r.onchange = () => { sel = +r.value; drawRight(); });
@@ -5682,9 +5682,9 @@ async function hostDetail(el, token, clusterID, node) {
       <div class="panel flush"><div class="panel-head"><div class="panel-title">Stände</div></div>
         ${!t || !t.server_id ? `<div class="flush-pad">${empty("Stände hier nicht sichtbar", "Der Backup-Server des Ziels ist nicht unter „Backup-Server“ eingetragen.", "", "database")}</div>` :
         `<div class="rows" style="max-height:62vh;overflow:auto">${n.snapshots.map((s, i) => `
-          <label class="row" style="cursor:pointer;align-items:center"><input type="radio" name="snap" value="${s.time}" ${i === 0 ? "checked" : ""} style="accent-color:var(--c600)">
-            <div class="grow"><div class="title"><b>${fmtTime(s.time, true)}</b> ${i === 0 ? pill("neueste", "blue") : ""}</div><div class="t-sub">${fmtAgo(s.time)} · ${fmtBytes(s.size)}</div></div>
-            ${s.protected ? pill("geschützt", "blue") : ""} ${s.encrypted ? pill("verschlüsselt", "green") : ""}</label>`).join("") || `<div class="row muted">Noch keine Sicherung.</div>`}</div>`}</div>
+          <label class="row snap-row"><input type="radio" name="snap" value="${s.time}" ${i === 0 ? "checked" : ""} style="accent-color:var(--c600)">
+            <div class="grow"><div class="title"><b>${fmtTime(s.time, true)}</b>${i === 0 ? pill("neueste", "blue") : ""}${s.protected ? pill("geschützt", "blue") : ""}${s.encrypted ? pill("verschlüsselt", "green") : ""}</div>
+              <div class="t-sub">${fmtAgo(s.time)} · ${fmtBytes(s.size)}</div></div></label>`).join("") || `<div class="row muted">Noch keine Sicherung.</div>`}</div>`}</div>
       <div data-right></div></div>`;
   const runBtn = qs("[data-hrun]", el);
   if (runBtn) runBtn.onclick = () => run(runBtn, async () => { await POST(`/api/hostbackup/${enc(v.cluster)}/run`, { node }); go("/hosts"); }, "Gestartet.");
