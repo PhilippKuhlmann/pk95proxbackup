@@ -1097,16 +1097,15 @@ async function loadConn() {
 const serverName = (id) => (state.servers.find((s) => s.id === id) || {}).name || id;
 
 // ---------- login & setup (x-anmeldeblatt) ----------
-const NETZ = `<svg class="netz" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2">
-  <path d="M470 150h120v90h110M590 240v130h-80M510 370h-60v110M700 240v170h-90"/>
-  <rect x="440" y="130" width="40" height="40" rx="2"/><rect x="690" y="220" width="40" height="40" rx="2"/><rect x="430" y="460" width="40" height="40" rx="2"/><rect x="590" y="390" width="40" height="40" rx="2"/>
-  <path class="paket" stroke-width="3" d="M470 150h120v90h110"/><path class="paket" stroke-width="3" style="animation-delay:-2s" d="M590 240v130h-80M510 370h-60v110"/></svg>`;
+// Both pictures stand in the page, the style sheet shows the one of the theme. Lazy: the hidden one
+// (and on small screens both) is not loaded.
+const PLAN = ["light", "dark"].map((t) => `<img class="sheet-plan ${t}" src="/plans/proxbackup${t === "dark" ? "-dark" : ""}.svg" alt="" loading="lazy" width="760" height="596">`).join("");
 function sheet(kopf, body, foot) {
-  return `<div class="sheet-page"><div class="sheet-grid"></div>${NETZ}
+  return `<div class="sheet-page"><div class="sheet-grid"></div>
     <button class="bar-btn sheet-theme" type="button" data-theme-icon aria-label="Erscheinungsbild wechseln">${themeIcon()}</button>
     <div class="sheet"><div class="sheet-strip"><span>${esc(kopf)}</span><span>v${esc(state.version)}</span></div>
     <div class="sheet-body"><h1 class="sheet-brand"><img src="/logo.svg" alt=""><span>PK95 ProxBackup</span></h1>${body}</div>
-    ${foot ? `<div class="sheet-foot">${foot}</div>` : ""}</div></div>`;
+    ${foot ? `<div class="sheet-foot">${foot}</div>` : ""}</div>${PLAN}</div>`;
 }
 
 // ---------- passkeys (WebAuthn) ----------
