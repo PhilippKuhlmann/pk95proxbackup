@@ -150,7 +150,7 @@ func (p *RestoreTestPlan) Normalize() map[string]string {
 	}
 	p.VMIDs = strings.ReplaceAll(strings.TrimSpace(p.VMIDs), " ", "")
 	if p.Select != "all" && !regexp.MustCompile(`^\d+(,\d+)*$`).MatchString(p.VMIDs) {
-		errs["vmids"] = "Mindestens eine ID angeben, z. B. 100,101."
+		errs["vmids"] = "Mindestens eine VM bzw. einen Container wählen."
 	}
 	if p.Time != "" && !hhmm.MatchString(p.Time) {
 		errs["time"] = "Uhrzeit als HH:MM."

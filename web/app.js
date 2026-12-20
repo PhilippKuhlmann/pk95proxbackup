@@ -4750,6 +4750,15 @@ function rtTable(x, live) {
 function rtPlanForm(p, done, preset = {}) {
   const edit = !!p;
   p = p || { ...{ enabled: true, select: "all", weekdays: [6], time: "02:00", max_cores: 4, max_memory: 8192, boot_wait: 180, time_limit: 240, id_base: 990000, cluster: state.clusters[0]?.id, pbs: state.servers[0]?.id }, ...preset };
+  let pick;
+  // The ports to check, by guest ID, as typed ("100: 443, 3306" per line in the plan). Entries of
+  // guests the plan does not test stay until the dialog closes, but are not saved.
+  const ports = new Map();
+  (p.services || "").split("\n").forEach((l) => {
+    const m = l.match(/^\s*(\d+)\s*:\s*(.+?)\s*$/);
+    if (m) ports.set(m[1], [ports.get(m[1]), m[2]].filter(Boolean).join(", "));
+  });
+  const tested = (sel, id) => sel === "all" || pick.has(id) === (sel === "include");
   formDialog({
     title: edit ? `Plan „${p.name}“ bearbeiten` : "Restore-Test-Plan anlegen", ic: "shield",
     fields: [
@@ -4757,8 +4766,8 @@ function rtPlanForm(p, done, preset = {}) {
       { type: "html", wide: true, html: `<div class="section-title">Was wird getestet?</div>` },
       { name: "pbs", label: "Backup-Server", type: "select", value: p.pbs, options: state.servers.map((x) => [x.id, x.name]) },
       { name: "store", label: "Datastore", type: "select", options: [["", "Lade …"]], hint: "Auch USB-Platten: Sie werden für den Test eingehängt und danach wieder ausgehängt." },
-      { name: "select", type: "radio", label: "Server", value: p.select, options: [["all", "Alle", "Jeweils die neueste Sicherung"], ["include", "Nur …", "Nur diese IDs"], ["exclude", "Alle außer …", "Diese IDs auslassen"]] },
-      { name: "vmids", label: "IDs", value: p.vmids, mono: true, placeholder: "100,101,110", wide: true },
+      { name: "select", type: "radio", label: "Server", value: p.select, options: [["all", "Alle", "Jeweils die neueste Sicherung"], ["include", "Nur …", "Nur die Auswahl"], ["exclude", "Alle außer …", "Auswahl auslassen"]] },
+      { type: "html", wide: true, html: guestPickHTML("Name oder ID"), name: "vmids" },
       { type: "html", wide: true, html: `<div class="section-title">Wo wird getestet?</div><div class="hint">Am besten ein Knoten und Speicher mit genug freiem Platz, nicht der Speicher der Produktiv-VMs, wenn er knapp ist.</div>` },
       { name: "cluster", label: "Proxmox VE", type: "select", value: p.cluster, options: state.clusters.map((x) => [x.id, x.name]) },
       { name: "node", label: "Knoten", type: "select", options: [["", "Lade …"]] },
@@ -4777,8 +4786,11 @@ function rtPlanForm(p, done, preset = {}) {
       { name: "time", label: "Uhrzeit", type: "time", value: p.time },
       { type: "html", wide: true, name: "sched_preview", html: `<div class="sched-preview" data-sched></div>` },
       { name: "enabled", label: "Zeitplan aktiv", type: "checkbox", value: p.enabled },
-      { type: "html", wide: true, html: `<div class="section-title">Dienste prüfen</div><div class="hint">Nach dem Start schaut die Appliance im Test-Gast nach, ob diese Dienste lauschen – je Zeile die ID und die Ports. Bei VMs über den Gast-Agenten, bei Containern über den SSH-Zugang zu den Knoten (unter Proxmox-VE-Hosts einzurichten, auch ohne Host-Sicherung). Leer = nur Start prüfen.</div>` },
-      { name: "services", label: "Ports je Server", type: "textarea", value: p.services || "", wide: true, mono: true, placeholder: "100: 443, 3306\n110: 53" },
+      { type: "html", wide: true, html: `<div class="section-title">Dienste prüfen</div>` },
+      { name: "ports", label: "Ports prüfen", type: "checkbox", value: !!p.services, wide: true, hint: "Schaut nach dem Start im Test-Gast nach, ob die Dienste laufen, z. B. 443 für einen Webserver. Ohne Haken wird nur der Start geprüft." },
+      { type: "html", wide: true, name: "services", html: `<span class="fl">Ports je Server <span class="muted small" data-pcount></span></span>
+        <div class="hint">Mehrere Ports mit Komma trennen. Server ohne Ports werden nur gestartet, nicht geprüft. VMs brauchen den Gast-Agenten, Container den SSH-Zugang zu den Knoten (unter Proxmox-VE-Hosts einzurichten, auch ohne Host-Sicherung).</div>
+        <div class="section port-list" data-plist></div><span class="err" hidden></span>` },
       { name: "service_wait", label: "Höchstens auf Dienste warten (Min.)", type: "number", min: 1, max: 60, value: p.service_wait || 5, wide: true, hint: "Der Test geht weiter, sobald alle Ports lauschen (TCP). Domain-Controller mit mehreren Partnern brauchen ohne Netzwerk oft 20 Minuten, bis DNS startet." },
       { type: "html", wide: true, html: `<div class="section-title">Grenzen</div>` },
       { name: "max_cores", label: "Höchstens CPU-Kerne", type: "number", min: 0, value: p.max_cores, hint: "0 = wie das Original" },
@@ -4806,6 +4818,61 @@ function rtPlanForm(p, done, preset = {}) {
           month_weekday: Number(v.month_weekday), month_day: Number(v.month_day), every_months: Number(v.every_months), start_month: Number(v.start_month) };
         return out;
       };
+      // The guests to choose from: those with backups on the datastore. A USB disk that is not
+      // plugged in or not mounted cannot be read – then all guests of Proxmox VE.
+      let listed = "", guests = null, guestNote = "Lade …", missing = "", drawn = "";
+      // One line per tested guest with a field for its ports. Drawn again only when the guests
+      // change: the fields must not be replaced while someone types.
+      const portCount = () => {
+        const n = qsa("[data-ports]", d).filter((i) => i.value.trim()).length, all = qsa("[data-ports]", d).length;
+        qs("[data-pcount]", d).textContent = all ? `· ${n} von ${all} mit Ports` : "";
+      };
+      const drawPorts = () => {
+        const v = formValues(form), box = qs("[data-plist]", d);
+        if (!v.ports) return;
+        let list = [];
+        if (guests) {
+          const seen = new Set(guests.map((g) => String(g.vmid)));
+          const more = v.select === "include" ? pick.value().split(",").filter(Boolean) : [...ports.keys()];
+          list = guests.concat(more.filter((id) => !seen.has(id)).map((id) => ({ vmid: id, name: "", sub: missing }))).filter((g) => tested(v.select, g.vmid));
+        }
+        const key = guests ? JSON.stringify(list) : guestNote;
+        if (key === drawn) return;
+        drawn = key;
+        box.innerHTML = list.map((g) => `<div class="port-row" data-field="port-${esc(g.vmid)}"><label for="port-${esc(g.vmid)}">${esc(g.vmid)} ${esc(g.name)} <span class="muted small">${g.type ? guestKind(g.type) : esc(g.sub)}</span></label>
+          <input type="text" class="mono" id="port-${esc(g.vmid)}" data-ports="${esc(g.vmid)}" value="${esc(ports.get(String(g.vmid)) || "")}" placeholder="keine Prüfung" autocomplete="off"><span class="err" hidden></span></div>`).join("") ||
+          `<div class="muted small">${esc(!guests ? guestNote : v.select === "include" && !pick.value() ? "Oben unter „Server“ erst die VMs und Container wählen." : "Keine Server zum Testen.")}</div>`;
+        qsa("[data-ports]", box).forEach((i) => i.addEventListener("input", () => { ports.set(i.dataset.ports, i.value); portCount(); }));
+        portCount();
+      };
+      // The guests to choose from: those with backups on the datastore. A USB disk that is not
+      // plugged in or not mounted cannot be read – then all guests of Proxmox VE.
+      pick = guestPick(d, p.vmids, drawPorts);
+      const noGuests = (text) => { guests = null; guestNote = text; pick.note(text); drawPorts(); };
+      const loadGuests = async () => {
+        const v = formValues(form), key = v.pbs + "/" + v.store;
+        if ((v.select === "all" && !v.ports) || key === listed) return;
+        if (!v.store) { listed = ""; noGuests("Zuerst den Datastore wählen."); return; }
+        listed = key;
+        noGuests("Lade …");
+        const uniq = (list) => [...new Map(list.map((g) => [g.vmid, g])).values()].sort((a, b) => a.vmid - b.vmid);
+        let rows, hint = "", miss = "keine Sicherung in diesem Datastore";
+        try {
+          const g = (await GET(`/api/restore/source?pbs=${enc(v.pbs)}&store=${enc(v.store)}`)).guests.sort((a, b) => a.last_backup - b.last_backup);
+          rows = uniq(g).map((x) => ({ vmid: x.vmid, name: x.name || "", type: x.type, sub: `zuletzt ${fmtTime(x.last_backup, true)}${x.exists ? "" : " · gibt es nicht mehr"}` }));
+          if (!rows.length) hint = "In diesem Datastore liegt noch keine Sicherung.";
+        } catch (e) {
+          try {
+            rows = uniq((await GET("/api/guests")).guests).map((x) => ({ vmid: x.vmid, name: x.name || "", type: x.type, sub: x.node || "" }));
+            miss = "in Proxmox VE nicht gefunden";
+            hint = "Der Datastore ist gerade nicht lesbar. Zur Wahl stehen deshalb alle Gäste aus Proxmox VE; getestet wird nur, wovon dort eine Sicherung liegt.";
+          } catch (e2) { if (listed === key) { listed = ""; noGuests(e2.message); } return; }
+        }
+        if (listed !== key) return;
+        guests = rows; missing = miss;
+        pick.set(rows, miss, hint);
+        drawPorts();
+      };
       let pv = 0;
       const preview = async () => {
         const n = ++pv;
@@ -4829,11 +4896,14 @@ function rtPlanForm(p, done, preset = {}) {
         ["bridge", "vlan", "net_warn"].forEach((k) => { qs(`[data-field="${k}"]`, d).hidden = v.network !== "bridge"; });
         qs('[data-field="keep_running"]', d).hidden = !v.keep;
         qs('[data-field="keep_failed"]', d).hidden = !!v.keep;
+        ["services", "service_wait"].forEach((k) => { qs(`[data-field="${k}"]`, d).hidden = !v.ports; });
+        loadGuests();
+        drawPorts();
         preview();
       };
       form.addEventListener("change", show);
       show();
-      const fillStore = (val) => fillStores(qs('[name="store"]', d), qs('[name="pbs"]', d).value, { value: val, loading: false });
+      const fillStore = async (val) => { await fillStores(qs('[name="store"]', d), qs('[name="pbs"]', d).value, { value: val }); await loadGuests(); };
       const fillStorage = async (val) => {
         const sel = qs('[name="storage"]', d);
         try {
@@ -4863,6 +4933,20 @@ function rtPlanForm(p, done, preset = {}) {
     },
     submit: async (v, d) => {
       v.weekdays = pickedDays(d);
+      v.vmids = pick.value();
+      const lines = [], bad = {};
+      if (v.ports) {
+        [...ports].sort((a, b) => a[0] - b[0]).forEach(([id, text]) => {
+          const list = text.split(/[\s,;]+/).filter(Boolean);
+          if (!list.length || !tested(v.select, id)) return;
+          const wrong = list.find((x) => !/^\d{1,5}$/.test(x) || +x < 1 || +x > 65535);
+          if (wrong) bad["port-" + id] = `„${wrong}“ ist kein Port (1 bis 65535).`;
+          lines.push(`${id}: ${list.join(", ")}`);
+        });
+      }
+      if (Object.keys(bad).length) throw Object.assign(new Error("Bitte die Ports prüfen."), { fields: bad });
+      v.services = lines.join("\n");
+      delete v.ports;
       ["max_cores", "max_memory", "boot_wait", "service_wait", "time_limit", "id_base", "every_weeks", "month_weekday", "month_day", "every_months", "start_month", "vlan"].forEach((k) => { v[k] = Number(v[k]) || 0; });
       if (edit) await PUT(`/api/restoretests/${p.id}`, v); else await POST("/api/restoretests", v);
       toast("Gespeichert."); done();
@@ -5443,20 +5527,64 @@ PAGES["/jobs"] = async (el, token) => {
   await draw();
 };
 
+// guestPick: choose VMs and containers from a list with search and filter. guestPickHTML() goes into a
+// dialog as the html field "vmids"; guestPick() runs it: set(rows, missing) shows { vmid, name, type, sub },
+// note(text) shows a text instead, value() is "100,101". Chosen guests the rows do not contain stay
+// chosen and are listed at the end with the text missing. onPick runs after each change by hand.
+const guestPickHTML = (search = "Name, ID oder Knoten") => `<span class="fl">VMs & Container <span class="muted small" data-gcount></span></span>
+    <div class="guest-tools"><input type="search" data-gsearch placeholder="Suchen: ${search}" aria-label="VMs und Container suchen" autocomplete="off">
+      <div class="seg" role="group" aria-label="Art">${[["", "Alle"], ["qemu", "VMs"], ["lxc", "Container"], ["sel", "Ausgewählt"]].map(([k, l]) => `<button type="button" data-gtype="${k}" aria-pressed="${k === ""}">${l}</button>`).join("")}</div>
+      <button class="btn gray sm" type="button" data-gall title="Alle angezeigten auswählen">Alle an</button><button class="btn gray sm" type="button" data-gnone title="Alle angezeigten abwählen">Alle aus</button></div>
+    <div class="hint" data-ghint hidden></div>
+    <div class="section guest-list" style="max-height:240px;overflow:auto;gap:6px" data-glist></div><span class="err" hidden></span>`;
+
+function guestPick(d, ids, onPick = () => {}) {
+  const chosen = new Set((ids || "").split(",").map((x) => x.trim()).filter(Boolean));
+  const search = qs("[data-gsearch]", d), list = qs("[data-glist]", d), hint = qs("[data-ghint]", d);
+  let gtype = "", rows = [];
+  // Search and filter; checked guests stay checked when hidden.
+  const filter = () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    rows.forEach((row) => {
+      const ok = words.every((w) => row.dataset.g.includes(w)) && (!gtype || (gtype === "sel" ? qs("input", row).checked : row.dataset.gt === gtype));
+      row.hidden = !ok;
+      if (ok) shown++;
+    });
+    const empty = qs("[data-gempty]", list);
+    if (empty) empty.hidden = shown > 0;
+    qs("[data-gcount]", d).textContent = rows.length ? `· ${chosen.size} von ${rows.length} gewählt` : chosen.size ? `· ${chosen.size} gewählt` : "";
+  };
+  const mark = (row, on) => { qs("input", row).checked = on; on ? chosen.add(row.dataset.vm) : chosen.delete(row.dataset.vm); };
+  search.addEventListener("input", filter);
+  search.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
+  qsa("[data-gtype]", d).forEach((b) => b.onclick = () => { gtype = b.dataset.gtype; qsa("[data-gtype]", d).forEach((x) => x.setAttribute("aria-pressed", x === b)); filter(); });
+  const setShown = (on) => { rows.filter((row) => !row.hidden).forEach((row) => mark(row, on)); filter(); onPick(); };
+  qs("[data-gall]", d).onclick = () => setShown(true);
+  qs("[data-gnone]", d).onclick = () => setShown(false);
+  return {
+    value: () => [...chosen].sort((a, b) => a - b).join(","),
+    has: (id) => chosen.has(String(id)),
+    note: (text) => { rows = []; list.innerHTML = `<div class="muted small">${esc(text)}</div>`; hint.hidden = true; filter(); },
+    set: (guests, missing, hintText = "") => {
+      const seen = new Set(guests.map((g) => String(g.vmid)));
+      const all = guests.concat([...chosen].filter((id) => !seen.has(id)).map((id) => ({ vmid: id, name: "", sub: missing })));
+      list.innerHTML = all.map((g) => `<label class="check" data-vm="${esc(g.vmid)}" data-g="${esc((g.vmid + " " + g.name + " " + g.sub + " " + (g.type === "lxc" ? "ct container" : g.type ? "vm" : "")).toLowerCase())}" data-gt="${g.type === "lxc" ? "lxc" : g.type ? "qemu" : ""}"><input type="checkbox" class="plain" ${chosen.has(String(g.vmid)) ? "checked" : ""}><span>${esc(g.vmid)} ${esc(g.name)} <span class="muted small">${[g.type ? guestKind(g.type) : "", g.sub].filter(Boolean).map(esc).join(" · ")}</span></span></label>`).join("") + `<div class="muted small" data-gempty hidden>Nichts gefunden.</div>`;
+      rows = qsa("[data-vm]", list);
+      rows.forEach((row) => qs("input", row).addEventListener("change", (e) => { mark(row, e.target.checked); filter(); onPick(); }));
+      hint.textContent = hintText; hint.hidden = !hintText;
+      filter();
+    },
+  };
+}
+
 function jobForm(x, j, done) {
   const edit = !!j;
   const { c, r } = x;
   const targets = r.storages.filter((s) => (s.content || "").includes("backup"));
   const sel = j ? (j.all ? (j.exclude ? "exclude" : "all") : "include") : "all";
-  const chosen = new Set((j?.vmid || j?.exclude || "").split(",").filter(Boolean));
   const guests = r.guests.filter((g) => !g.template).sort((a, b) => a.vmid - b.vmid);
-  const guestsHTML = `<div class="field wide" data-field="vmids"><span class="fl">VMs & Container <span class="muted small" data-gcount></span></span>
-    <div class="guest-tools"><input type="search" data-gsearch placeholder="Suchen: Name, ID oder Knoten" aria-label="VMs und Container suchen" autocomplete="off">
-      <div class="seg" role="group" aria-label="Art">${[["", "Alle"], ["qemu", "VMs"], ["lxc", "Container"], ["sel", "Ausgewählt"]].map(([k, l]) => `<button type="button" data-gtype="${k}" aria-pressed="${k === ""}">${l}</button>`).join("")}</div>
-      <button class="btn gray sm" type="button" data-gall title="Alle angezeigten auswählen">Alle an</button><button class="btn gray sm" type="button" data-gnone title="Alle angezeigten abwählen">Alle aus</button></div>
-    <div class="section guest-list" style="max-height:240px;overflow:auto;gap:6px">
-    ${guests.map((g) => `<label class="check" data-g="${esc((g.vmid + " " + g.name + " " + g.node + " " + (g.type === "lxc" ? "ct container" : "vm")).toLowerCase())}" data-gt="${g.type === "lxc" ? "lxc" : "qemu"}"><input type="checkbox" class="plain" data-vm="${g.vmid}" ${chosen.has(String(g.vmid)) ? "checked" : ""}><span>${g.vmid} ${esc(g.name)} <span class="muted small">${guestKind(g.type)} · ${esc(g.node)}</span></span></label>`).join("")}
-    <div class="muted small" data-gempty hidden>Nichts gefunden.</div></div><span class="err" hidden></span></div>`;
+  let pick;
   formDialog({
     title: edit ? "Sicherungsjob bearbeiten" : `Sicherungsjob in ${c.name}`, ic: "calendar",
     fields: [
@@ -5466,7 +5594,7 @@ function jobForm(x, j, done) {
       { name: "mode", label: "Modus", type: "select", value: j?.mode || "snapshot", options: [["snapshot", "Snapshot (läuft weiter)"], ["suspend", "Anhalten"], ["stop", "Herunterfahren"]] },
       { name: "node", label: "Nur auf Knoten", type: "select", value: j?.node || "", options: [["", "alle Knoten"], ...(r.nodes || []).map((n) => [n.node, n.node])] },
       { name: "selection", type: "radio", label: "Was sichern?", value: sel, options: [["all", "Alles", "Auch künftige VMs"], ["exclude", "Alles außer …", "Auswahl ausnehmen"], ["include", "Nur …", "Nur die Auswahl"]] },
-      { type: "html", wide: true, html: guestsHTML, name: "vmids_box" },
+      { type: "html", wide: true, html: guestPickHTML(), name: "vmids" },
       { name: "prune_backups", label: "Aufbewahrung im Job (optional)", value: j?.["prune-backups"] || "", mono: true, wide: true, placeholder: "keep-last=3,keep-daily=7,keep-weekly=4", hint: "Leer = die Aufbewahrung des Datastores (empfohlen, unter Datastores einstellen)." },
       { name: "notes_template", label: "Notiz an der Sicherung", value: j?.["notes-template"] ?? "{{guestname}}", mono: true, hint: "{{guestname}}, {{node}}, {{vmid}}, {{cluster}}" },
       { name: "enabled", label: "Job aktiv", type: "checkbox", value: j ? j.enabled !== 0 : true },
@@ -5476,34 +5604,11 @@ function jobForm(x, j, done) {
       const show = () => { qs('[data-field="vmids"]', d).hidden = formValues(form).selection === "all"; };
       qsa('[name="selection"]', d).forEach((x2) => x2.onchange = show);
       show();
-      // Search and filter the guest list; checked guests stay checked when hidden.
-      let gtype = "";
-      const search = qs("[data-gsearch]", d);
-      const rows = qsa("[data-g]", d);
-      const filter = () => {
-        const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-        let shown = 0;
-        rows.forEach((row) => {
-          const box = qs("input", row);
-          const ok = words.every((w) => row.dataset.g.includes(w)) && (!gtype || (gtype === "sel" ? box.checked : row.dataset.gt === gtype));
-          row.hidden = !ok;
-          if (ok) shown++;
-        });
-        qs("[data-gempty]", d).hidden = shown > 0;
-        const n = rows.filter((row) => qs("input", row).checked).length;
-        qs("[data-gcount]", d).textContent = `· ${n} von ${rows.length} gewählt`;
-      };
-      search.addEventListener("input", filter);
-      search.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
-      qsa("[data-gtype]", d).forEach((b) => b.onclick = () => { gtype = b.dataset.gtype; qsa("[data-gtype]", d).forEach((x2) => x2.setAttribute("aria-pressed", x2 === b)); filter(); });
-      const setShown = (on) => { rows.filter((row) => !row.hidden).forEach((row) => { qs("input", row).checked = on; }); filter(); };
-      qs("[data-gall]", d).onclick = () => setShown(true);
-      qs("[data-gnone]", d).onclick = () => setShown(false);
-      rows.forEach((row) => qs("input", row).addEventListener("change", filter));
-      filter();
+      pick = guestPick(d, j?.vmid || j?.exclude);
+      pick.set(guests.map((g) => ({ vmid: g.vmid, name: g.name, type: g.type, sub: g.node })), "gibt es nicht mehr");
     },
     submit: async (v, d) => {
-      v.vmids = qsa("[data-vm]", d).filter((x2) => x2.checked).map((x2) => x2.dataset.vm).join(",");
+      v.vmids = pick.value();
       if (edit) await PUT(`/api/pve/${c.id}/jobs/${enc(j.id)}`, v); else await POST(`/api/pve/${c.id}/jobs`, v);
       toast("Gespeichert."); done();
     },
