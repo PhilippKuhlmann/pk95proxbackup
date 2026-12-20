@@ -6764,12 +6764,12 @@ async function monthlyPanel(p) {
 }
 
 SET_PAGES.sicherung = async (box) => {
-  box.innerHTML = `<div class="settings-narrow"><div class="panel"><div class="panel-head"><div class="panel-title">Sicherung der Appliance</div></div><div data-selfbackup></div></div></div>`;
+  box.innerHTML = `<div class="settings-wide"><div class="panel"><div class="panel-head"><div class="panel-title">Sicherung der Appliance</div></div><div data-selfbackup></div></div></div>`;
   await selfBackupPanel(qs("[data-selfbackup]", box));
 };
 
 SET_PAGES.aktualisierung = async (box) => {
-  box.innerHTML = `<div class="settings-narrow">
+  box.innerHTML = `<div class="settings-pair">
     <div class="panel"><div class="panel-head"><div class="panel-title">PK95 ProxBackup</div></div><div data-update></div></div>
     <div class="panel"><div class="panel-head"><div class="panel-title">System und Proxmox Backup Server</div></div><div data-sys></div></div></div>`;
   await Promise.all([updatePanel(qs("[data-update]", box)), sysUpdatesPanel(qs("[data-sys]", box))]);
@@ -6933,7 +6933,7 @@ async function sysUpdatesPanel(box) {
 
 SET_PAGES.zugriff = async (box) => {
   const [sys, set] = await Promise.all([GET("/api/system"), GET("/api/settings")]);
-  box.innerHTML = `<div class="settings-narrow"><div class="panel"><div class="panel-head"><div class="panel-title">Adresse und Reverse Proxy</div></div>
+  box.innerHTML = `<div class="settings-pair"><div class="panel"><div class="panel-head"><div class="panel-title">Adresse und Reverse Proxy</div></div>
     <form class="form" data-access novalidate><div class="form-error" hidden></div>
       ${set.seen_proxy && set.seen_proxy.url ? callout("", "Reverse Proxy erkannt", `${esc(set.seen_proxy.url)} über ${esc(set.seen_proxy.proxy_ip)}`,
         `<button class="btn gray sm" type="button" data-adopt>Übernehmen</button>`, "flat") : ""}
@@ -6946,7 +6946,7 @@ SET_PAGES.zugriff = async (box) => {
   const sp = set.sessions, ch = set.session_choices;
   const minutes = (m) => m < 60 ? `${m} Minuten` : m === 60 ? "1 Stunde" : `${m / 60} Stunden`;
   const hours = (h) => h % 24 ? `${h} Stunden` : h === 24 ? "1 Tag" : `${h / 24} Tage`;
-  box.querySelector(".settings-narrow").insertAdjacentHTML("beforeend", `<div class="panel"><div class="panel-head"><div class="panel-title">Abmeldung</div></div>
+  box.querySelector(".settings-pair").insertAdjacentHTML("beforeend", `<div class="panel"><div class="panel-head"><div class="panel-title">Abmeldung</div></div>
     <form class="form" data-sessions novalidate><div class="form-error" hidden></div>
       <div class="form-grid">
         ${field({ name: "idle_minutes", label: "Ohne Benutzung abmelden nach", type: "select", value: sp.idle_minutes, options: ch.idle_minutes.slice().sort((a, b) => a - b).map((m) => [m, minutes(m)]), hint: "Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Zwei Minuten vorher fragt die Oberfläche nach." })}
@@ -6969,11 +6969,11 @@ SET_PAGES.zugriff = async (box) => {
 
 SET_PAGES.system = async (box) => {
   const sys = await GET("/api/system");
-  box.innerHTML = `<div class="settings-narrow"><div class="panel"><div class="panel-head"><div class="panel-title">Appliance</div></div>
+  box.innerHTML = `<div class="settings-wide"><div class="settings-pair"><div class="panel"><div class="panel-head"><div class="panel-title">Appliance</div></div>
       <table class="kv"><tr><td>Version</td><td>PK95 ProxBackup ${esc(sys.version)} <a class="small" href="/einstellungen/aktualisierung" data-go>Aktualisierung</a></td></tr>
         <tr><td>Hostname</td><td class="mono">${esc(sys.hostname)}</td></tr>
         <tr><td>Adressen</td><td class="mono">${(sys.ips || []).map(esc).join("<br>") || "—"}</td></tr></table></div>
-    <div class="panel"><div class="panel-head"><div class="panel-title">Eigener Backup-Server</div></div><div data-localpbs><div class="flex"><span class="spinner"></span> Lade …</div></div></div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">Eigener Backup-Server</div></div><div data-localpbs><div class="flex"><span class="spinner"></span> Lade …</div></div></div></div>
     <div class="panel"><div class="panel-head"><div class="panel-title">SSH-Schlüssel der Appliance</div></div>
       <p class="panel-intro">Für NFS/SMB-Freigaben auf einem externen PBS. Auf dem PBS eintragen:</p>${codeBlock(`mkdir -p /root/.ssh && echo '${sys.ssh_key}' >> /root/.ssh/authorized_keys`)}</div></div>`;
   bindCopy(box);
@@ -7102,10 +7102,10 @@ SET_PAGES.konto = async (box) => {
   const [sys, tf] = await Promise.all([GET("/api/system"), GET("/api/account/totp")]);
   if (tf.enabled && state.totpRequired) { state.totpRequired = false; app.innerHTML = ""; return render(); }
   const pk = state.totpRequired ? null : await GET("/api/account/passkeys");
-  box.innerHTML = `<div class="settings-narrow">${state.totpRequired ? callout("yellow", "Zwei-Faktor-Anmeldung einrichten", "Für dein Konto ist die Anmeldung mit Code aus einer Authenticator-App vorgeschrieben. Bitte jetzt einrichten – danach stehen dir alle Seiten offen.") : ""}${pk ? `<div class="panel" data-passkeys></div>` : ""}<div class="panel" data-totp></div><div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div><span class="muted small">Angemeldet als <b>${esc(sys.user)}</b></span></div>
+  box.innerHTML = `<div class="settings-wide">${state.totpRequired ? callout("yellow", "Zwei-Faktor-Anmeldung einrichten", "Für dein Konto ist die Anmeldung mit Code aus einer Authenticator-App vorgeschrieben. Bitte jetzt einrichten – danach stehen dir alle Seiten offen.") : ""}${pk ? `<div class="settings-pair"><div class="panel" data-passkeys></div><div class="panel" data-totp></div></div>` : `<div class="panel" data-totp></div>`}<div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div><span class="muted small">Angemeldet als <b>${esc(sys.user)}</b></span></div>
     <form class="form" data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
-      ${field({ name: "current", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password", wide: true })}
-      ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen. Andere Sitzungen werden danach abgemeldet.", autocomplete: "new-password", wide: true })}
+      ${field({ name: "current", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
+      ${field({ name: "new", label: "Neues Passwort", type: "password", hint: "Mindestens 10 Zeichen. Andere Sitzungen werden danach abgemeldet.", autocomplete: "new-password" })}
     </div><div><button class="btn" type="submit">Passwort ändern</button></div></form></div></div>`;
   const pf = qs("[data-pw]", box);
   pf.onsubmit = async (e) => { e.preventDefault(); try { showErrors(pf, null); await POST("/api/account/password", formValues(pf)); pf.reset(); toast("Passwort geändert. Andere Sitzungen wurden abgemeldet."); } catch (err) { showErrors(pf, err); } };
@@ -7135,7 +7135,7 @@ SET_PAGES.verschluesselung = async (box) => {
       <td data-l="Verwendet">${k.used.length ? k.used.map((u) => `<div>${esc(u.cluster_name)} / <b>${esc(u.storage)}</b></div>`).join("") : '<span class="muted small">nicht in Proxmox VE</span>'}</td>
       <td data-l="Kopie außer Haus">${k.saved ? pill("gesichert", "green") : pill("noch nicht", "amber")}</td>
       <td class="act"><button class="ib" type="button" title="Anzeigen und sichern" aria-label="${esc(k.name)} anzeigen und sichern" data-show="${k.id}">${icon("key")}</button><button class="ib" type="button" title="Umbenennen" aria-label="${esc(k.name)} umbenennen" data-ren="${k.id}">${icon("pencil")}</button><button class="ib red" type="button" title="Löschen" aria-label="${esc(k.name)} löschen" data-delkey="${k.id}">${icon("trash")}</button></td></tr>`).join("");
-  box.innerHTML = `<div class="settings-narrow">
+  box.innerHTML = `<div class="settings-wide">
     <div class="panel"><div class="panel-head"><div class="panel-title">Verschlüsselte Sicherungen</div></div>
       <p class="panel-intro">Proxmox VE verschlüsselt jede Sicherung, bevor sie den Knoten verlässt (AES-256-GCM). Auf dem Backup-Server, den Wechsel- und Archiv-Platten und in Kopien liegen dann nur verschlüsselte Daten – wer eine Platte findet, kann damit nichts anfangen. Prüfen, Aufräumen und Kopieren funktionieren wie bisher; für Wiederherstellungen und Restore-Tests trägt die Appliance den passenden Schlüssel selbst ein.</p>
       ${(r.errors || []).map((e) => callout("red", "Proxmox VE nicht erreichbar", esc(e), "", "mb12")).join("")}
@@ -7194,7 +7194,7 @@ SET_PAGES.loeschschutz = async (box) => {
       <td class="act">${g.state === "open" && !g.problem ? `<button class="btn sm" type="button" data-guard="${i}|1">${icon("shield")} Schützen</button>` : g.state === "protected" ? `<button class="btn gray sm" type="button" data-guard="${i}|0">Freigeben</button>` : ""}</td></tr>`).join("");
   const open = r.storages.filter((g) => g.state === "open" && !g.problem).length;
   const auto = r.auto || {};
-  box.innerHTML = `<div class="settings-narrow">
+  box.innerHTML = `<div class="settings-wide">
     <div class="panel"><div class="panel-head"><div class="panel-title">Proxmox VE darf nicht löschen</div>${open > 1 ? `<button class="btn sm" type="button" data-all>${icon("shield")} Alle schützen</button>` : ""}</div>
       <p class="panel-intro">Übernimmt jemand Proxmox VE – etwa Erpressersoftware mit Root-Zugang –, kann er über dessen Zugang zum Backup-Server auch die Sicherungen löschen. Mit Löschschutz darf Proxmox VE nur noch sichern und lesen (Rolle <code>DatastoreBackup</code> statt <code>DatastorePowerUser</code>). Wiederherstellen geht weiter; das Aufräumen alter Stände übernimmt der Backup-Server nach der Aufbewahrung des Datastores.</p>
       ${(r.errors || []).map((e) => callout("red", "Nicht erreichbar", esc(e), "", "mb12")).join("")}
@@ -7202,7 +7202,7 @@ SET_PAGES.loeschschutz = async (box) => {
         : `<div class="empty">${icon("database")}<b>Kein PBS-Speicher in Proxmox VE</b></div>`}
       <form class="form mt" data-newst novalidate>${field({ name: "new_storages", type: "checkbox", value: set.new_storages, wide: true, label: "Neue Speicher gleich ohne Löschrecht eintragen", hint: "Gilt für Speicher, die die Appliance in Proxmox VE einträgt – auch die für Wiederherstellungen." })}</form>
     </div>
-    <div class="panel"><div class="panel-head"><div class="panel-title">Monats- und Jahresstände schützen</div></div>
+    <div class="settings-pair"><div class="panel"><div class="panel-head"><div class="panel-title">Monats- und Jahresstände schützen</div></div>
       <p class="panel-intro">Die letzte Sicherung jedes Monats bzw. Jahres bekommt auf dem Backup-Server den Schutz-Vermerk: Weder die Aufbewahrung noch ein Löschbefehl entfernt sie. Fällt ein Stand aus dem Zeitraum, hebt die Appliance den Schutz wieder auf. Gilt für feste Datastores, nicht für Wechsel- und Archiv-Platten.</p>
       <form class="form" data-auto novalidate><div class="form-error" hidden></div><div class="form-grid">
         ${field({ name: "months", label: "Monatsstände (Anzahl Monate)", type: "number", min: 0, value: set.months, hint: "0 = aus. Zum Beispiel 12: ein Stand je Monat für ein Jahr." })}
@@ -7212,7 +7212,7 @@ SET_PAGES.loeschschutz = async (box) => {
       <div class="btn-row"><button class="btn" type="submit">Speichern</button><button class="btn gray" type="button" data-run>Jetzt anwenden</button></div></form>
     </div>
     <div class="panel"><div class="panel-head"><div class="panel-title">Alarm bei auffälligem Löschen</div>${pill("immer an", "green", true)}</div>
-      <p class="panel-intro">Alle zehn Minuten vergleicht die Appliance die Sicherungen der festen Datastores mit dem letzten Stand. Verschwinden alle Sicherungen eines Servers oder mehr als ein Fünftel auf einmal, kommt eine kritische Meldung per Mail, Telegram oder Push. Was du in der Appliance selbst löschst, zählt nicht. Das normale Aufräumen nach der Aufbewahrung bleibt darunter.</p></div>
+      <p class="panel-intro">Alle zehn Minuten vergleicht die Appliance die Sicherungen der festen Datastores mit dem letzten Stand. Verschwinden alle Sicherungen eines Servers oder mehr als ein Fünftel auf einmal, kommt eine kritische Meldung per Mail, Telegram oder Push. Was du in der Appliance selbst löschst, zählt nicht. Das normale Aufräumen nach der Aufbewahrung bleibt darunter.</p></div></div>
   </div>`;
   const nf = qs("[data-newst]", box);
   qs('[name="new_storages"]', nf).onchange = (e) => run(null, async () => { await PUT("/api/protect", { ...set, new_storages: e.target.checked }); set.new_storages = e.target.checked; }, "Gespeichert.");
@@ -7317,7 +7317,7 @@ const roleOptions = () => Object.keys(ROLE_HELP).map((k) => [k, ROLE_NAMES[k], R
 SET_PAGES.konten = async (box) => {
   const r = await GET("/api/users");
   const reload = () => SET_PAGES.konten(box);
-  box.innerHTML = `<div class="settings-narrow"><div class="panel"><div class="panel-head"><div class="panel-title">Konten</div><button class="btn sm" type="button" data-uadd>${icon("plus")} Konto anlegen</button></div>
+  box.innerHTML = `<div class="settings-wide"><div class="panel"><div class="panel-head"><div class="panel-title">Konten</div><button class="btn sm" type="button" data-uadd>${icon("plus")} Konto anlegen</button></div>
     <p class="panel-intro">Wer sich an der Appliance anmeldet und was er darf. Jede Änderung und jeder Zugriff auf Schlüssel und Dateien aus Sicherungen steht im Protokoll.</p>
     <div class="table-wrap"><table class="resp"><thead><tr><th>Konto</th><th>Rolle</th><th>Zwei-Faktor</th><th>Zuletzt angemeldet</th><th></th></tr></thead><tbody>
     ${r.users.map((u) => `<tr><td data-l="Konto"><div class="t-main">${esc(u.username)} ${u.me ? pill("du", "blue") : u.invite ? (u.invite.expired ? pill("Einladung abgelaufen", "amber") : pill("eingeladen", "blue")) : ""}</div>
@@ -7619,8 +7619,8 @@ async function selfBackupPanel(box) {
     if (!sb.has_key) {
       box.innerHTML = `<p class="panel-intro">Verbindungen, Pläne, Konten und die Konfiguration des Backup-Servers werden einmal täglich verschlüsselt in den Datastore geschrieben – und wandern so auch auf die Wechselplatten. Fällt die VM aus, ist eine neue Appliance in wenigen Minuten wieder eingerichtet.</p>
         <form class="form" data-sbset novalidate><div class="form-error" hidden></div><div class="form-grid">
-          ${field({ name: "password", label: "Wiederherstellungs-Passwort", type: "password", autocomplete: "new-password", hint: "Mindestens 12 Zeichen. Ohne dieses Passwort lässt sich die Sicherung nicht öffnen – im Passwort-Manager oder ausgedruckt beim Notfallordner aufbewahren, nicht nur auf dieser Appliance.", wide: true })}
-          ${field({ name: "repeat", label: "Passwort wiederholen", type: "password", autocomplete: "new-password", wide: true })}
+          ${field({ name: "password", label: "Wiederherstellungs-Passwort", type: "password", autocomplete: "new-password", hint: "Mindestens 12 Zeichen. Ohne dieses Passwort lässt sich die Sicherung nicht öffnen – im Passwort-Manager oder ausgedruckt beim Notfallordner aufbewahren, nicht nur auf dieser Appliance." })}
+          ${field({ name: "repeat", label: "Passwort wiederholen", type: "password", autocomplete: "new-password" })}
         </div><div class="flex"><button class="btn" type="submit">${icon("lock")} Festlegen und Sicherung einschalten</button>
           <button class="btn gray" type="button" data-sbrestore>${icon("restore")} Aus Sicherung wiederherstellen</button></div></form>`;
       const f = qs("[data-sbset]", box);
