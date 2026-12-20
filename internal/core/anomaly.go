@@ -213,7 +213,7 @@ func (c *Core) scanServerAnomalies(ctx context.Context, srv PBSServer, now time.
 				a := BackupAnomaly{ID: strconv.FormatInt(bs.Time, 36) + "-" + bs.Type + bs.ID + "-" + srv.ID + "-" + store, ServerID: srv.ID, ServerName: srv.Name,
 					Store: store, NS: bs.NS, Type: bs.Type, GuestID: bs.ID, Name: names[bs.Type+"/"+bs.ID], Time: bs.Time, Kind: kind,
 					Upload: bs.Upload, NormalUp: normUp, Size: size, NormalSize: normSize, Found: now.Unix()}
-				a.Kept, a.KeptOwn = c.keepLastNormal(ctx, pbs, store, bs, snapsOf(store, bs.NS))
+				a.Kept, a.KeptOwn = c.keepLastNormal(ctx, pbs, a, snapsOf(store, bs.NS), slices.Concat(st.List, found))
 				found = append(found, a)
 			}
 		}
@@ -275,21 +275,54 @@ func median(v []int64) int64 {
 	return s[len(s)/2]
 }
 
-// keepLastNormal protects the newest backup of the guest before the unusual one.
-func (c *Core) keepLastNormal(ctx context.Context, pbs *prox.PBS, store string, bs prox.BackupStats, snaps []prox.Snapshot) (int64, bool) {
-	var prev *prox.Snapshot
-	for i, s := range snaps {
-		if s.Type == bs.Type && s.ID == bs.ID && s.Time < bs.Time && (prev == nil || s.Time > prev.Time) {
-			prev = &snaps[i]
+// sameGroup reports whether both anomalies belong to the same guest on the same datastore.
+func sameGroup(a, b BackupAnomaly) bool {
+	return a.ServerID == b.ServerID && a.Store == b.Store && a.NS == b.NS && a.Type == b.Type && a.GuestID == b.GuestID
+}
+
+// lastNormal finds the newest backup of the guest before the unusual one that was not unusual
+// itself: when several in a row are, the good data is in the one before all of them. Without
+// such a backup it is the newest one before.
+func lastNormal(a BackupAnomaly, snaps []prox.Snapshot, known []BackupAnomaly) *prox.Snapshot {
+	odd := map[int64]bool{}
+	for _, b := range known {
+		if sameGroup(a, b) {
+			odd[b.Time] = true
 		}
 	}
+	var normal, prev *prox.Snapshot
+	for i, s := range snaps {
+		if s.Type != a.Type || s.ID != a.GuestID || s.Time >= a.Time {
+			continue
+		}
+		if prev == nil || s.Time > prev.Time {
+			prev = &snaps[i]
+		}
+		if !odd[s.Time] && (normal == nil || s.Time > normal.Time) {
+			normal = &snaps[i]
+		}
+	}
+	if normal != nil {
+		return normal
+	}
+	return prev
+}
+
+// keepLastNormal protects the last normal backup before the unusual one; known are the anomalies
+// found so far. The result is its time and whether the appliance has to lift the protection.
+func (c *Core) keepLastNormal(ctx context.Context, pbs *prox.PBS, a BackupAnomaly, snaps []prox.Snapshot, known []BackupAnomaly) (int64, bool) {
+	prev := lastNormal(a, snaps, known)
 	if prev == nil {
 		return 0, false
 	}
 	if prev.Protected {
-		return prev.Time, false
+		// Protected for an earlier open anomaly: the last one marked as checked lifts it.
+		own := slices.ContainsFunc(known, func(b BackupAnomaly) bool {
+			return b.AckAt == 0 && b.KeptOwn && b.Kept == prev.Time && sameGroup(a, b)
+		})
+		return prev.Time, own
 	}
-	if err := pbs.SetProtected(ctx, store, bs.NS, prev.Type, prev.ID, prev.Time, true); err != nil {
+	if err := pbs.SetProtected(ctx, a.Store, a.NS, prev.Type, prev.ID, prev.Time, true); err != nil {
 		return 0, false
 	}
 	prev.Protected = true
@@ -361,7 +394,7 @@ func (c *Core) AckAnomaly(ctx context.Context, id, by string) error {
 // keptElsewhere reports whether another open anomaly keeps the same backup.
 func keptElsewhere(st anomalyState, a BackupAnomaly) bool {
 	for _, b := range st.List {
-		if b.ID != a.ID && b.AckAt == 0 && b.ServerID == a.ServerID && b.Store == a.Store && b.NS == a.NS && b.Type == a.Type && b.GuestID == a.GuestID && b.Kept == a.Kept {
+		if b.ID != a.ID && b.AckAt == 0 && b.Kept == a.Kept && sameGroup(a, b) {
 			return true
 		}
 	}

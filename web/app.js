@@ -3618,6 +3618,17 @@ function chainCell(l, label) {
   return `<div class="chain-cell" title="${esc(tip)}">${main}</div>${sub ? `<div class="t-sub">${sub}</div>` : ""}`;
 }
 
+// ackAnomaly marks an unusual backup as checked. The protected backup is released with the last open
+// report that needs it; list holds all reports.
+async function ackAnomaly(btn, list, id, done) {
+  const a = list.find((x) => x.id === id);
+  const others = list.some((x) => x.id !== id && !x.ack_at && x.kept === a.kept && x.server_id === a.server_id && x.store === a.store && (x.ns || "") === (a.ns || "") && x.type === a.type && x.guest_id === a.guest_id);
+  const ok = await confirmDialog({ title: "Als geprüft markieren?", tone: "", ic: "check", button: "Geprüft",
+    text: `${guestKind(a.type)} ${esc(a.guest_id)} ${esc(a.name || "")}: ${esc(a.text)}.${!a.kept_own ? "" : others ? ` Die Sicherung vom ${fmtTime(a.kept, true)} bleibt geschützt, bis auch die anderen Meldungen dazu geprüft sind.` : ` Der Schutz der Sicherung vom ${fmtTime(a.kept, true)} wird aufgehoben – danach räumt der Backup-Server sie nach den normalen Regeln auf.`}` });
+  if (!ok) return;
+  run(btn, async () => { await POST(`/api/anomalies/${enc(a.id)}/ack`); toast("Als geprüft markiert."); await done(); });
+}
+
 PAGES["/sicherungen"] = async (el, token) => {
   await loadConn();
   const q0 = new URLSearchParams(location.search);
@@ -3734,13 +3745,7 @@ PAGES["/sicherungen"] = async (el, token) => {
     });
     const def = qs("[data-rto-default]", el);
     if (def) def.onclick = rtoDefaultDialog;
-    qsa("[data-ack]", el).forEach((b) => b.onclick = async () => {
-      const a = anomalies.find((x) => x.id === b.dataset.ack);
-      const ok = await confirmDialog({ title: "Als geprüft markieren?", tone: "", ic: "check", button: "Geprüft",
-        text: `${guestKind(a.type)} ${esc(a.guest_id)} ${esc(a.name || "")}: ${esc(a.text)}.${a.kept_own ? ` Der Schutz der Sicherung vom ${fmtTime(a.kept, true)} wird aufgehoben – danach räumt der Backup-Server sie nach den normalen Regeln auf.` : ""}` });
-      if (!ok) return;
-      run(b, async () => { await POST(`/api/anomalies/${enc(a.id)}/ack`); toast("Als geprüft markiert."); await load(); });
-    });
+    qsa("[data-ack]", el).forEach((b) => b.onclick = () => ackAnomaly(b, anomalies, b.dataset.ack, load));
   };
   el.innerHTML = pageHead("VMs & Container", "Alle Gäste der verbundenen Proxmox-VE-Systeme mit ihren Sicherungen auf den Backup-Servern.",
     `<input type="search" data-q placeholder="Suchen: Name, ID, Knoten …" style="width:240px"><label class="check"><input type="checkbox" data-issues ${onlyIssues ? "checked" : ""}><span>nur Lücken</span></label><label class="check"><input type="checkbox" data-nojob ${onlyNoJob ? "checked" : ""}><span>nur ohne Job</span></label><button class="btn gray" type="button" data-proof>${icon("shield")} Nachweis</button>`) + `<div data-list><div class="panel flex"><span class="spinner"></span> Lade …</div></div>`;
@@ -4005,7 +4010,7 @@ async function restoreGuest(el, token, g, source) {
   const typ = g.type === "lxc" ? "ct" : "vm";
   const kind = typ === "ct" ? "Container" : "VM";
   // browse is the open folder path of the file browser; it survives switching to another backup.
-  let src = 0, snaps = [], sel = null, browse = null, odd = new Set();
+  let src = 0, snaps = [], sel = null, browse = null, odd = new Map(); // odd: time → finding of an unusual backup
   const where = g.node ? `${kind} auf ${esc(g.node)} (${esc(g.cluster_name)})` : `${kind}, in keinem verbundenen Proxmox VE – wird in ${esc(g.cluster_name)} wiederhergestellt`;
   el.innerHTML = pageHead(`${g.vmid} ${esc(g.name || "")} wiederherstellen`, where + (source ? ` · Quelle: ${esc(source.label)}` : ""), "",
     source ? [srcHref(source), "Zurück zu „" + source.label + "“"] : ["/wiederherstellen", "Anderen Server wählen"]) +
@@ -4033,15 +4038,33 @@ async function restoreGuest(el, token, g, source) {
     },
   };
 
+  // oddNote says what was unusual about the chosen backup.
+  const oddNote = () => {
+    const a = odd.get(sel);
+    if (!a) return "";
+    const sn = snaps.find((x) => x["backup-time"] === sel) || {};
+    const before = snaps.find((x) => x["backup-time"] < sel && !odd.has(x["backup-time"])); // newest first
+    const kept = snaps.find((x) => x["backup-time"] === a.kept);
+    const parts = [a.kind === "shrink" ? "Vielleicht wurden Daten gelöscht oder eine Platte fehlt in der Sicherung." : "Das kann ein Update, eine Datenbank oder ein Umzug von Daten sein – oder ein Trojaner, der Dateien verschlüsselt."];
+    // The note of a backup is the name of the guest: another one before means the ID was probably reused.
+    if (before && before.comment && g.name && sn.comment === g.name && before.comment !== g.name) parts.push(`Der Stand vom ${fmtTime(before["backup-time"], true)} heißt noch „${esc(before.comment)}“. Wurde die ID ${g.vmid} neu vergeben, vergleicht die Appliance zwei verschiedene Server – das würde die Meldung erklären.`);
+    if (can("files")) parts.push("Unter „Dateien und Ordner“ steht bei jeder Datei, wann sie zuletzt geändert wurde.");
+    if (a.ack_at) parts.push(`Geprüft ${fmtAgo(a.ack_at)}${a.ack_by ? " von " + esc(a.ack_by) : ""}.`);
+    else if (kept && kept.protected) parts.push(`Bis die Meldung geprüft ist, bleibt der Stand vom ${fmtTime(a.kept, true)} geschützt.`);
+    return callout(a.ack_at ? "" : "yellow", `Auffällig: ${a.text}`, parts.join(" "), !a.ack_at && can("operator") ? `<button class="btn gray sm" type="button" data-ack>${icon("check")} Geprüft</button>` : "");
+  };
+
   const drawRight = () => {
     const right = qs("[data-right]", el);
     if (!sel) { right.innerHTML = `<div class="panel">${empty("Links einen Stand wählen", "", "", "calendar")}</div>`; return; }
-    right.innerHTML = `<div class="panel"><div class="panel-head"><div><div class="panel-title">2. Was wiederherstellen?</div><div class="muted small">Stand vom ${fmtTime(sel, true)}</div></div></div>
+    right.innerHTML = oddNote() + `<div class="panel"><div class="panel-head"><div><div class="panel-title">2. Was wiederherstellen?</div><div class="muted small">Stand vom ${fmtTime(sel, true)}</div></div></div>
         ${can("files") ? `<div class="radio-cards">
           <button type="button" class="radio-card" data-files>${icon("folder")}<span><b>Dateien und Ordner</b><small>Einzelne Dateien aus der Sicherung herunterladen. ${typ === "ct" ? "Der Container" : "Die VM"} läuft dabei normal weiter.</small></span></button>
           ${can("operator") ? `<button type="button" class="radio-card" data-whole>${icon("restore")}<span><b>Ganze${typ === "ct" ? "n Container" : " VM"}</b><small>Als neue${typ === "ct" ? "n Container" : " VM"} neben dem Original oder das Original ersetzen.</small></span></button>` : ""}
           ${can("operator") && typ === "vm" ? `<button type="button" class="radio-card" data-disk>${icon("disk")}<span><b>Einzelne Disk</b><small>Eine Platte aus der Sicherung zusätzlich an eine VM hängen – die VM bleibt, wie sie ist.</small></span></button>` : ""}
         </div>` : `<p class="muted small" style="margin:0">Mit der Rolle „${esc(ROLE_NAMES[state.role] || "")}“ lassen sich Sicherungen nur ansehen.</p>`}</div><div data-browser></div>`;
+    const ack = qs("[data-ack]", right);
+    if (ack) ack.onclick = () => ackAnomaly(ack, [...odd.values()], odd.get(sel).id, () => loadSnaps(sel));
     const fb = qs("[data-files]", right), wb = qs("[data-whole]", right);
     if (fb) fb.onclick = () => { browse = fileBrowser(qs("[data-browser]", right), query(), g, typ, null, sel, ver); };
     if (fb && browse) fileBrowser(qs("[data-browser]", right), query(), g, typ, browse, sel, ver);
@@ -4050,7 +4073,7 @@ async function restoreGuest(el, token, g, source) {
     if (db) db.onclick = () => restoreDisk(g, g.backups[src], sel, (snaps.find((sn) => sn["backup-time"] === sel) || {}).files || []);
   };
 
-  const loadSnaps = async () => {
+  const loadSnaps = async (keep) => {
     const b = g.backups[src];
     const box = qs("[data-snaps]", el);
     box.innerHTML = `<div class="row flex"><span class="spinner"></span> Lade …</div>`;
@@ -4058,14 +4081,15 @@ async function restoreGuest(el, token, g, source) {
       snaps = (await GET(`/api/guests/snapshots?pbs=${enc(b.server)}&store=${enc(b.store)}${b.ns ? "&ns=" + enc(b.ns) : ""}&type=${typ}&bid=${g.vmid}`)).snapshots;
       // Unusual backups of this guest on this datastore (see VMs & Container).
       const an = (await GET("/api/anomalies").catch(() => ({ anomalies: [] }))).anomalies || [];
-      odd = new Set(an.filter((a) => a.server_id === b.server && a.store === b.store && a.type === typ && a.guest_id === String(g.vmid)).map((a) => a.time));
+      odd = new Map(an.filter((a) => a.server_id === b.server && a.store === b.store && (a.ns || "") === (b.ns || "") && a.type === typ && a.guest_id === String(g.vmid)).map((a) => [a.time, a]));
     } catch (e) { box.innerHTML = `<div class="row"><div class="form-error grow">${esc(e.message)}</div></div>`; return; }
     if (token !== pageToken) return;
-    sel = snaps[0]?.["backup-time"] || null;
+    sel = snaps.some((sn) => sn["backup-time"] === keep) ? keep : snaps[0]?.["backup-time"] || null;
+    const oddPill = (a) => a ? `<span class="flex" title="${esc(a.text + (a.ack_at ? " – als geprüft markiert" : ""))}">${pill("auffällig", a.ack_at ? "" : "amber")}</span>` : "";
     box.innerHTML = `<div class="rows" style="max-height:62vh;overflow:auto">${snaps.map((sn, i) => `
-      <label class="row snap-row"><input type="radio" name="snap" value="${sn["backup-time"]}" ${i === 0 ? "checked" : ""} style="accent-color:var(--c600)">
+      <label class="row snap-row"><input type="radio" name="snap" value="${sn["backup-time"]}" ${sn["backup-time"] === sel ? "checked" : ""} style="accent-color:var(--c600)">
         <div class="grow"><div class="title"><b>${fmtTime(sn["backup-time"], true)}</b>${i === 0 ? pill("neueste", "blue") : ""}
-          ${odd.has(sn["backup-time"]) ? `<span class="flex" title="Ungewöhnlich viele neue Daten oder viel kleiner als sonst – siehe VMs &amp; Container">${pill("auffällig", "amber")}</span>` : ""}${sn.protected ? pill("geschützt", "blue") : ""}
+          ${oddPill(odd.get(sn["backup-time"]))}${sn.protected ? pill("geschützt", "blue") : ""}
           ${keyPill(sn.fingerprint)}${sn.verification ? (sn.verification.state === "ok" ? pill("geprüft", "green") : pill("defekt", "rose")) : ""}</div>
         <div class="t-sub">${fmtAgo(sn["backup-time"])} · ${fmtBytes(sn.size)}${sn.comment ? " · " + esc(sn.comment) : ""}</div></div>
         ${can("admin") ? `<button class="ib red" type="button" data-delsnap="${sn["backup-time"]}" ${sn.protected ? "disabled" : ""}

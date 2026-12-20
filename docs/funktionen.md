@@ -179,7 +179,8 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   hinzukamen. Sind es mindestens 1 GiB und mehr als das Fünffache des Üblichen (Median der letzten 14 Sicherungen) –
   typisch für einen Verschlüsselungstrojaner – oder ist eine Sicherung nur noch halb so groß wie sonst, kommt eine
   Warnung (Übersicht, VMs & Container, Mail/Telegram/Push). Die letzte unauffällige Sicherung des Servers wird
-  geschützt, bis jemand die Meldung als geprüft markiert; beim Wiederherstellen sind beide Stände markiert.
+  geschützt, bis jemand die Meldung als geprüft markiert – auch wenn mehrere auffällige aufeinander folgen. Beim
+  Wiederherstellen sind beide Stände markiert, und beim auffälligen steht, was daran ungewöhnlich war.
 - **Prüfergebnisse verständlich:** Schlägt eine Prüfung (Verify) fehl, liest die Appliance das Protokoll. Stände, die
   das Aufräumen während der stundenlangen Prüfung entfernt hat, gelten nicht als Fehler („Ohne Befund“ unter Aufgaben,
   keine Fehlermeldung). Echte Schäden erscheinen je Server mit Datum und Fehler – in der Übersicht, beim Datastore und
