@@ -142,6 +142,7 @@ func (s *Server) routes() {
 	a("PUT /api/zeitplan/arbeitszeit", s.setWorkHours)
 	a("PUT /api/zeitplan", s.setTimeline)
 	a("GET /api/proof", s.proofDocument)
+	a("GET /api/tasks", s.taskList)
 	a("GET /api/events", s.events)
 	a("GET /api/running", s.running)
 	a("GET /api/system", s.system)

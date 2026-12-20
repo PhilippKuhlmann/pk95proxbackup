@@ -233,9 +233,26 @@ var actionNames = map[string]string{
 	"POST /api/users": "Konto angelegt", "PUT /api/users/{id}": "Konto geändert", "DELETE /api/users/{id}": "Konto gelöscht",
 	"POST /api/users/{id}/password": "Passwort eines Kontos gesetzt", "POST /api/users/{id}/invite": "Einladung erneut gesendet", "POST /api/users/{id}/totp-reset": "Zwei-Faktor eines Kontos zurückgesetzt",
 	"DELETE /api/users/{id}/passkeys": "Passkeys eines Kontos entfernt",
+	"PUT /api/zeitplan":               "Uhrzeit eines Jobs geändert", "PUT /api/zeitplan/arbeitszeit": "Arbeitszeit geändert",
+	"DELETE /api/settings/notify-failures/{channel}": "Hinweis auf fehlgeschlagene Benachrichtigung gelöscht", "POST /api/settings/telegram/chats": "Telegram-Chats gesucht",
+	"PUT /api/settings/sessions": "Sitzungsdauer geändert", "POST /api/account/totp/setup": "Zwei-Faktor angefordert", "POST /api/account/confirm": "Passwort bestätigt",
+	"POST /api/health/check": "Festplatten geprüft", "DELETE /api/health": "Festplatte aus der Überwachung entfernt", "POST /api/update/check": "Nach Aktualisierung gesucht",
+	"POST /api/probe": "Verbindung geprüft", "POST /api/pbs/{id}/test-ssh": "SSH-Zugang zum Backup-Server geprüft", "POST /api/pbs/{id}/health": "Zustand des Backup-Servers geprüft",
+	"POST /api/pbs/{id}/reload": "Dienste des Backup-Servers neu geladen", "POST /api/pbs/{id}/datastores/{store}/prune-preview": "Aufräum-Vorschau berechnet",
+	"PUT /api/report/monthly/logo": "Logo des Monatsberichts geändert", "DELETE /api/report/monthly/logo": "Logo des Monatsberichts entfernt", "PUT /api/report/monthly/settings": "Monatsbericht eingestellt",
+	"POST /api/report/monthly/send": "Monatsbericht gesendet", "POST /api/report/monthly/test": "Monatsbericht zur Probe gesendet",
+	"POST /api/protect/run": "Löschschutz angewendet", "POST /api/pbs/{id}/disks/prepare": "Platte vorbereitet", "POST /api/pbs/{id}/s3/{ep}/check": "S3-Ziel geprüft", "POST /api/pbs/{id}/sync/check": "Kopierziel geprüft",
+	"PUT /api/enckeys/{key}": "Schlüssel bearbeitet", "PUT /api/rto": "Ziel-Zeit geändert", "PUT /api/rto/guests/{cluster}/{vmid}": "Ziel-Zeit eines Gasts geändert",
+	"PUT /api/guests/nobackup/{cluster}/{vmid}": "„Bewusst nicht gesichert“ geändert", "DELETE /api/guests/backups": "Alle Sicherungen eines Gasts gelöscht",
+	"POST /api/restoretests/schedule": "Zeitplan eines Restore-Tests berechnet", "POST /api/restoretests/{id}/kept/delete": "Aufgehobene Test-Gäste gelöscht",
+	"POST /api/disaster": "Notfall-Wiederherstellung gestartet", "POST /api/disaster/cancel": "Notfall-Wiederherstellung abgebrochen", "POST /api/shares/test": "Freigabe geprüft",
+	"POST /api/maintenance": "Wartung gestartet", "DELETE /api/maintenance": "Wartung beendet", "POST /api/maintenance/plans": "Wartung geplant", "DELETE /api/maintenance/plans/{id}": "Geplante Wartung gelöscht",
+	"POST /api/rotations/space": "Platz auf Wechselplatten berechnet", "PUT /api/rotations/{id}/plan": "Wechselplan geändert",
+	"PUT /api/archives/{id}": "Archiv-Platte geändert", "POST /api/archives/{id}/check": "Archiv-Platte geprüft", "POST /api/archives/{id}/eject": "Archiv-Platte ausgehängt",
+	"POST /api/passthrough": "USB-Gerät durchgereicht",
 }
 
-var pathValueNames = []string{"id", "store", "job", "storage", "key", "action", "name", "ep", "cluster"}
+var pathValueNames = []string{"id", "store", "job", "storage", "key", "action", "name", "ep", "cluster", "vmid", "channel"}
 
 // audit writes a line to the audit log.
 func (s *Server) audit(r *http.Request, user, pattern string, status int) {
@@ -494,8 +511,19 @@ func (s *Server) resetUserTOTP(w http.ResponseWriter, r *http.Request) {
 	ok(w)
 }
 
+// auditEntries reads the audit log; entries from before their route had a name get it now.
+func (s *Server) auditEntries(user string, limit int) ([]store.AuditEntry, error) {
+	entries, err := s.C.St.Audit(user, limit)
+	for i, e := range entries {
+		if name := actionNames[e.Action]; name != "" {
+			entries[i].Action = name
+		}
+	}
+	return entries, err
+}
+
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
-	entries, err := s.C.St.Audit(r.URL.Query().Get("user"), 500)
+	entries, err := s.auditEntries(r.URL.Query().Get("user"), 500)
 	if err != nil {
 		fail(w, err)
 		return

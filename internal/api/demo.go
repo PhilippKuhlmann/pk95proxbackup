@@ -39,7 +39,7 @@ var demoOpen = map[string]bool{
 	"GET /api/users": true, "GET /api/audit": true, "GET /api/account/totp": true, "GET /api/account/passkeys": true,
 	"GET /api/overview": true, "GET /api/overview/jobs": true, "GET /api/overview/next": true,
 	"GET /api/zeitplan": true, "GET /api/zeitplan/vorschlag": true,
-	"GET /api/proof": true, "GET /api/events": true, "GET /api/running": true, "GET /api/system": true, "GET /api/settings": true,
+	"GET /api/proof": true, "GET /api/tasks": true, "GET /api/events": true, "GET /api/running": true, "GET /api/system": true, "GET /api/settings": true,
 	"GET /api/health": true, "GET /api/health/replace": true, "GET /api/update": true,
 	"GET /api/handbook": true, "GET /api/handbook/document": true, "GET /api/network": true, "GET /api/hostbackup": true,
 	"GET /api/selfbackup": true, "GET /api/selfbackup/targets": true, "GET /api/selfbackup/found": true,

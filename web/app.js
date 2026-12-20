@@ -1408,7 +1408,7 @@ PAGES["/"] = async (el, token) => {
     for (const s of servers.filter((s) => !s.online)) issue("error", `${s.name} ist nicht erreichbar`, "/backup-server");
     for (const c of clusters.filter((c) => !c.online)) issue("error", `${c.name} ist nicht erreichbar`, "/proxmox-ve");
     for (const s of shares.filter((s) => !s.mounted)) issue("error", `Freigabe ${s.name} ist nicht eingehängt`, "/freigaben");
-    if (failed.length) issue("error", `${failed.length} ${failed.length === 1 ? "Aufgabe ist" : "Aufgaben sind"} in den letzten 24 Stunden fehlgeschlagen`, "/aufgaben?filter=fehler");
+    if (failed.length) issue("error", `${failed.length} ${failed.length === 1 ? "Aufgabe ist" : "Aufgaben sind"} in den letzten 24 Stunden fehlgeschlagen`, "/aufgaben?stand=fehler&tage=1");
     if (rt && rt.status === "error") issue("error", "Der letzte Restore-Test ist fehlgeschlagen", "/restoretests");
     if (notBacked) issue("warning", `${notBacked} ${notBacked === 1 ? "VM bzw. Container ist" : "VMs und Container sind"} in keinem Sicherungsjob`, "/sicherungen?ohnejob=1");
     for (const x of rots.filter((x) => x.overdue && !x.disks.some((d) => d.state === "ready"))) issue("warning", `${x.name}: USB-Kopie überfällig (zuletzt ${fmtAgo(x.last_copy)})`, "/wechselplatten");
@@ -1489,8 +1489,8 @@ PAGES["/"] = async (el, token) => {
         ${tile(!servers.length ? "amber" : servers.some((s) => !s.online) ? "red" : "green", "/backup-server", "server", `${servers.filter((s) => s.online).length}<small>/${servers.length}</small>`, "Backup-Server online", servers.some((s) => !s.online) ? "nicht alle erreichbar" : "alle erreichbar")}
         ${tile(storeTone, "/datastores", "database", stores.length, "Datastores", fill ? `höchstens ${Math.round(fill * 100)} % belegt` : "")}
         ${tile(notBacked ? "amber" : "green", notBacked ? "/sicherungen?ohnejob=1" : "/sicherungen", "archive", `${guests - notBacked - skipped}<small>/${guests - skipped}</small>`, "VMs & CTs im Job", notBacked ? `${notBacked} ohne Job` : skipped ? `${skipped} ausgenommen` : "alle erfasst")}
-        ${tile(backups24.length ? "green" : "amber", "/aufgaben?filter=sicherungen", "check", backups24.length, "Sicherungsläufe", "letzte 24 Std.")}
-        ${tile(failed.length ? "red" : "green", failed.length ? "/aufgaben?filter=fehler" : "/aufgaben", "warn", failed.length, "Fehler", "letzte 24 Std.")}
+        ${tile(backups24.length ? "green" : "amber", "/aufgaben?art=sicherungen&tage=1", "check", backups24.length, "Sicherungsläufe", "letzte 24 Std.")}
+        ${tile(failed.length ? "red" : "green", failed.length ? "/aufgaben?stand=fehler&tage=1" : "/aufgaben", "warn", failed.length, "Fehler", "letzte 24 Std.")}
         ${tile(rotTone, "/wechselplatten", "disk", disksIn, "USB-Platten", rots.length ? "angesteckt" : "kein Satz eingerichtet")}
       </div>
       <div class="dash-cols">
@@ -3570,7 +3570,7 @@ const CHAIN_TONE = { ok: "green", warn: "amber", bad: "rose", none: "" };
 // ones; amber when the last two were much slower than usual.
 const mbs = (mib) => Math.round(mib * 1.048576);
 function speedCell(sp) {
-  if (!sp || !sp.points.length) return `<span class="muted small" title="Noch keine Sicherung, die genug Daten gelesen hat (ab 1 GiB)">—</span>`;
+  if (!sp || !sp.points.length) return noneCell("Noch keine Sicherung, die genug Daten gelesen hat (ab 1 GiB)");
   const w = 64, h = 18, pts = sp.points, top = Math.max(...pts.map((p) => p[1])) || 1;
   const xy = pts.map((p, i) => [pts.length === 1 ? w - 2 : 2 + (i * (w - 4)) / (pts.length - 1), h - 2 - (p[1] / top) * (h - 4)]);
   const tip = pts.slice().reverse().map((p) => `${fmtTime(p[0])}: ${mbs(p[1])} MB/s`).join("\n");
@@ -3579,7 +3579,7 @@ function speedCell(sp) {
       <polyline points="${xy.map((p) => p.map((v) => v.toFixed(1)).join(",")).join(" ")}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
       <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.5" fill="currentColor"/></svg>
     <span><b>${mbs(sp.last)}</b> MB/s</span></div>
-    ${sp.slow ? `<div class="t-sub warnc">langsamer – sonst ${mbs(sp.usual)} MB/s</div>` : sp.usual ? `<div class="t-sub">üblich ${mbs(sp.usual)} MB/s</div>` : ""}`;
+    ${sp.slow ? `<div class="t-sub warnc" title="Deutlich langsamer als sonst">sonst ${mbs(sp.usual)} MB/s</div>` : sp.usual ? `<div class="t-sub">üblich ${mbs(sp.usual)} MB/s</div>` : ""}`;
 }
 
 // Recovery time (see core/rto.go): "25 Min.", "2 Std. 15 Min." like the appliance writes it.
@@ -3599,23 +3599,26 @@ function rtoBasisText(r) {
 }
 function rtoCell(g) {
   const r = g.rto;
-  if (!r) return "";
+  if (!r) return noneCell("Noch keine Schätzung");
   const tip = [rtoBasisText(r), r.boot ? `Wiederherstellen ${rtoText(r.secs)}, Start bis er antwortete ${rtoText(r.boot)}` : r.basis !== "measured" ? "Ohne den Start des Gastes" : "",
     r.target ? `Ziel-Zeit ${minText(r.target)}${r.own_target ? " (eigene für diesen Gast)" : ""}` : "Keine Ziel-Zeit"].filter(Boolean).join("\n");
   const sub = r.over ? `<span class="warnc">über Ziel ${minText(r.target)}</span>` : RTO_BASIS[r.basis] + (r.target ? ` · Ziel ${minText(r.target)}` : "");
-  const inner = `<div class="chain-cell">${r.over ? '<span class="chain-dot amber" aria-hidden="true"></span>' : ""}<span class="${r.over ? "warnc" : ""}">Restore ca. ${rtoText(rtoTotal(r))}</span></div><div class="t-sub">${sub}</div>`;
-  return can("admin") ? `<button class="cell-btn rto" type="button" data-rto="${esc(g.cluster)}|${g.vmid}" title="${esc(tip + "\n\nKlicken: Ziel-Zeit für diesen Gast")}">${inner}</button>` : `<div class="rto" title="${esc(tip)}">${inner}</div>`;
+  const time = rtoText(rtoTotal(r));
+  const inner = `<div class="chain-cell">${r.over ? '<span class="chain-dot amber" aria-hidden="true"></span>' : ""}<span class="${r.over ? "warnc" : ""}">${time.startsWith("unter") ? "" : "ca. "}${time}</span></div><div class="t-sub">${sub}</div>`;
+  return can("admin") ? `<button class="cell-btn" type="button" data-rto="${esc(g.cluster)}|${g.vmid}" title="${esc(tip + "\n\nKlicken: Ziel-Zeit für diesen Gast")}">${inner}</button>` : `<div title="${esc(tip)}">${inner}</div>`;
 }
 
+// noneCell: nothing to show here; why is in the tooltip (and for screen readers).
+const noneCell = (why) => `<span class="muted" title="${esc(why)}"><span aria-hidden="true">–</span><span class="sr-only">${esc(why)}</span></span>`;
+
 function chainCell(l, label) {
-  if (!l) return "—";
+  if (!l || l.state === "none") return noneCell(l && l.note && l.note !== "—" ? l.note : "nicht vorgesehen");
   const tone = CHAIN_TONE[l.state] || "";
   const when = l.last ? fmtAgo(l.last) : "";
-  const main = l.state === "none" ? `<span class="muted small">${esc(l.note || "—")}</span>`
-    : `<span class="chain-dot ${tone}" aria-hidden="true"></span><span class="${l.state === "bad" ? "bad" : l.state === "warn" ? "warnc" : ""}">${esc(when || l.note || "")}</span>`;
-  const sub = l.state === "none" ? "" : [l.where, when && l.note ? l.note : ""].filter(Boolean).map(esc).join(" · ");
-  const tip = `${label}: ${{ ok: "in Ordnung", warn: "bald fällig", bad: "fehlt oder zu alt", none: "nicht vorgesehen" }[l.state] || ""}${l.last ? " – " + fmtTime(l.last, true) : ""}`;
-  return `<div class="chain-cell" title="${esc(tip)}">${main}</div>${sub ? `<div class="t-sub">${sub}</div>` : ""}`;
+  const main = `<span class="chain-dot ${tone}" aria-hidden="true"></span><span class="${l.state === "bad" ? "bad" : l.state === "warn" ? "warnc" : ""}">${esc(when || l.note || "")}</span>`;
+  const sub = [l.where, when && l.note ? l.note : ""].filter(Boolean).map(esc).join(" · ");
+  const tip = `${label}: ${{ ok: "in Ordnung", warn: "bald fällig", bad: "fehlt oder zu alt" }[l.state] || ""}${l.last ? " – " + fmtTime(l.last, true) : ""}`;
+  return `<div class="chain-cell" title="${esc(tip)}">${main}</div>${sub ? `<div class="t-sub" title="${sub}">${sub.replace(/Diese Appliance \([^)]*\)/, "Appliance")}</div>` : ""}`;
 }
 
 // ackAnomaly marks an unusual backup as checked. The protected backup is released with the last open
@@ -3629,10 +3632,22 @@ async function ackAnomaly(btn, list, id, done) {
   run(btn, async () => { await POST(`/api/anomalies/${enc(a.id)}/ack`); toast("Als geprüft markiert."); await done(); });
 }
 
+// fitGuests shows the text of the buttons and the speed lines only where the table has room for them,
+// and moves the columns closer together before it lets the table scroll.
+function fitGuests(box) {
+  const table = qs(".guest-table", box);
+  if (!table) return;
+  for (const cls of [["labels", "sparks"], ["labels"], ["labels", "tight"], [], ["tight"]]) {
+    table.classList.remove("labels", "sparks", "tight");
+    table.classList.add(...cls);
+    if (table.parentElement.scrollWidth <= table.parentElement.clientWidth) return;
+  }
+}
+
 PAGES["/sicherungen"] = async (el, token) => {
   await loadConn();
   const q0 = new URLSearchParams(location.search);
-  let filter = "", onlyIssues = q0.get("luecken") === "1", onlyNoJob = q0.get("ohnejob") === "1";
+  let filter = "", view = q0.get("luecken") === "1" ? "issues" : q0.get("ohnejob") === "1" ? "nojob" : "all";
   const showChecked = q0.get("auffaellig") === "1";
   let data = null, anomalies = [], rtoSet = { default: 0, guests: {} };
   // restoreHref opens the guest on the restore page (or the datastore when no Proxmox VE knows it).
@@ -3672,7 +3687,7 @@ PAGES["/sicherungen"] = async (el, token) => {
   const targetOptions = (cur) => [...new Set([...RTO_TARGETS, ...(cur > 0 ? [cur] : [])])].sort((a, b) => a - b).map((m) => [String(m), minText(m)]);
   const rtoDefaultDialog = () => formDialog({
     title: "Ziel-Zeit für die Wiederherstellung", ic: "clock",
-    text: "Wie lange darf es dauern, bis ein Server nach einem Ausfall wieder läuft? Die Appliance schätzt die Zeit je Gast aus den Restore-Tests und meldet, wenn sie darüber liegt. Einzelne Gäste bekommen unter „Restore-Test“ mit einem Klick auf ihre Wiederherstellungszeit eine eigene.",
+    text: "Wie lange darf es dauern, bis ein Server nach einem Ausfall wieder läuft? Die Appliance schätzt die Zeit je Gast aus den Restore-Tests und meldet, wenn sie darüber liegt. Einzelne Gäste bekommen mit einem Klick auf ihre „Restore-Dauer“ eine eigene.",
     fields: [{ name: "default", label: "Ziel-Zeit für alle Gäste", type: "select", value: String(rtoSet.default || 0), options: [["0", "Keine"], ...targetOptions(rtoSet.default)], wide: true }],
     submit: async (v) => { applyRto(await PUT("/api/rto", { default: Number(v.default) })); toast("Ziel-Zeit gespeichert."); },
   });
@@ -3687,12 +3702,10 @@ PAGES["/sicherungen"] = async (el, token) => {
     });
   };
   // A guest in no backup job can be marked as not backed up on purpose: it is then not reported.
-  const noBackupCell = (g) => {
-    if (g.no_backup) {
-      const nb = g.no_backup;
-      return `<div class="t-sub">${nb.note ? `„${esc(nb.note)}“ – ` : ""}${nb.by ? esc(nb.by) + ", " : ""}${fmtAgo(nb.at)}${can("admin") ? ` <button class="link-btn small" type="button" data-nobackup-off="${g.cluster}|${g.vmid}">aufheben</button>` : ""}</div>`;
-    }
-    return !g.in_job && can("admin") ? `<div class="t-sub"><button class="link-btn small" type="button" data-nobackup="${g.cluster}|${g.vmid}">Nicht sichern …</button></div>` : "";
+  // Short where the guest still has old backups and the chain is shown next to it.
+  const noBackupText = (g, short) => {
+    const nb = g.no_backup, why = `${nb.note ? `„${esc(nb.note)}“ · ` : ""}${nb.by ? esc(nb.by) + ", " : ""}${fmtAgo(nb.at)}`;
+    return `${short ? `<span title="${why}">Bewusst nicht mehr gesichert</span>` : `<b>Bewusst nicht gesichert</b> · ${why}`}${can("admin") ? ` · <button class="link-btn" type="button" data-nobackup-off="${g.cluster}|${g.vmid}">aufheben</button>` : ""}`;
   };
   const noBackupDialog = (g) => formDialog({
     title: `${g.vmid} ${g.name} nicht sichern?`, ic: "archive", button: "Nicht sichern",
@@ -3700,39 +3713,52 @@ PAGES["/sicherungen"] = async (el, token) => {
     fields: [{ name: "note", label: "Grund", placeholder: "z. B. Testsystem, wird bei Bedarf neu aufgesetzt", value: "", wide: true, hint: "Freiwillig. Steht in der Liste und im Notfallhandbuch." }],
     submit: async (v) => { await PUT(`/api/guests/nobackup/${enc(g.cluster)}/${g.vmid}`, { on: true, note: v.note }); toast(`${g.vmid} ${g.name} wird nicht mehr gemeldet.`); await load(); },
   });
+  // The views count and filter at once: "issues" is every gap or overdue link, "nojob" as the
+  // overview counts it, "skipped" the guests not backed up on purpose.
+  const VIEWS = [["all", "Alle", () => true], ["ok", "Vollständig", (g) => !g.no_backup && g.chain.state === "ok"], ["issues", "Zu prüfen", (g) => !g.no_backup && g.chain.state !== "ok"],
+    ["nojob", "Ohne Job", (g) => !g.in_job && !g.no_backup], ["skipped", "Bewusst ohne", (g) => !!g.no_backup]];
+  // Columns of the chain; one that no guest uses is left out and named once above the table.
+  const LINKS = [["copy", "Außer Haus", "Kopie außer Haus (zweiter Server oder Cloud)", "/kopierjobs"], ["usb", "USB-Platte", "USB-Platte im Wechsel", "/wechselplatten"], ["test", "Restore-Test", "Restore-Test", "/restoretests"]];
+  const rank = (g) => g.no_backup ? 3 : { bad: 0, warn: 1 }[g.chain.state] ?? 2;
   const draw = () => {
     if (token !== pageToken || !data) return;
-    const list = data.guests.filter((g) => {
-      if (filter && !`${g.vmid} ${g.name} ${g.node} ${g.cluster_name}`.toLowerCase().includes(filter)) return false;
-      if (onlyNoJob && (g.in_job || g.no_backup)) return false; // as the overview counts them
-      if (onlyIssues) return g.chain.state !== "ok" && !g.no_backup;
-      return true;
-    });
-    const cnt = (st) => data.guests.filter((g) => g.chain.state === st && !g.no_backup).length;
-    const skipped = data.guests.filter((g) => g.no_backup).length;
-    const summary = data.guests.length ? `<div class="chain-summary"><span><span class="chain-dot green"></span> ${cnt("ok")} vollständig</span><span><span class="chain-dot amber"></span> ${cnt("warn")} bald fällig</span><span><span class="chain-dot rose"></span> ${cnt("bad")} mit Lücke</span>${skipped ? `<span><span class="chain-dot"></span> ${skipped} bewusst nicht gesichert</span>` : ""}
-      <span class="muted small">Kette: Sicherung → Kopie außer Haus (zweiter Server oder Cloud) → USB-Platte → Restore-Test. Grau = für diesen Gast nicht vorgesehen.</span></div>` : "";
-    const withRto = data.guests.filter((g) => g.rto);
-    const over = withRto.filter((g) => g.rto.over).length, assumed = withRto.filter((g) => g.rto.basis === "assumed").length;
-    const rtoSummary = withRto.length ? `<div class="chain-summary"><span>Alles wiederherstellen: <b>ca. ${rtoText(withRto.reduce((a, g) => a + rtoTotal(g.rto), 0))}</b> nacheinander</span>
-      ${over ? `<span class="warnc"><span class="chain-dot amber"></span>${over} über der Ziel-Zeit</span>` : withRto.some((g) => g.rto.target) ? `<span><span class="chain-dot green"></span> alle in der Ziel-Zeit</span>` : ""}
-      <span class="muted small">${assumed ? `${assumed} ${assumed === 1 ? "Gast" : "Gäste"} ohne Messwert, angenommen 100 MB/s – ein Restore-Test misst die echte Zeit.` : "Aus den Restore-Tests und der Datenmenge je Gast."}</span>
-      ${can("admin") ? `<button class="btn gray sm" type="button" data-rto-default>${icon("clock")} Ziel-Zeit${rtoSet.default ? ": " + minText(rtoSet.default) : ""}</button>` : ""}</div>` : "";
+    const all = data.guests, backed = all.filter((g) => !g.no_backup);
+    const count = (k) => all.filter(VIEWS.find((v) => v[0] === k)[2]).length;
     // a filter shows just its guests: the unusual backups stay out of the way then
-    qs("[data-list]", el).innerHTML = (onlyIssues || onlyNoJob ? "" : anomalyPanel()) + (data.errors || []).map((e) => {
+    qs("[data-top]", el).innerHTML = (view === "all" ? anomalyPanel() : "") + (data.errors || []).map((e) => {
       const c = state.clusters.find((x) => e.startsWith(x.name + ": "));
       return c && e.includes("fehlen Rechte") ? `<div style="margin:12px">${permCallout(c, (e.match(/\(([^)]*)\)/) || ["", ""])[1].split(", ").filter(Boolean))}</div>` : callout("red", "Nicht alles erreichbar", esc(e));
-    }).join("") + summary + rtoSummary + (list.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Gast</th><th>Sicherung</th><th>Außer Haus</th><th>USB-Platte</th><th>Restore-Test</th><th>Tempo</th><th></th></tr></thead><tbody>
-      ${list.map((g) => { const where = [...g.backups, ...g.seen].map((b) => `${b.server_name} / ${b.store}: ${b.count} ${b.count === 1 ? "Stand" : "Stände"}${b.seen ? " (Platte zuletzt gelesen " + fmtAgo(b.seen) + ")" : ""}`).join("\n"); return `<tr>
-        <td data-l="Gast"><div class="t-main"><span class="tag mono">${guestKind(g.type)}</span> ${g.vmid} ${esc(g.name)}</div><div class="t-sub">${g.status === "running" ? '<span class="dot green"></span> läuft' : '<span class="dot"></span> ' + esc(g.status)} · ${esc(g.node)}${state.clusters.length > 1 ? " · " + esc(g.cluster_name) : ""}</div></td>
-        <td data-l="Sicherung"${where ? ` title="${esc(where)}"` : ""}>${chainCell(g.chain.backup, "Sicherung")}${noBackupCell(g)}</td>
-        <td data-l="Außer Haus">${chainCell(g.chain.copy, "Kopie außer Haus (zweiter Server oder Cloud)")}</td>
-        <td data-l="USB-Platte">${chainCell(g.chain.usb, "USB-Platte")}</td>
-        <td data-l="Restore-Test">${chainCell(g.chain.test, "Restore-Test")}${rtoCell(g)}</td>
-        <td data-l="Tempo">${speedCell(g.speed)}</td>
-        <td class="act"><div class="row-actions"><button class="btn sm" type="button" data-backup="${g.cluster}|${g.vmid}">${icon("download")} Jetzt sichern</button>
-          <button class="btn gray sm" type="button" data-restore="${g.cluster}|${g.vmid}" ${g.backups.length ? "" : "disabled"}>${icon("restore")} Wiederherstellen</button></div></td></tr>`; }).join("")}
-      </tbody></table></div></div>` : empty(data.guests.length ? "Nichts gefunden" : "Keine VMs oder Container", data.guests.length ? "" : "Zuerst unter „Proxmox VE“ eine Verbindung eintragen.", "", "archive"));
+    }).join("");
+    qs("[data-views]", el).innerHTML = VIEWS.filter(([k]) => ["all", "ok", "issues"].includes(k) || k === view || count(k)).map(([k, l]) => {
+      const n = count(k), tone = k === "ok" ? "green" : k === "issues" && n ? (backed.some((g) => g.chain.state === "bad") ? "rose" : "amber") : "";
+      return `<button type="button" data-view="${k}" aria-pressed="${k === view}">${tone ? `<span class="chain-dot ${tone}" aria-hidden="true"></span>` : ""}${l} <b>${n}</b></button>`;
+    }).join("");
+    qsa("[data-view]", el).forEach((b) => b.onclick = () => { view = b.dataset.view; draw(); qs(`[data-view="${view}"]`, el).focus(); });
+
+    const cols = LINKS.filter(([k]) => backed.some((g) => g.chain[k].state !== "none")), unused = LINKS.filter((x) => !cols.includes(x));
+    const withRto = backed.filter((g) => g.rto), over = withRto.filter((g) => g.rto.over).length, assumed = withRto.filter((g) => g.rto.basis === "assumed").length;
+    const speed = backed.some((g) => g.speed && g.speed.points.length);
+    qs("[data-info]", el).innerHTML = [
+      withRto.length ? `Alles nacheinander wiederherstellen: <b>ca. ${rtoText(withRto.reduce((a, g) => a + rtoTotal(g.rto), 0))}</b>${over ? ` · <span class="warnc">${over} über der Ziel-Zeit</span>` : withRto.some((g) => g.rto.target) ? " · alle in der Ziel-Zeit" : ""}${assumed ? ` · ${assumed} ohne Messwert, angenommen 100 MB/s` : ""}` : "",
+      backed.length && unused.length ? `Noch nicht eingerichtet: ${unused.map(([, , l, href]) => `<a href="${href}" data-go>${l}</a>`).join(", ")}` : "",
+    ].filter(Boolean).map((x) => `<span>${x}</span>`).join("");
+
+    const list = all.filter(VIEWS.find((v) => v[0] === view)[2]).filter((g) => !filter || `${g.vmid} ${g.name} ${g.node} ${g.cluster_name}`.toLowerCase().includes(filter))
+      .sort((a, b) => rank(a) - rank(b) || a.vmid - b.vmid);
+    const span = 1 + cols.length + (withRto.length ? 1 : 0) + (speed ? 1 : 0);
+    const row = (g) => {
+      const where = [...g.backups, ...g.seen].map((b) => `${b.server_name} / ${b.store}: ${b.count} ${b.count === 1 ? "Stand" : "Stände"}${b.seen ? " (Platte zuletzt gelesen " + fmtAgo(b.seen) + ")" : ""}`).join("\n");
+      const key = `${g.cluster}|${g.vmid}`, on = g.status === "running", place = [g.node, state.clusters.length > 1 && g.cluster_name !== g.node ? g.cluster_name : ""].filter(Boolean).map(esc).join(" · ");
+      return `<tr><td class="g-name"><div class="t-main" title="${esc(g.name)}"><span class="dot ${on ? "green" : ""}" title="${on ? "läuft" : "ausgeschaltet"}"></span> ${esc(g.name || String(g.vmid))}</div><div class="t-sub">${guestKind(g.type)} ${g.vmid} · ${place}${on ? "" : g.status === "stopped" ? " · aus" : " · " + esc(g.status)}</div></td>
+        ${g.no_backup && g.chain.backup.state === "none" ? `<td class="g-skip" colspan="${span}">${noBackupText(g)}</td>`
+          : `<td data-l="Sicherung"${where ? ` title="${esc(where)}"` : ""}>${chainCell(g.chain.backup, "Sicherung")}${!g.no_backup && !g.in_job && can("admin") ? `<div class="t-sub"><button class="link-btn" type="button" data-nobackup="${key}">Nicht sichern …</button></div>` : ""}${g.no_backup ? `<div class="t-sub g-note">${noBackupText(g, true)}</div>` : ""}</td>
+        ${cols.map(([k, l, tip]) => `<td data-l="${l}">${chainCell(g.chain[k], tip)}</td>`).join("")}
+        ${withRto.length ? `<td data-l="Restore-Dauer">${rtoCell(g)}</td>` : ""}${speed ? `<td data-l="Tempo">${speedCell(g.speed)}</td>` : ""}`}
+        <td class="act"><div class="g-act"><button class="btn gray sm" type="button" data-backup="${key}" title="Jetzt sichern" aria-label="${esc(g.name)} jetzt sichern">${icon("download")}<span>Sichern</span></button><button class="btn gray sm" type="button" data-restore="${key}" ${g.backups.length ? `title="Wiederherstellen"` : `disabled title="Noch keine Sicherung"`} aria-label="${esc(g.name)} wiederherstellen">${icon("restore")}<span>Wiederherstellen</span></button></div></td></tr>`;
+    };
+    qs("[data-rows]", el).innerHTML = list.length ? `<div class="table-wrap"><table class="resp guest-table"><thead><tr><th>Gast</th><th>Sicherung</th>${cols.map(([, l, tip]) => `<th title="${esc(tip)}">${l}</th>`).join("")}${withRto.length ? `<th title="So lange dauert es, den Gast zurückzuspielen">Restore-Dauer</th>` : ""}${speed ? `<th title="Lesetempo der letzten Sicherung">Tempo</th>` : ""}<th></th></tr></thead><tbody>${list.map(row).join("")}</tbody></table></div>`
+      : `<div class="flush-pad">${empty(!all.length ? "Keine VMs oder Container" : view === "issues" && !filter ? "Alles in Ordnung" : "Nichts gefunden", !all.length ? "Zuerst unter „Proxmox VE“ eine Verbindung eintragen." : view === "issues" && !filter ? "Kein Gast hat eine Lücke oder ist bald fällig." : "", "", "archive")}</div>`;
+    fitGuests(el);
     bindCopy(el);
     const find = (v) => { const [c, id] = v.split("|"); return data.guests.find((g) => g.cluster === c && String(g.vmid) === id); };
     qsa("[data-backup]", el).forEach((b) => b.onclick = () => backupNow(find(b.dataset.backup)));
@@ -3744,15 +3770,17 @@ PAGES["/sicherungen"] = async (el, token) => {
       run(b, async () => { await PUT(`/api/guests/nobackup/${enc(g.cluster)}/${g.vmid}`, { on: false }); toast(`${g.vmid} ${g.name} wird wieder gemeldet.`); await load(); });
     });
     const def = qs("[data-rto-default]", el);
-    if (def) def.onclick = rtoDefaultDialog;
+    if (def) { def.hidden = !withRto.length; qs("span", def).textContent = `Ziel-Zeit${rtoSet.default ? ": " + minText(rtoSet.default) : ""}`; def.onclick = rtoDefaultDialog; }
     qsa("[data-ack]", el).forEach((b) => b.onclick = () => ackAnomaly(b, anomalies, b.dataset.ack, load));
   };
-  el.innerHTML = pageHead("VMs & Container", "Alle Gäste der verbundenen Proxmox-VE-Systeme mit ihren Sicherungen auf den Backup-Servern.",
-    `<input type="search" data-q placeholder="Suchen: Name, ID, Knoten …" style="width:240px"><label class="check"><input type="checkbox" data-issues ${onlyIssues ? "checked" : ""}><span>nur Lücken</span></label><label class="check"><input type="checkbox" data-nojob ${onlyNoJob ? "checked" : ""}><span>nur ohne Job</span></label><button class="btn gray" type="button" data-proof>${icon("shield")} Nachweis</button>`) + `<div data-list><div class="panel flex"><span class="spinner"></span> Lade …</div></div>`;
+  el.innerHTML = pageHead("VMs & Container", "Für jeden Gast: letzte Sicherung, Kopien, Restore-Test und wie lange das Zurückspielen dauert.",
+    `${can("admin") ? `<button class="btn gray" type="button" data-rto-default hidden>${icon("clock")} <span>Ziel-Zeit</span></button>` : ""}<button class="btn gray" type="button" data-proof>${icon("shield")} Nachweis</button>`) +
+    `<div data-top></div><div class="panel flush guest-panel"><div class="guest-head"><div class="views" role="group" aria-label="Ansicht" data-views></div><input type="search" data-q placeholder="Suchen: Name, ID, Knoten …" aria-label="Gäste suchen"></div>
+      <div class="guest-info" data-info></div><div data-rows><div class="flush-pad flex"><span class="spinner"></span> Lade …</div></div></div>`;
+  let width = 0;
+  new ResizeObserver(([x]) => { if (x.contentRect.width !== width) { width = x.contentRect.width; fitGuests(el); } }).observe(qs(".guest-panel", el));
   qs("[data-proof]", el).onclick = () => proofDialog();
   qs("[data-q]", el).oninput = (e) => { filter = e.target.value.trim().toLowerCase(); draw(); };
-  qs("[data-issues]", el).onchange = (e) => { onlyIssues = e.target.checked; draw(); };
-  qs("[data-nojob]", el).onchange = (e) => { onlyNoJob = e.target.checked; draw(); };
   const load = async () => {
     const [g, an, rt] = await Promise.all([GET("/api/guests"), GET("/api/anomalies").catch(() => ({ anomalies: [] })), GET("/api/rto").catch(() => rtoSet)]);
     data = g;
@@ -3793,25 +3821,24 @@ PAGES["/wiederherstellen"] = async (el, token) => {
   el.innerHTML = pageHead("Wiederherstellen", "Lade …");
   if (srcKey) {
     const [server, store] = srcKey.split("|");
-    const sources = (await GET("/api/restore/sources")).sources;
-    const src = sources.find((x) => x.server === server && x.store === store);
+    const srcs = await GET("/api/restore/sources");
+    const src = (srcs.sources || []).find((x) => x.server === server && x.store === store);
     if (token !== pageToken) return;
-    if (!src) { el.innerHTML = pageHead("Wiederherstellen", "", "", ["/wiederherstellen", "Quelle wählen"]) + callout("red", "Quelle nicht gefunden", esc(store)); return; }
-    if (q.get("vmid") && src.mounted) {
+    if (src && q.get("vmid") && src.mounted) {
       const list = (await GET(`/api/restore/source?pbs=${enc(server)}&store=${enc(store)}`)).guests;
+      if (token !== pageToken) return;
       const sg = list.find((x) => String(x.vmid) === q.get("vmid") && (!q.get("type") || x.type === q.get("type")) && (x.ns || "") === (q.get("ns") || ""));
-      if (sg && token === pageToken) {
-        return restoreGuest(el, token, { ...sg, backups: [{ server, server_name: src.server_name, store, ns: sg.ns || "", count: sg.count, last: sg.last_backup }] }, src);
-      }
+      if (sg) return restoreGuest(el, token, { ...sg, backups: [{ server, server_name: src.server_name, store, ns: sg.ns || "", count: sg.count, last: sg.last_backup }] }, src);
     }
-    return restoreSourceList(el, token, src);
+    return restoreStart(el, token, srcs, src, src ? "" : store);
   }
-  const [data, srcs] = await Promise.all([GET("/api/guests"), GET("/api/restore/sources")]);
-  if (token !== pageToken) return;
-  const guests = data.guests.filter((g) => g.backups.length);
-  const g = guests.find((x) => x.cluster === q.get("cluster") && String(x.vmid) === q.get("vmid"));
-  if (g) return restoreGuest(el, token, g);
-  restoreStart(el, data, guests, srcs);
+  if (q.get("vmid")) {
+    const g = (await GET("/api/guests")).guests.find((x) => x.backups.length && x.cluster === q.get("cluster") && String(x.vmid) === q.get("vmid"));
+    if (token !== pageToken) return;
+    if (g) return restoreGuest(el, token, g);
+  }
+  const srcs = await GET("/api/restore/sources");
+  if (token === pageToken) restoreStart(el, token, srcs, null);
 };
 
 const SRC_ICON = { datastore: "database", share: "folder", usb: "disk" };
@@ -3841,39 +3868,98 @@ async function mountSource(btn, x, done) {
   done();
 }
 
-// Step 1: where from? All backups, or one datastore / NAS share / USB disk.
-function restoreStart(el, data, guests, srcs) {
+// Steps 1 and 2 on one page: a click on a source (all backups, one datastore / NAS share / USB
+// disk) shows its servers below. sel is the source chosen at first, null for all backups.
+function restoreStart(el, token, srcs, sel, lost = "") {
   const sources = srcs.sources || [];
+  const card = (i, off, ic, name, sub, rest) => `<div class="src-card ${off ? "off" : ""}" data-src="${i}">
+          <div class="flex" style="flex-wrap:nowrap">${icon(ic)}<div class="grow"><button class="src-pick" type="button" aria-pressed="false">${esc(name)}</button><div class="t-sub">${sub}</div></div><span class="src-on">${icon("check")}</span></div>${rest}</div>`;
   el.innerHTML = pageHead("Wiederherstellen", can("operator") ? "Einzelne Dateien und Ordner aus einer Sicherung holen oder eine ganze VM bzw. einen Container zurückspielen." : "Einzelne Dateien und Ordner aus einer Sicherung herunterladen: Quelle, Server und Stand wählen, dann die Dateien.",
     `<button class="btn gray" type="button" data-proof>${icon("shield")} Sicherungsnachweis</button>`) +
-    (data.errors || []).concat(srcs.errors || []).map((e) => callout("red", "Nicht alles erreichbar", esc(e))).join("") +
-    `<div class="panel"><div class="panel-head"><div class="panel-title">1. Quelle wählen</div></div>
+    (lost ? callout("red", "Quelle nicht gefunden", esc(lost)) : "") +
+    (srcs.errors || []).map((e) => callout("red", "Nicht alles erreichbar", esc(e))).join("") + `<div data-errs></div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">1. Quelle wählen</div></div>
       <div class="src-cards">
-        <div class="src-card on"><div class="flex" style="flex-wrap:nowrap">${icon("archive")}<div class="grow"><b>Alle Sicherungen</b><div class="t-sub">alle eingehängten Datastores</div></div></div>${pill("Ausgewählt", "blue")}</div>
-        ${sources.map((x, i) => `<div class="src-card ${x.kind === "usb" && !x.present ? "off" : ""}">
-          <div class="flex" style="flex-wrap:nowrap">${icon(SRC_ICON[x.kind])}<div class="grow"><b>${esc(x.label)}</b><div class="t-sub">${SRC_KIND[x.kind]} · ${esc(x.server_name)}${x.label !== x.store ? " · " + esc(x.store) : ""}</div></div></div>
-          <div class="flex">${srcState(x)}</div>
+        ${card(-1, false, "archive", "Alle Sicherungen", "alle eingehängten Datastores", "")}
+        ${sources.map((x, i) => card(i, x.kind === "usb" && !x.present, SRC_ICON[x.kind], x.label, `${SRC_KIND[x.kind]} · ${esc(x.server_name)}${x.label !== x.store ? " · " + esc(x.store) : ""}`,
+          `<div class="flex">${srcState(x)}</div>
           ${x.total ? usageBar(x.used, x.total) : ""}
-          <div class="flex">${x.mounted ? `<a class="btn sm" href="${srcHref(x)}" data-go>Sicherungen ansehen</a>` : x.kind === "usb" && x.present ? `<button class="btn sm" type="button" data-mount="${i}">${icon("download")} Einhängen</button>` : x.kind === "usb" ? `<span class="small muted">Platte anstecken, dann neu laden</span>` : `<span class="small bad">${esc(x.error || "")}</span>`}</div>
-        </div>`).join("")}
-      </div></div><div data-list></div>`;
-  qsa("[data-mount]", el).forEach((b) => b.onclick = () => { const x = sources[+b.dataset.mount]; mountSource(b, x, () => go(srcHref(x))); });
-  const pb = qs("[data-proof]", el);
-  if (pb) pb.onclick = () => proofDialog();
-  const list = qs("[data-list]", el);
-  list.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">2. Server wählen</div><input type="search" data-q placeholder="Suchen: Name, ID …" style="width:240px"></div><div data-rows></div></div>`;
-  const draw = (f) => {
-    const rows = guests.filter((x) => !f || `${x.vmid} ${x.name} ${x.node} ${x.cluster_name}`.toLowerCase().includes(f));
-    qs("[data-rows]", list).innerHTML = rows.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Server</th><th>System</th><th>Letzte Sicherung</th><th>Gesichert auf</th><th></th></tr></thead><tbody>
-      ${rows.map((x) => `<tr><td data-l="Server"><div class="t-main"><span class="tag mono">${guestKind(x.type)}</span> ${x.vmid} ${esc(x.name)}</div><div class="t-sub">${x.status === "running" ? '<span class="dot green"></span> läuft' : esc(x.status)}</div></td>
-        <td data-l="System" class="small">${esc(x.cluster_name)}<div class="t-sub">${esc(x.node)}</div></td>
-        <td data-l="Letzte Sicherung">${fmtTime(x.last_backup, true)}<div class="t-sub">${fmtAgo(x.last_backup)}</div></td>
-        <td data-l="Gesichert auf" class="small">${x.backups.map((b) => esc(b.store)).join(", ")}</td>
-        <td class="act"><a class="btn sm" href="/wiederherstellen?cluster=${enc(x.cluster)}&vmid=${x.vmid}" data-go>${icon("restore")} Auswählen</a></td></tr>`).join("")}
-      </tbody></table></div>` : `<div class="flush-pad">${empty("Keine Sicherungen gefunden", guests.length ? "Nichts passt zur Suche." : "Sobald eine VM oder ein Container gesichert wurde, erscheint er hier.", "", "archive")}</div>`;
+          ${!x.mounted && x.kind === "usb" && x.present ? `<div class="flex"><button class="btn sm" type="button" data-mount="${i}">${icon("download")} Einhängen</button></div>` : ""}`)).join("")}
+      </div></div>
+    <div class="panel flush src-list" data-list><div class="panel-head"><div><div class="panel-title">2. Server wählen</div><div class="muted small" data-from></div></div>
+      <div class="flex"><span data-act></span><input type="search" data-q placeholder="Suchen: Name, ID …" aria-label="Server suchen" style="width:240px"></div></div><div data-rows></div></div>`;
+  const list = qs("[data-list]", el), rowsBox = qs("[data-rows]", list), search = qs("[data-q]", list), act = qs("[data-act]", list);
+  const mount = (b, x) => mountSource(b, x, () => go(srcHref(x)));
+  qsa("[data-mount]", el).forEach((b) => b.onclick = () => mount(b, sources[+b.dataset.mount]));
+  qs("[data-proof]", el).onclick = () => proofDialog();
+
+  let guests = [];
+  const serverCell = (x, sub) => `<td data-l="Server"><div class="t-main"><span class="tag mono">${guestKind(x.type)}</span> ${x.vmid} ${esc(x.name || "")}</div><div class="t-sub">${sub}</div></td>`;
+  const state = (x) => x.status === "running" ? '<span class="dot green"></span> läuft' : esc(x.status || "");
+  const draw = () => {
+    const f = search.value.trim().toLowerCase(), x = sel;
+    const rows = guests.filter((g) => !f || `${g.vmid} ${g.name} ${g.node} ${g.cluster_name} ${g.ns || ""}`.toLowerCase().includes(f));
+    rowsBox.innerHTML = rows.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Server</th><th>System</th><th>Letzte Sicherung${x ? " hier" : ""}</th><th>${x ? "Stände" : "Gesichert auf"}</th><th></th></tr></thead><tbody>
+      ${rows.map((g) => `<tr>${serverCell(g, (x && !g.exists ? "" : state(g)) + (g.ns ? `${x && !g.exists ? "" : " · "}Namespace ${esc(g.ns)}` : ""))}
+        <td data-l="System" class="small">${x && !g.exists ? '<span class="muted">in keinem verbundenen Proxmox VE</span>' : `${esc(g.cluster_name)}<div class="t-sub">${esc(g.node)}</div>`}</td>
+        <td data-l="Letzte Sicherung">${fmtTime(g.last_backup, true)}<div class="t-sub">${fmtAgo(g.last_backup)}</div></td>
+        ${x ? `<td data-l="Stände" class="small">${g.count}</td>` : `<td data-l="Gesichert auf" class="small">${g.backups.map((b) => esc(b.store)).join(", ")}</td>`}
+        <td class="act"><a class="btn sm" href="${x ? `${srcHref(x)}&vmid=${g.vmid}&type=${g.type}${g.ns ? "&ns=" + enc(g.ns) : ""}` : `/wiederherstellen?cluster=${enc(g.cluster)}&vmid=${g.vmid}`}" data-go>${icon("restore")} Auswählen</a></td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="flush-pad">${empty(guests.length ? "Nichts gefunden" : x ? "Auf dieser Quelle liegen keine Sicherungen" : "Keine Sicherungen gefunden", guests.length ? "Nichts passt zur Suche." : x ? "" : "Sobald eine VM oder ein Container gesichert wurde, erscheint er hier.", "", "archive")}</div>`;
   };
-  qs("[data-q]", list).oninput = (e) => draw(e.target.value.trim().toLowerCase());
-  draw("");
+  search.oninput = draw;
+
+  // select shows the servers of a source. Lists already read are kept until the page is left.
+  const read = new Map();
+  let turn = 0;
+  const select = async (x) => {
+    const n = ++turn;
+    sel = x;
+    guests = [];
+    const i = x ? sources.indexOf(x) : -1;
+    qsa("[data-src]", el).forEach((c) => { const on = +c.dataset.src === i; c.classList.toggle("on", on); qs(".src-pick", c).setAttribute("aria-pressed", on); });
+    qs("[data-from]", list).textContent = x ? `Sicherungen auf „${x.label}“` : "Alle Sicherungen";
+    history.replaceState({}, "", x ? srcHref(x) : "/wiederherstellen");
+    act.innerHTML = x && x.kind === "usb" && x.mounted && can("operator") ? `<button class="btn gray" type="button" data-eject>${icon("eject")} Platte aushängen</button>` : "";
+    const ej = qs("[data-eject]", act);
+    if (ej) ej.onclick = () => run(ej, async () => { await POST(`/api/pbs/${x.server}/datastores/${enc(x.store)}/unmount`); await new Promise((r) => setTimeout(r, 2500)); go("/wiederherstellen"); }, `„${x.label}“ wird ausgehängt und kann danach abgezogen werden.`);
+    const usable = !x || x.mounted;
+    search.hidden = !usable;
+    if (!usable) {
+      const plugged = x.kind === "usb" && x.present;
+      rowsBox.innerHTML = `<div class="src-note">${plugged
+        ? callout("yellow", "Die Platte steckt, ist aber nicht eingehängt", "Zum Wiederherstellen muss sie eingehängt sein.", `<button class="btn sm" type="button" data-mount2>${icon("download")} Einhängen</button>`)
+        : callout("yellow", x.kind === "usb" ? "Die Platte ist nicht angesteckt" : "Die Quelle ist nicht verfügbar", x.kind === "usb" ? "Bitte die USB-Platte anstecken und die Seite neu laden." : esc(x.error || ""), `<button class="btn gray sm" type="button" data-reload>${icon("refresh")} Neu laden</button>`)}</div>`;
+      const m = qs("[data-mount2]", rowsBox), rl = qs("[data-reload]", rowsBox);
+      if (m) m.onclick = () => mount(m, x);
+      if (rl) rl.onclick = render;
+      return;
+    }
+    if (!read.has(i)) {
+      rowsBox.innerHTML = `<div class="flush-pad flex"><span class="spinner"></span> Lade …</div>`;
+      try {
+        if (x) read.set(i, (await GET(`/api/restore/source?pbs=${enc(x.server)}&store=${enc(x.store)}`)).guests);
+        else {
+          const data = await GET("/api/guests");
+          if (token !== pageToken) return;
+          read.set(i, data.guests.filter((g) => g.backups.length));
+          qs("[data-errs]", el).innerHTML = (data.errors || []).map((e) => callout("red", "Nicht alles erreichbar", esc(e))).join("");
+        }
+      } catch (e) {
+        if (token === pageToken && n === turn) rowsBox.innerHTML = `<div class="src-note">${callout("red", "Inhalt nicht lesbar", esc(e.message))}</div>`;
+        return;
+      }
+    }
+    if (token !== pageToken || n !== turn) return; // another source was clicked meanwhile
+    guests = read.get(i);
+    draw();
+  };
+  qsa("[data-src]", el).forEach((c) => qs(".src-pick", c).onclick = () => {
+    select(sources[+c.dataset.src] || null);
+    // Cards stacked on a phone: bring the list into view, the click would seem to do nothing.
+    if (list.getBoundingClientRect().top > innerHeight * 0.75) list.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  });
+  select(sel);
   if (can("admin")) restoreOthers(el.appendChild(document.createElement("div")));
 }
 
@@ -3907,36 +3993,6 @@ async function restoreOthers(box) {
     <div class="table-wrap"><table class="resp"><thead><tr><th>Sicherung</th><th>Letzte Sicherung</th><th>Stände</th><th>Gesichert auf</th><th></th></tr></thead><tbody>${rows.join("")}</tbody></table></div>
     ${hosts.length ? "" : `<p class="hint" style="padding:0 16px 12px">Noch keine Host-Sicherung – einrichten unter <a href="/hosts" data-go>Hosts</a>.</p>`}</div>`;
   qs("[data-cfgrestore]", box).onclick = () => restoreConfigDialog();
-}
-
-// Step 2 for one source: the servers backed up on it.
-async function restoreSourceList(el, token, x) {
-  const head = pageHead(`Sicherungen auf „${esc(x.label)}“`, `${SRC_KIND[x.kind]} · ${esc(x.server_name)} · Datastore ${esc(x.store)}`,
-    x.kind === "usb" && x.mounted ? `<button class="btn gray" type="button" data-eject>${icon("eject")} Platte aushängen</button>` : "", ["/wiederherstellen", "Andere Quelle wählen"]);
-  if (!x.mounted) {
-    el.innerHTML = head + (x.kind === "usb" && x.present
-      ? callout("yellow", "Die Platte steckt, ist aber nicht eingehängt", "Zum Wiederherstellen muss sie eingehängt sein.", `<button class="btn sm" type="button" data-mount>${icon("download")} Einhängen</button>`)
-      : callout("yellow", x.kind === "usb" ? "Die Platte ist nicht angesteckt" : "Die Quelle ist nicht verfügbar", x.kind === "usb" ? "Bitte die USB-Platte anstecken und die Seite neu laden." : esc(x.error || ""), `<button class="btn gray sm" type="button" data-reload>${icon("refresh")} Neu laden</button>`));
-    const m = qs("[data-mount]", el);
-    if (m) m.onclick = () => mountSource(m, x, render);
-    const rl = qs("[data-reload]", el);
-    if (rl) rl.onclick = render;
-    return;
-  }
-  el.innerHTML = head + `<div data-list><div class="panel flex"><span class="spinner"></span> Lade …</div></div>`;
-  const ej = qs("[data-eject]", el);
-  if (ej) ej.onclick = () => run(ej, async () => { await POST(`/api/pbs/${x.server}/datastores/${enc(x.store)}/unmount`); await new Promise((r) => setTimeout(r, 2500)); go("/wiederherstellen"); }, `„${x.label}“ wird ausgehängt und kann danach abgezogen werden.`);
-  let list;
-  try { list = (await GET(`/api/restore/source?pbs=${enc(x.server)}&store=${enc(x.store)}`)).guests; }
-  catch (e) { qs("[data-list]", el).innerHTML = callout("red", "Inhalt nicht lesbar", esc(e.message)); return; }
-  if (token !== pageToken) return;
-  qs("[data-list]", el).innerHTML = list.length ? `<div class="panel flush"><div class="panel-head"><div class="panel-title">Server wählen</div></div><div class="table-wrap"><table class="resp"><thead><tr><th>Server</th><th>Neueste Sicherung hier</th><th>Stände</th><th>In Proxmox</th><th></th></tr></thead><tbody>
-    ${list.map((g) => `<tr><td data-l="Server"><div class="t-main"><span class="tag mono">${guestKind(g.type)}</span> ${g.vmid} ${esc(g.name || "")}</div>${g.ns ? `<div class="t-sub">Namespace ${esc(g.ns)}</div>` : ""}</td>
-      <td data-l="Neueste Sicherung">${fmtTime(g.last_backup, true)}<div class="t-sub">${fmtAgo(g.last_backup)}</div></td>
-      <td data-l="Stände" class="small">${g.count}</td>
-      <td data-l="In Proxmox" class="small">${g.exists ? `${esc(g.cluster_name)} · ${esc(g.node)}` : '<span class="muted">in keinem verbundenen Proxmox VE</span>'}</td>
-      <td class="act"><a class="btn sm" href="${srcHref(x)}&vmid=${g.vmid}&type=${g.type}${g.ns ? "&ns=" + enc(g.ns) : ""}" data-go>${icon("restore")} Auswählen</a></td></tr>`).join("")}
-    </tbody></table></div></div>` : empty("Auf dieser Quelle liegen keine Sicherungen", "", "", "archive");
 }
 
 // deleteGuestDialog deletes all backups of a guest: it shows where they lie (all Backup Servers
@@ -5249,14 +5305,15 @@ PAGES["/zeitplan"] = async (el, token) => {
       const d = new Date(s * 1000);
       return `an diesem Tag nicht – nächster Lauf ${DAY_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}.${d.getMonth() + 1}. ${hmOf(s)}`;
     };
-    // working hours of the chosen day as a band behind the bars
+    // working hours of the chosen day as bands behind the bars; a night shift that started the
+    // day before reaches into it
     const work = data.work || {};
-    const workday = work.enabled && (work.weekdays || []).includes((new Date(from * 1000).getDay() + 6) % 7 + 1);
     const hm = (x) => { const [h, m] = String(x || "0:0").split(":").map(Number); return h * 60 + m; };
-    const wFrom = from + hm(work.from) * 60, wTo = from + hm(work.to) * 60;
+    const shifts = !work.enabled ? [] : [dayStart(day - 1), from].filter((d) => (work.weekdays || []).includes((new Date(d * 1000).getDay() + 6) % 7 + 1))
+      .map((d) => ({ s: d + hm(work.from) * 60, e: d + (hm(work.to) + (hm(work.to) < hm(work.from) ? 1440 : 0)) * 60 })).filter((w) => w.e > from && w.s < to);
     const grid = hours.map((h) => `<span class="tl-hour" style="left:${h / 24 * 100}%"></span>`).join("") +
-      (workday ? `<span class="tl-work" style="left:${pos(wFrom)}%;width:${pos(wTo) - pos(wFrom)}%" title="Arbeitszeit ${esc(work.from)}–${esc(work.to)}"></span>` : "");
-    const atWork = workday ? bars.filter((b) => b.it.enabled && b.s < wTo && b.e > wFrom) : [];
+      shifts.map((w) => `<span class="tl-work" style="left:${pos(w.s)}%;width:${pos(w.e) - pos(w.s)}%" title="Arbeitszeit ${esc(work.from)}–${esc(work.to)}"></span>`).join("");
+    const atWork = bars.filter((b) => b.it.enabled && shifts.some((w) => b.s < w.e && b.e > w.s));
     const row = (it) => {
       const own = barsOf(it, from, to);
       const dur = it.estimated ? `geschätzt ${fmtSecs(it.duration)}` : `zuletzt ${fmtSecs(it.duration)}${it.typical && it.runs.length >= 3 && Math.abs(it.typical - it.duration) > 60 ? ` · üblich ${fmtSecs(it.typical)}` : ""}`;
@@ -5400,10 +5457,23 @@ function workHoursDialog(work, saved) {
       <div class="flex" style="gap:12px;flex-wrap:wrap;align-items:center"><span class="small">von</span><input type="time" data-from value="${esc(work.from || "07:00")}" style="width:130px" aria-label="Beginn">
         <span class="small">bis</span><input type="time" data-to value="${esc(work.to || "18:00")}" style="width:130px" aria-label="Ende"></div>
       <div class="tl-wd" role="group" aria-label="Arbeitstage">${DAY_SHORT.map((d, i) => `<label class="check"><input type="checkbox" data-wd="${i + 1}" ${days.includes(i + 1) ? "checked" : ""}><span>${d}</span></label>`).join("")}</div>
+      <div class="small muted" data-hint aria-live="polite"></div>
       <div class="small" data-err aria-live="polite"></div>
     </form>
     <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Abbrechen</button><button class="btn" type="button" data-save>Speichern</button></div>`, "wide");
   qs("[data-form]", dlg).addEventListener("submit", (e) => e.preventDefault());
+  // Over midnight is allowed (night shift), but easily the backup window entered by mistake:
+  // say what it means and offer the other way round.
+  const hint = () => {
+    const from = qs("[data-from]", dlg), to = qs("[data-to]", dlg), a = from.value, b = to.value;
+    const first = qsa("[data-wd]", dlg).findIndex((c) => c.checked);
+    qs("[data-err]", dlg).textContent = "";
+    qs("[data-hint]", dlg).innerHTML = !a || !b || b >= a ? "" : `Geht über Mitternacht${first < 0 ? "" : `, zum Beispiel ${DAY_SHORT[first]} ${esc(a)} bis ${DAY_SHORT[(first + 1) % 7]} ${esc(b)}`}. Aufräumen, Speicher freigeben und Prüfen kommen dann tagsüber dran, zwischen ${esc(b)} und ${esc(a)} Uhr. <button class="link-btn" type="button" data-swap>Andersherum gemeint? Zeiten tauschen</button>`;
+    const swap = qs("[data-swap]", dlg);
+    if (swap) swap.onclick = () => { from.value = b; to.value = a; hint(); from.focus(); };
+  };
+  qsa("input", dlg).forEach((i) => i.addEventListener("input", hint));
+  hint();
   qs("[data-save]", dlg).onclick = async () => {
     const btn = qs("[data-save]", dlg);
     btn.disabled = true;
@@ -5964,38 +6034,130 @@ PAGES["/notfallhandbuch"] = async (el, token) => {
 };
 
 // ---------- Aufgaben ----------
-// The filter is part of the address (?filter=fehler), so a link from the overview opens it filtered.
-const TASK_FILTERS = { all: "", running: "laufend", backup: "sicherungen", errors: "fehler" };
+// The server filters, joins the tasks of a run to one line and cuts pages. All filters are part of
+// the address, so links open the page filtered; ?filter= is the old spelling.
+const TASK_KINDS = [["backup", "sicherungen", "Sicherungen", "archive"], ["copy", "kopien", "Kopien", "copy"], ["verify", "pruefungen", "Prüfungen", "shield"], ["cleanup", "aufraeumen", "Aufräumen", "trash"],
+  ["restore", "wiederherstellungen", "Wiederherstellungen", "restore"], ["other", "sonstiges", "Sonstiges", "list"], ["changes", "aenderungen", "Änderungen", "pencil"]];
+const TASK_STATES = [["", "", "Alle"], ["error", "fehler", "Fehler"], ["running", "laufend", "Laufend"]];
+const TASK_DAYS = [[1, "24 Std."], [7, "7 Tage"], [30, "30 Tage"]];
+const TASK_RESULT = { ok: ["OK", "green"], warning: ["Warnung", "amber"], error: ["Fehler", "rose"], running: ["Läuft", "blue"] };
+
 PAGES["/aufgaben"] = async (el, token) => {
-  const want = new URLSearchParams(location.search).get("filter") || "";
-  let kind = Object.keys(TASK_FILTERS).find((k) => TASK_FILTERS[k] === want) || "all";
-  const draw = async (fresh) => {
-    const r = await GET("/api/overview" + (fresh ? "?fresh=1" : ""));
-    if (token !== pageToken) return;
-    let tasks = r.overview.tasks || [];
-    if (kind === "errors") tasks = tasks.filter((t) => t.endtime && t.status !== "OK" && !(t.status || "").startsWith("WARNINGS") && !t.harmless);
-    if (kind === "backup") tasks = tasks.filter((t) => t.type === "vzdump");
-    if (kind === "running") tasks = tasks.filter((t) => !t.endtime);
-    qs("[data-list]", el).innerHTML = tasks.length ? `<div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Start</th><th>Aufgabe</th><th>Server</th><th>Dauer</th><th>Status</th></tr></thead><tbody>
-      ${tasks.map((t) => `<tr style="cursor:pointer" data-task="${esc(t.source)}|${esc(t.upid)}|${esc(taskLabel(t.type) + " " + (t.id || ""))}"><td data-l="Start" class="nowrap mono small">${fmtTime(t.starttime, true)}</td>
-        <td data-l="Aufgabe"><div class="t-main">${esc(taskLabel(t.type))}</div><div class="t-sub mono">${esc(t.id || "")}</div></td>
-        <td data-l="Server" class="small">${esc(t.server)}${t.node ? `<div class="t-sub">${esc(t.node)}</div>` : ""}</td>
-        <td data-l="Dauer" class="small nowrap">${t.endtime ? fmtDur(t.starttime, t.endtime) : "…"}</td>
-        <td data-l="Status">${taskPill(t)}${t.endtime && t.status !== "OK" ? `<div class="t-sub">${esc(t.note || t.status)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div></div>` : empty("Keine Aufgaben", "", "", "list");
-    qsa("[data-task]", el).forEach((row) => row.onclick = () => { const [s, u, l] = row.dataset.task.split("|"); showTask(s, u, l); });
+  const p0 = new URLSearchParams(location.search), old = p0.get("filter") || "";
+  const f = {
+    kind: (TASK_KINDS.find((k) => k[1] === (p0.get("art") || old)) || [""])[0],
+    state: (TASK_STATES.find((k) => k[1] && k[1] === (p0.get("stand") || old)) || [""])[0],
+    days: TASK_DAYS.some(([d]) => d === +p0.get("tage")) ? +p0.get("tage") : 7,
+    source: p0.get("server") || "", q: p0.get("suche") || "", page: Math.max(1, +p0.get("seite") || 1),
   };
-  el.innerHTML = pageHead("Aufgaben", "Die letzten Aufgaben aller Backup-Server sowie Sicherungen und Wiederherstellungen aus Proxmox VE. Klick zeigt das Protokoll.",
-    `<div class="seg" role="group" aria-label="Filter">${[["all", "Alle"], ["running", "Laufend"], ["backup", "Sicherungen"], ["errors", "Fehler"]].map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === kind}">${l}</button>`).join("")}</div>
-     <button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) + `<div data-list><div class="panel flex"><span class="spinner"></span> Lade …</div></div>`;
-  qsa("[data-kind]", el).forEach((b) => b.onclick = () => {
-    kind = b.dataset.kind;
-    qsa("[data-kind]", el).forEach((x) => x.setAttribute("aria-pressed", x === b));
-    history.replaceState({}, "", "/aufgaben" + (TASK_FILTERS[kind] ? "?filter=" + TASK_FILTERS[kind] : ""));
-    draw(false);
-  });
-  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => draw(true));
-  await draw(false);
-  every(15000, token, () => draw(true));
+  if (f.kind === "changes" && !can("admin")) f.kind = "";
+  const open = new Set(); // joined lines the user opened
+  let seq = 0, r = null;
+  const period = () => f.days === 1 ? "in den letzten 24 Stunden" : `in den letzten ${f.days} Tagen`;
+  const address = () => {
+    const q = new URLSearchParams();
+    const set = (k, v) => { if (v) q.set(k, v); };
+    set("art", (TASK_KINDS.find((k) => k[0] === f.kind) || [])[1]); set("stand", (TASK_STATES.find((k) => k[0] === f.state) || [])[1]);
+    set("tage", f.days !== 7 && f.days); set("server", f.source); set("suche", f.q); set("seite", f.page > 1 && f.page);
+    history.replaceState({}, "", "/aufgaben" + (q.toString() ? "?" + q : ""));
+  };
+  const load = async (fresh) => {
+    const my = ++seq;
+    const got = await GET(`/api/tasks?kind=${f.kind}&state=${f.state}&days=${f.days}&source=${enc(f.source)}&q=${enc(f.q)}&page=${f.page}${fresh ? "&fresh=1" : ""}`);
+    if (token !== pageToken || my !== seq) return;
+    r = got;
+    f.page = r.page;
+    draw();
+  };
+  const change = (x) => {
+    Object.assign(f, { page: 1 }, x);
+    address(); controls();
+    qs("[data-list]", el).classList.add("loading");
+    return load().catch((e) => { qs("[data-list]", el).classList.remove("loading"); toastErr(e); });
+  };
+  const controls = () => {
+    qsa("[data-state]", el).forEach((b) => b.setAttribute("aria-pressed", b.dataset.state === f.state));
+    qsa("[data-days]", el).forEach((b) => b.setAttribute("aria-pressed", +b.dataset.days === f.days));
+    // who changed something knows no failed or running ones and no server
+    qsa("[data-notchanges]", el).forEach((x) => { x.hidden = f.kind === "changes"; });
+  };
+  const tile = ([kind, , label, ic]) => {
+    const ch = kind === "changes", k = ch ? r.changes : r.kinds.find((x) => x.kind === kind);
+    if (!k || (kind === "other" && !k.count && f.kind !== kind)) return "";
+    const last = k.last, when = !last ? "" : !ch && last.result === "running" ? "läuft gerade" : fmtAgo(ch ? last.ts : last.endtime || last.starttime);
+    const tone = !last || ch ? "" : TASK_RESULT[last.result][1];
+    const sub = !last ? `keine ${f.days === 1 ? "in 24 Std." : `in ${f.days} Tagen`}` : ch ? `${last.user} · ${k.count} insgesamt` : k.errors ? `${k.errors} Fehler in ${f.days === 1 ? "24 Std." : `${f.days} Tagen`}` : last.result === "warning" ? "mit Warnung" : last.result === "running" ? `${k.running} ${k.running === 1 ? "Aufgabe" : "Aufgaben"}` : "erfolgreich";
+    return `<button type="button" class="tk-tile" data-kind="${kind}" aria-pressed="${f.kind === kind}"${last && ch ? ` title="${esc(last.action)}"` : ""}><span class="tk-name">${icon(ic)} ${label}</span>
+      <span class="tk-when">${tone ? `<span class="chain-dot ${tone}" aria-hidden="true"></span>` : ""}${last ? esc(when) : "–"}</span><span class="tk-sub${k.errors ? " bad" : ""}">${esc(sub)}</span></button>`;
+  };
+  const subject = (t) => [t.guest, t.target].filter(Boolean).map(esc).join(" · ") || (t.type === "vzdump" ? "mehrere Gäste" : esc(t.id || ""));
+  const clock = (a, b) => `${fmtTime(a, true)}${b && b - a >= 60 ? `<div class="t-sub">bis ${fmtTime(b, true).slice(0, 10) === fmtTime(a, true).slice(0, 10) ? hmOf(b) : fmtTime(b, true)}</div>` : ""}`;
+  const taskRow = (t, sub) => `<tr class="tk-row${sub ? " tk-part" : ""}" data-task="${esc(t.source)}|${esc(t.upid)}|${esc(taskLabel(t.type) + " " + (t.guest || t.target || t.id || ""))}"><td data-l="Start" class="nowrap">${clock(t.starttime, t.endtime)}</td>
+      <td data-l="Aufgabe"><button class="tk-open" type="button">${sub ? subject(t) : esc(taskLabel(t.type))}</button>${sub ? "" : `<div class="t-sub">${subject(t)}</div>`}</td>
+      <td data-l="Server">${esc(t.server)}${t.node && t.node !== t.server && t.node !== "localhost" ? `<div class="t-sub">${esc(t.node)}</div>` : ""}</td>
+      <td data-l="Dauer" class="nowrap">${t.endtime ? fmtDur(t.starttime, t.endtime) : "…"}</td>
+      <td data-l="Status">${taskPill(t)}${t.endtime && t.status !== "OK" ? `<div class="t-sub">${esc((t.note || t.status).replace(/^ohne Befund: /, ""))}</div>` : ""}</td></tr>`;
+  const lineRow = (l) => {
+    if (l.count === 1) return taskRow(l.tasks[0]);
+    const key = l.type + l.tasks[l.tasks.length - 1].upid, on = open.has(key), guests = new Set(l.tasks.map((t) => t.guest).filter(Boolean)).size, target = l.tasks[0].target;
+    const nodes = l.tasks[0].source.startsWith("pve:") ? [...new Set(l.tasks.map((t) => t.node))].sort().join(", ") : "";
+    const what = [guests ? `${guests} ${guests === 1 ? "Gast" : "Gäste"}` : "", target, nodes && `auf ${nodes}`].filter(Boolean).map(esc).join(" · ");
+    const fine = l.count - l.errors - l.warns;
+    return `<tr class="tk-row" data-line="${esc(key)}"><td data-l="Start" class="nowrap">${clock(l.start, l.end)}</td>
+      <td data-l="Aufgabe"><button class="tk-open" type="button" aria-expanded="${on}">${esc(taskLabel(l.type))} <span class="tk-count">${l.count} ×</span> ${icon("chevron-down")}</button><div class="t-sub">${what}</div></td>
+      <td data-l="Server">${esc(l.server)}</td><td data-l="Dauer" class="nowrap">${fmtDur(l.start, l.end)}</td>
+      <td data-l="Status">${l.errors ? pill(`${l.errors} Fehler`, "rose") : l.warns ? pill(`${l.warns} ${l.warns === 1 ? "Warnung" : "Warnungen"}`, "amber") : pill("Alle OK", "green")}${l.errors || l.warns ? `<div class="t-sub">${fine} von ${l.count} OK</div>` : ""}</td></tr>` + (on ? l.tasks.map((t) => taskRow(t, true)).join("") : "");
+  };
+  const draw = () => {
+    qs("[data-tiles]", el).innerHTML = TASK_KINDS.map(tile).join("");
+    qsa("[data-kind]", el).forEach((b) => b.onclick = async () => {
+      const kind = b.dataset.kind;
+      await change({ kind: f.kind === kind ? "" : kind, ...(kind === "changes" ? { state: "", source: "" } : {}) });
+      qs(`[data-kind="${kind}"]`, el)?.focus();
+    });
+    const src = qs("[data-source]", el);
+    src.parentElement.hidden = r.sources.length < 2 || f.kind === "changes";
+    src.innerHTML = `<option value="">Alle Server</option>` + r.sources.map((s) => `<option value="${esc(s.id)}" ${s.id === f.source ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+    const changes = f.kind === "changes", kindName = (TASK_KINDS.find((k) => k[0] === f.kind) || [])[2];
+    const narrowed = f.kind || f.state || f.source || f.q;
+    const rows = changes ? (r.entries || []).map((e) => `<tr><td data-l="Zeit" class="nowrap">${fmtTime(e.ts, true)}</td><td data-l="Was"><div class="t-main">${esc(e.action)}</div>${e.target ? `<div class="t-sub">${esc(e.target)}</div>` : ""}</td><td data-l="Konto">${esc(e.user)}</td></tr>`).join("") : r.lines.map(lineRow).join("");
+    qs("[data-list]", el).innerHTML = (r.errors.length ? `<div class="flush-pad">${callout("yellow", "Nicht alles erreichbar", esc(r.errors.join(" · ")))}</div>` : "") +
+      (narrowed ? `<div class="tk-shown">${[kindName || "Alle Aufgaben", f.state && TASK_STATES.find((s) => s[0] === f.state)[2].toLowerCase() === "fehler" ? "nur Fehler" : f.state ? "nur laufende" : "", f.q && `„${f.q}“`].filter(Boolean).map(esc).join(" · ")}: ${r.total} ${period()} <button class="link-btn" type="button" data-reset>Filter zurücksetzen</button>${changes ? ` · <a href="/einstellungen/protokoll" data-go>Ganzes Protokoll mit Anmeldungen</a>` : ""}</div>` : "") +
+      (rows ? `<div class="table-wrap"><table class="resp tk-table"><thead><tr>${changes ? "<th>Zeit</th><th>Was</th><th>Konto</th>" : "<th>Start</th><th>Aufgabe</th><th>Server</th><th>Dauer</th><th>Status</th>"}</tr></thead><tbody>${rows}</tbody></table></div>`
+        : `<div class="flush-pad">${empty(f.state === "error" ? "Keine Fehler" : f.state === "running" ? "Gerade läuft nichts" : changes ? "Keine Änderungen" : "Keine Aufgaben", f.state === "running" ? "" : `Nichts ${period()}.`, "", f.state === "error" ? "check" : "list")}</div>`) +
+      (r.pages > 1 ? `<nav class="tk-pager" aria-label="Seiten"><button class="btn gray sm" type="button" data-go-page="${r.page - 1}" ${r.page <= 1 ? "disabled" : ""}>Neuere</button><span>Seite ${r.page} von ${r.pages}</span><button class="btn gray sm" type="button" data-go-page="${r.page + 1}" ${r.page >= r.pages ? "disabled" : ""}>Ältere</button></nav>` : "");
+    qs("[data-list]", el).classList.remove("loading");
+    qsa("[data-task]", el).forEach((row) => row.onclick = () => { const [s, u, l] = row.dataset.task.split("|"); showTask(s, u, l); });
+    qsa("[data-line]", el).forEach((row) => row.onclick = () => {
+      const k = row.dataset.line;
+      open.has(k) ? open.delete(k) : open.add(k);
+      draw();
+      qs(`[data-line="${CSS.escape(k)}"] button`, el)?.focus({ preventScroll: true });
+    });
+    const reset = qs("[data-reset]", el);
+    if (reset) reset.onclick = () => { qs("[data-q]", el).value = ""; change({ kind: "", state: "", source: "", q: "" }); };
+    qsa("[data-go-page]", el).forEach((b) => b.onclick = async () => {
+      await change({ page: +b.dataset.goPage });
+      qs(".tk-panel", el).scrollIntoView({ block: "start" });
+    });
+  };
+  el.innerHTML = pageHead("Aufgaben", `Was auf den Backup-Servern und in Proxmox VE gelaufen ist${can("admin") ? " und wer hier etwas geändert hat" : ""}. Oben auswählen, was du sehen willst; ein Klick auf eine Zeile zeigt das Protokoll.`,
+    `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
+    `<div class="tk-tiles" role="group" aria-label="Art" data-tiles></div><div class="panel flush tk-panel"><div class="tk-head">
+      <div class="seg" role="group" aria-label="Zustand" data-notchanges>${TASK_STATES.map(([k, , l]) => `<button type="button" data-state="${k}">${l}</button>`).join("")}</div>
+      <div class="seg" role="group" aria-label="Zeitraum">${TASK_DAYS.map(([d, l]) => `<button type="button" data-days="${d}">${l}</button>`).join("")}</div>
+      <span class="spacer"></span><span><select data-source aria-label="Server"></select></span>
+      <input type="search" data-q placeholder="Suchen: Gast, Nummer, Datastore …" aria-label="Aufgaben suchen" value="${esc(f.q)}"></div>
+      <div data-list><div class="flush-pad flex"><span class="spinner"></span> Lade …</div></div></div>`;
+  controls();
+  qsa("[data-state]", el).forEach((b) => b.onclick = () => change({ state: b.dataset.state }));
+  qsa("[data-days]", el).forEach((b) => b.onclick = () => change({ days: +b.dataset.days }));
+  qs("[data-source]", el).onchange = (e) => change({ source: e.target.value });
+  let typing;
+  qs("[data-q]", el).oninput = (e) => { clearTimeout(typing); typing = setTimeout(() => change({ q: e.target.value.trim() }), 300); };
+  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => load(true));
+  await load();
+  every(20000, token, () => load());
 };
 
 // ---------- Ereignisse ----------

@@ -59,10 +59,11 @@ type WorkHours struct {
 	Enabled  bool   `json:"enabled"`
 	Weekdays []int  `json:"weekdays"` // 1 = Monday … 7 = Sunday
 	From     string `json:"from"`     // "07:00"
-	To       string `json:"to"`       // "18:00"
+	To       string `json:"to"`       // "18:00"; before From it is on the next day (night shift)
 }
 
-// minutes is the working time as minutes of the day.
+// minutes is the working time as minutes of the day it starts on; to is past dayMin when it ends
+// on the next day.
 func (w WorkHours) minutes() (from, to int, ok bool) {
 	a, err1 := time.Parse("15:04", w.From)
 	b, err2 := time.Parse("15:04", w.To)
@@ -70,6 +71,9 @@ func (w WorkHours) minutes() (from, to int, ok bool) {
 		return 0, 0, false
 	}
 	from, to = a.Hour()*60+a.Minute(), b.Hour()*60+b.Minute()
+	if to < from {
+		to += dayMin
+	}
 	return from, to, from < to
 }
 
@@ -86,7 +90,12 @@ func (w WorkHours) overlaps(wd, start, dur int) bool {
 	}
 	for m := 0; m < dur && m < 7*dayMin; m++ {
 		t := start + m
-		if d, min := (wd+t/dayMin)%7, t%dayMin; days[d] && min >= from && min < to {
+		d, min := (wd+t/dayMin)%7, t%dayMin
+		if days[d] && min >= from && min < to {
+			return true
+		}
+		// the night shift of the day before
+		if days[(d+6)%7] && min+dayMin < to {
 			return true
 		}
 	}
@@ -111,7 +120,7 @@ func (c *Core) SetWorkHours(w WorkHours) error {
 		}
 	}
 	if _, _, ok := w.minutes(); !ok {
-		return fmt.Errorf("die Arbeitszeit muss vor %s enden, nicht davor beginnen", w.To)
+		return fmt.Errorf("Beginn und Ende der Arbeitszeit sind gleich")
 	}
 	seen := map[int]bool{}
 	days := []int{}

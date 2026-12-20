@@ -89,8 +89,11 @@ func TestTimeline(t *testing.T) {
 	if code, _ := viewer.do("PUT", "/api/zeitplan/arbeitszeit", work, true); code != 403 {
 		t.Fatalf("viewer set working hours: %d", code)
 	}
-	if code, out := admin.do("PUT", "/api/zeitplan/arbeitszeit", map[string]any{"enabled": true, "weekdays": []int{1}, "from": "18:00", "to": "07:00"}, true); code != 422 {
-		t.Fatalf("end before start: %d %v", code, out)
+	if code, out := admin.do("PUT", "/api/zeitplan/arbeitszeit", map[string]any{"enabled": true, "weekdays": []int{1}, "from": "18:00", "to": "18:00"}, true); code != 422 {
+		t.Fatalf("no working time at all: %d %v", code, out)
+	}
+	if code, out := admin.do("PUT", "/api/zeitplan/arbeitszeit", map[string]any{"enabled": true, "weekdays": []int{1}, "from": "21:00", "to": "08:00"}, true); code != 200 {
+		t.Fatalf("night shift: %d %v", code, out)
 	}
 	if code, out := admin.do("PUT", "/api/zeitplan/arbeitszeit", work, true); code != 200 {
 		t.Fatalf("working hours: %d %v", code, out)

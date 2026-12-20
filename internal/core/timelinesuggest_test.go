@@ -74,3 +74,51 @@ func TestSuggestTimelineWorkHours(t *testing.T) {
 		t.Fatalf("reason: %s", s.Changes[0].Reason)
 	}
 }
+
+// Working hours may end on the next day: a night shift belongs to the day it starts on.
+func TestWorkHoursOvernight(t *testing.T) {
+	w := WorkHours{Enabled: true, Weekdays: []int{1, 2, 3, 4, 5}, From: "21:00", To: "08:00"}
+	for _, c := range []struct {
+		name           string
+		wd, start, dur int
+		want           bool
+	}{
+		{"Monday before the first shift", 0, 3 * 60, 60, false},
+		{"Monday evening", 0, 22 * 60, 10, true},
+		{"Tuesday morning", 1, 7*60 + 59, 1, true},
+		{"Tuesday at the end", 1, 8 * 60, 60, false},
+		{"Tuesday until the start", 1, 20 * 60, 60, false},
+		{"Tuesday into the shift", 1, 20 * 60, 61, true},
+		{"Saturday morning, the shift from Friday", 5, 5 * 60, 10, true},
+		{"Saturday evening", 5, 22 * 60, 600, false},
+		{"Sunday into Monday", 6, 22 * 60, 600, false},
+	} {
+		if got := w.overlaps(c.wd, c.start, c.dur); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	// the last day of the week reaches into Monday
+	w.Weekdays = []int{7}
+	if !w.overlaps(0, 60, 10) || w.overlaps(6, 60, 10) {
+		t.Error("a shift on Sunday ends on Monday")
+	}
+	// until midnight
+	w.To = "00:00"
+	if !w.overlaps(6, 23*60+59, 1) || w.overlaps(0, 0, 60) {
+		t.Error("a shift until midnight ends there")
+	}
+
+	loc := time.UTC
+	from := time.Date(2026, 11, 22, 0, 0, 0, 0, loc)
+	tl := Timeline{From: from.Unix(), To: from.AddDate(0, 0, 9).Unix(),
+		Work: WorkHours{Enabled: true, Weekdays: []int{1, 2, 3, 4, 5}, From: "21:00", To: "08:00"},
+		Items: []TimelineItem{
+			planned("prune-a", "prune", "s/a", "00:30", []int{1, 2, 3, 4, 5, 6, 7}, 60),
+			planned("gc-a", "gc", "s/a", "12:00", []int{1, 2, 3, 4, 5, 6, 7}, 60),
+		}}
+	s := suggestTimeline(tl, loc)
+	if len(s.Changes) != 1 || s.Changes[0].Key != "prune-a" || s.Changes[0].To != "08:00" ||
+		!strings.Contains(s.Changes[0].Reason, "Arbeitszeit (Mo–Fr 21:00–08:00)") {
+		t.Fatalf("changes: %+v", s.Changes)
+	}
+}

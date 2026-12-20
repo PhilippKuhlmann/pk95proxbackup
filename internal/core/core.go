@@ -128,6 +128,8 @@ type Core struct {
 	planMu     sync.Mutex           // changes of the planned maintenance windows
 	monthlyMu  sync.Mutex           // changes of the monthly report settings
 	tries      map[string]time.Time // see tryNow
+	taskList   taskCache            // the task page
+
 	// sync tasks seen running at the last RunningTasks call
 	runningSync map[string]bool
 	ov          Overview

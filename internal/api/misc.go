@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"pk95proxbackup/internal/notify"
 	"pk95proxbackup/internal/prox"
 	"pk95proxbackup/internal/shares"
+	"pk95proxbackup/internal/store"
 )
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +118,102 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	out["selfbackup"] = map[string]any{"enabled": sb.Enabled, "has_key": sb.HasKey, "last_ok": sb.LastOK, "last_error": sb.LastError}
 	writeJSON(w, http.StatusOK, out)
 }
+
+// taskList is the task page: the tasks of all servers, filtered and in pages. The changes made in
+// the web UI come from the audit log, which only administrators read.
+func (s *Server) taskList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	days, _ := strconv.Atoi(q.Get("days"))
+	if days != 1 && days != 30 {
+		days = 7
+	}
+	page, _ := strconv.Atoi(q.Get("page"))
+	kind := q.Get("kind")
+	if kind != "" && kind != "changes" && !slices.Contains(core.TaskKinds, kind) {
+		writeErr(w, http.StatusUnprocessableEntity, "Diese Art von Aufgaben gibt es nicht.")
+		return
+	}
+	state := q.Get("state")
+	if state != "" && state != "error" && state != "running" {
+		writeErr(w, http.StatusUnprocessableEntity, "Diesen Zustand gibt es nicht.")
+		return
+	}
+	now := time.Now()
+	admin := currentUser(r).Role == "admin"
+	if kind == "changes" && !admin {
+		writeErr(w, http.StatusForbidden, "Änderungen sehen nur Administratoren.")
+		return
+	}
+	tq := core.TaskQuery{Kind: kind, State: state, Source: q.Get("source"), Search: q.Get("q"), Days: days, Page: page, Fresh: q.Get("fresh") == "1"}
+	if kind == "changes" {
+		tq.Kind = ""
+	}
+	out := struct {
+		core.TaskPage
+		Days    int                `json:"days"`
+		Changes *changesPage       `json:"changes,omitempty"`
+		Entries []store.AuditEntry `json:"entries,omitempty"`
+	}{TaskPage: s.C.TaskList(r.Context(), tq, now), Days: days}
+	if admin {
+		all, err := s.auditEntries("", 5000)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		since, search := now.AddDate(0, 0, -days).Unix(), strings.ToLower(strings.TrimSpace(tq.Search))
+		var list []store.AuditEntry
+		for _, e := range all {
+			if e.TS >= since && isChange(e) && (search == "" || strings.Contains(strings.ToLower(e.User+" "+e.Action+" "+e.Target), search)) {
+				list = append(list, e)
+			}
+		}
+		out.Changes = &changesPage{Count: len(list)}
+		if len(list) > 0 {
+			out.Changes.Last = &list[0]
+		}
+		if kind == "changes" {
+			const size = 25
+			out.Lines, out.Total = []core.TaskLine{}, len(list)
+			out.Pages = max(1, (len(list)+size-1)/size)
+			out.Page = min(max(1, page), out.Pages)
+			out.Entries = list[min(len(list), (out.Page-1)*size):min(len(list), out.Page*size)]
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// changesPage tells about the changes made in the web UI.
+type changesPage struct {
+	Count int               `json:"count"`
+	Last  *store.AuditEntry `json:"last,omitempty"`
+}
+
+// isChange leaves out of the audit log what changed nothing: signing in and out, refused
+// requests, and looking at something.
+func isChange(e store.AuditEntry) bool {
+	if e.Status >= 300 || strings.HasPrefix(e.Action, "GET ") {
+		return false
+	}
+	for _, p := range []string{"Anmeldung", "Abmeldung", "Passwortbestätigung"} {
+		if strings.HasPrefix(e.Action, p) {
+			return false
+		}
+	}
+	return !readOnlyActions[e.Action]
+}
+
+// readOnlyActions are the recorded accesses that read something.
+var readOnlyActions = func() map[string]bool {
+	out := map[string]bool{}
+	for pattern, name := range actionNames {
+		if strings.HasPrefix(pattern, "GET ") || strings.HasSuffix(pattern, "/check") || strings.HasSuffix(pattern, "/test") || slices.Contains([]string{"POST /api/probe",
+			"POST /api/pbs/{id}/test-ssh", "POST /api/pbs/{id}/health", "POST /api/pbs/{id}/datastores/{store}/prune-preview", "POST /api/restoretests/schedule", "POST /api/rotations/space",
+			"POST /api/account/confirm", "POST /api/account/totp/setup", "POST /api/account/passkeys/start", "POST /api/settings/telegram/chats"}, pattern) {
+			out[name] = true
+		}
+	}
+	return out
+}()
 
 func (s *Server) running(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": s.C.RunningTasks(r.Context()), "time": time.Now().Unix(), "maintenance": s.C.MaintenanceState()})

@@ -390,6 +390,13 @@ func (p *PVE) TaskLog(ctx context.Context, upid string) ([]TaskLine, error) {
 	return out, err
 }
 
+// NodeTasks lists the tasks of one type a node ran since a time, finished and running.
+func (p *PVE) NodeTasks(ctx context.Context, node, typ string, since int64, limit int) ([]PVETask, error) {
+	var out []PVETask
+	err := p.Do(ctx, http.MethodGet, "/nodes/"+url.PathEscape(node)+"/tasks", Params{"typefilter": typ, "since": since, "limit": limit, "source": "all"}, &out)
+	return out, err
+}
+
 // TaskStatus returns the state of a task.
 func (p *PVE) TaskStatus(ctx context.Context, upid string) (TaskStatus, error) {
 	var st TaskStatus

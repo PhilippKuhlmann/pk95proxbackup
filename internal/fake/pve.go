@@ -640,9 +640,17 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return "OK", []string{"restore done"}
 		})
 		data(w, upid)
-	case path == "/cluster/tasks":
+	case path == "/cluster/tasks" || (len(seg) == 3 && seg[0] == "nodes" && seg[2] == "tasks" && m == "GET"):
+		// the cluster knows the last tasks only, a node all of its own
 		out := []map[string]any{}
-		for _, t := range p.tasks.recent(100) {
+		limit, node := 25, ""
+		if seg[0] == "nodes" {
+			limit, node = 1<<30, seg[1]
+		}
+		for _, t := range p.tasks.recent(limit) {
+			if node != "" && (t.Node != node || t.Start < int64(atoi(f.Get("since"))) || (f.Get("typefilter") != "" && t.Type != f.Get("typefilter"))) {
+				continue
+			}
 			o := map[string]any{"upid": t.UPID, "node": t.Node, "type": t.Type, "id": t.ID, "user": t.User, "starttime": t.Start}
 			if t.End != 0 {
 				o["endtime"], o["status"] = t.End, t.Status

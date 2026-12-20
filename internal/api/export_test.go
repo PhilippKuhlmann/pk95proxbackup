@@ -23,3 +23,6 @@ func DemoOpenForTest() map[string]bool { return demoOpen }
 
 // ClientIPForTest exposes clientIP.
 func (s *Server) ClientIPForTest(r *http.Request) string { return s.clientIP(r) }
+
+// ActionNameForTest is how the audit log words a route ("" if it has no name).
+func ActionNameForTest(pattern string) string { return actionNames[pattern] }

@@ -596,6 +596,13 @@ func (p *PBS) Tasks(ctx context.Context, limit int, errorsOnly bool) ([]Task, er
 	return out, err
 }
 
+// TasksSince lists the tasks that started since a time and those still running.
+func (p *PBS) TasksSince(ctx context.Context, since int64, limit int) ([]Task, error) {
+	var out []Task
+	err := p.Do(ctx, http.MethodGet, "/nodes/localhost/tasks", Params{"since": since, "limit": limit}, &out)
+	return out, err
+}
+
 // TaskLog returns the log lines of a task.
 func (p *PBS) TaskLog(ctx context.Context, upid string) ([]TaskLine, error) {
 	var out []TaskLine
