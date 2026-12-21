@@ -19,7 +19,9 @@ import (
 // ("Upload size"). Ransomware that encrypts files, or a service that rewrites its data,
 // shows up as a sudden jump; a backup much smaller than usual means data went missing.
 // Either way the appliance raises a warning and protects the last normal backup of the guest,
-// so the retention cannot remove it while someone looks into it.
+// so the retention cannot remove it while someone looks into it. Marking a report as checked
+// says that this amount of data is fine now: the normal value of the guest starts again with
+// that backup, and later reports that are not unusual against it are closed as well.
 
 const (
 	anomalySource      = "Sicherungen"
@@ -29,7 +31,7 @@ const (
 	anomalyMinHistory  = 5
 	anomalyBase        = 14 // backups the normal value is taken from
 	anomalyKeep        = 30
-	anomalyBurstFactor = 5
+	anomalyBurstFactor = 5       // shipped limits, see AnomalyRules
 	anomalyBurstMin    = 1 << 30 // at least 1 GiB of new data
 	anomalyBurstFloor  = 64 << 20
 	anomalyShrinkMin   = 1 << 30 // only guests that are normally at least 1 GiB
@@ -58,6 +60,8 @@ type BackupAnomaly struct {
 	Found   int64  `json:"found"`
 	AckAt   int64  `json:"ack_at,omitempty"`
 	AckBy   string `json:"ack_by,omitempty"`
+	// AckAuto: closed by the appliance, because an earlier backup marked as checked made it normal.
+	AckAuto bool `json:"ack_auto,omitempty"`
 }
 
 type backupSample struct {
@@ -188,6 +192,7 @@ func (c *Core) scanServerAnomalies(ctx context.Context, srv PBSServer, now time.
 		snaps[k] = s
 		return s
 	}
+	rules := c.AnomalyRules()
 	var found []BackupAnomaly
 	for _, t := range todo {
 		bs, ok, err := pbs.BackupStatsOf(ctx, t.UPID)
@@ -205,11 +210,12 @@ func (c *Core) scanServerAnomalies(ctx context.Context, srv PBSServer, now time.
 				size = s.Size
 			}
 		}
-		key := srv.ID + "|" + store + "|" + bs.NS + "|" + bs.Type + "/" + bs.ID
+		guest := BackupAnomaly{ServerID: srv.ID, Store: store, NS: bs.NS, Type: bs.Type, GuestID: bs.ID}
+		key := histKey(guest)
 		hist := st.Hist[key]
 		sample := backupSample{T: bs.Time, Up: bs.Upload, Size: size}
 		if now.Unix()-t.EndTime <= int64(anomalyFresh/time.Second) {
-			if kind, normUp, normSize := judgeBackup(hist, sample); kind != "" {
+			if kind, normUp, normSize := judgeBackup(hist, sample, normalSince(st.List, guest, bs.Time), rules.For(bs.Type, bs.ID)); kind != "" {
 				a := BackupAnomaly{ID: strconv.FormatInt(bs.Time, 36) + "-" + bs.Type + bs.ID + "-" + srv.ID + "-" + store, ServerID: srv.ID, ServerName: srv.Name,
 					Store: store, NS: bs.NS, Type: bs.Type, GuestID: bs.ID, Name: names[bs.Type+"/"+bs.ID], Time: bs.Time, Kind: kind,
 					Upload: bs.Upload, NormalUp: normUp, Size: size, NormalSize: normSize, Found: now.Unix()}
@@ -232,6 +238,7 @@ func (c *Core) scanServerAnomalies(ctx context.Context, srv PBSServer, now time.
 	}
 	st.List = slices.DeleteFunc(st.List, func(a BackupAnomaly) bool { return a.AckAt > 0 && now.Unix()-a.AckAt > 30*24*3600 })
 	st.List = append(st.List, found...)
+	c.settleAnomalies(ctx, &st, "", now)
 	st.LastScan[srv.ID] = now.Unix()
 	st.Behind[srv.ID] = behind
 	_ = c.St.SetSetting("anomalies", st)
@@ -240,12 +247,40 @@ func (c *Core) scanServerAnomalies(ctx context.Context, srv PBSServer, now time.
 	}
 }
 
-// judgeBackup compares a backup with the earlier ones of the same guest.
-func judgeBackup(hist []backupSample, s backupSample) (kind string, normalUp, normalSize int64) {
-	if len(hist) < anomalyMinHistory {
+// judgeBackup compares a backup with the earlier ones of the same guest. since > 0 is the time of
+// a backup marked as checked: the normal value is taken from that one on, even when it is the
+// only one so far.
+func judgeBackup(hist []backupSample, s backupSample, since int64, rule AnomalyRule) (kind string, normalUp, normalSize int64) {
+	base, need := normalBase(hist, s.T, since)
+	if len(base) < need {
 		return "", 0, 0
 	}
-	base := hist[max(len(hist)-anomalyBase, 0):]
+	normalUp, normalSize = normalValues(base, need)
+	if rule.Off {
+		return "", normalUp, normalSize
+	}
+	burstAt, shrinkAt := limits(normalUp, normalSize, rule)
+	if s.Up >= burstAt {
+		return "burst", normalUp, normalSize
+	}
+	if s.Size > 0 && s.Size < shrinkAt {
+		return "shrink", normalUp, normalSize
+	}
+	return "", normalUp, normalSize
+}
+
+// normalBase picks the backups the normal value of a backup at time t is taken from, and how
+// many are needed before anything is judged: from a checked backup on one is enough.
+func normalBase(hist []backupSample, t, since int64) (base []backupSample, need int) {
+	need = anomalyMinHistory
+	if since > 0 {
+		hist = slices.DeleteFunc(slices.Clone(hist), func(h backupSample) bool { return h.T < since || h.T >= t })
+		need = 1
+	}
+	return hist[max(len(hist)-anomalyBase, 0):], need
+}
+
+func normalValues(base []backupSample, need int) (up, size int64) {
 	var ups, sizes []int64
 	for _, h := range base {
 		ups = append(ups, h.Up)
@@ -253,17 +288,11 @@ func judgeBackup(hist []backupSample, s backupSample) (kind string, normalUp, no
 			sizes = append(sizes, h.Size)
 		}
 	}
-	normalUp = median(ups)
-	if len(sizes) >= anomalyMinHistory {
-		normalSize = median(sizes)
+	up = median(ups)
+	if len(sizes) >= need {
+		size = median(sizes)
 	}
-	if s.Up >= anomalyBurstMin && s.Up >= max(normalUp, anomalyBurstFloor)*anomalyBurstFactor {
-		return "burst", normalUp, normalSize
-	}
-	if s.Size > 0 && normalSize >= anomalyShrinkMin && s.Size < normalSize/2 {
-		return "shrink", normalUp, normalSize
-	}
-	return "", normalUp, normalSize
+	return up, size
 }
 
 func median(v []int64) int64 {
@@ -273,6 +302,46 @@ func median(v []int64) int64 {
 		return 0
 	}
 	return s[len(s)/2]
+}
+
+// histKey is the key of the guest's backups in anomalyState.Hist.
+func histKey(a BackupAnomaly) string {
+	return a.ServerID + "|" + a.Store + "|" + a.NS + "|" + a.Type + "/" + a.GuestID
+}
+
+// normalSince is the time of the newest backup of the guest before t that someone marked as
+// checked (0 if there is none): from there on its amount of data counts as normal.
+func normalSince(list []BackupAnomaly, guest BackupAnomaly, t int64) int64 {
+	var since int64
+	for _, b := range list {
+		if b.AckAt > 0 && !b.AckAuto && b.Time < t && b.Time > since && sameGroup(guest, b) {
+			since = b.Time
+		}
+	}
+	return since
+}
+
+// settleAnomalies closes the open reports that are not unusual any more against the normal value
+// of a backup marked as checked before them. by is who marked it ("" from a scan).
+func (c *Core) settleAnomalies(ctx context.Context, st *anomalyState, by string, now time.Time) int {
+	n := 0
+	rules := c.AnomalyRules()
+	for i := range st.List {
+		a := &st.List[i]
+		since := normalSince(st.List, *a, a.Time)
+		if a.AckAt != 0 || since == 0 {
+			continue
+		}
+		if kind, _, _ := judgeBackup(st.Hist[histKey(*a)], backupSample{T: a.Time, Up: a.Upload, Size: a.Size}, since, rules.For(a.Type, a.GuestID)); kind != "" {
+			continue
+		}
+		if c.releaseKept(ctx, *st, *a) != nil {
+			continue // stays open; the next scan tries again
+		}
+		a.AckAt, a.AckBy, a.AckAuto = now.Unix(), by, true
+		n++
+	}
+	return n
 }
 
 // sameGroup reports whether both anomalies belong to the same guest on the same datastore.
@@ -365,30 +434,43 @@ func (c *Core) reportAnomaly(a BackupAnomaly) {
 }
 
 // AckAnomaly marks an anomaly as checked and lifts the protection the appliance set for it.
-func (c *Core) AckAnomaly(ctx context.Context, id, by string) error {
+// The result is how many later reports of the guest it closed along with it.
+func (c *Core) AckAnomaly(ctx context.Context, id, by string) (int, error) {
 	st := c.anomalyState()
 	i := slices.IndexFunc(st.List, func(a BackupAnomaly) bool { return a.ID == id })
 	if i < 0 {
-		return errors.New("Meldung nicht gefunden.")
+		return 0, errors.New("Meldung nicht gefunden.")
 	}
 	a := &st.List[i]
 	if a.AckAt != 0 {
+		return 0, nil
+	}
+	if err := c.releaseKept(ctx, st, *a); err != nil {
+		return 0, err
+	}
+	now := time.Now()
+	a.AckAt, a.AckBy = now.Unix(), by
+	n := c.settleAnomalies(ctx, &st, by, now)
+	return n, c.St.SetSetting("anomalies", st)
+}
+
+// releaseKept lifts the protection the appliance set for the report, unless another open report
+// keeps the same backup.
+func (c *Core) releaseKept(ctx context.Context, st anomalyState, a BackupAnomaly) error {
+	if !a.KeptOwn || keptElsewhere(st, a) {
 		return nil
 	}
-	if a.KeptOwn && !keptElsewhere(st, *a) {
-		pbs, _, err := c.PBS(a.ServerID)
-		if err != nil {
-			return err
-		}
-		snap := prox.Snapshot{NS: a.NS, Type: a.Type, ID: a.GuestID, Time: a.Kept}
-		if _, auto := c.AutoProtected()[snapKey(a.ServerID, a.Store, snap)]; !auto {
-			if err := pbs.SetProtected(ctx, a.Store, a.NS, a.Type, a.GuestID, a.Kept, false); err != nil && !prox.IsStatus(err, 404) {
-				return fmt.Errorf("Schutz aufheben: %w", err)
-			}
+	pbs, _, err := c.PBS(a.ServerID)
+	if err != nil {
+		return err
+	}
+	snap := prox.Snapshot{NS: a.NS, Type: a.Type, ID: a.GuestID, Time: a.Kept}
+	if _, auto := c.AutoProtected()[snapKey(a.ServerID, a.Store, snap)]; !auto {
+		if err := pbs.SetProtected(ctx, a.Store, a.NS, a.Type, a.GuestID, a.Kept, false); err != nil && !prox.IsStatus(err, 404) {
+			return fmt.Errorf("Schutz aufheben: %w", err)
 		}
 	}
-	a.AckAt, a.AckBy = time.Now().Unix(), by
-	return c.St.SetSetting("anomalies", st)
+	return nil
 }
 
 // keptElsewhere reports whether another open anomaly keeps the same backup.

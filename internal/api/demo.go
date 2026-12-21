@@ -45,7 +45,7 @@ var demoOpen = map[string]bool{
 	"GET /api/selfbackup": true, "GET /api/selfbackup/targets": true, "GET /api/selfbackup/found": true,
 	"GET /api/localpbs": true, "GET /api/localpbs/removal": true,
 	"GET /api/report/monthly": true, "GET /api/report/monthly.pdf": true, "GET /api/report/monthly/logo": true, "GET /api/report/monthly/settings": true,
-	"GET /api/serverhealth": true, "GET /api/sysupdates": true, "GET /api/anomalies": true, "GET /api/protect": true, "GET /api/tasks/log": true,
+	"GET /api/serverhealth": true, "GET /api/sysupdates": true, "GET /api/anomalies": true, "GET /api/anomalies/rules": true, "GET /api/protect": true, "GET /api/tasks/log": true,
 	"GET /api/pbs": true, "GET /api/pbs/{id}/upgrade": true, "GET /api/pbs/{id}/disks": true, "GET /api/pbs/{id}/s3": true,
 	"GET /api/pbs/{id}/traffic": true, "GET /api/pbs/{id}/sync": true, "GET /api/pbs/{id}/foreign": true, "GET /api/pbs/{id}/foreign/scan": true,
 	"GET /api/pbs/{id}/datastores": true, "GET /api/pbs/{id}/datastores/{store}/space": true,

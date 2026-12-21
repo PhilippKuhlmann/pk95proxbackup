@@ -85,3 +85,49 @@ func TestChangesHaveNames(t *testing.T) {
 		}
 	}
 }
+
+// The limits for unusual backups: everyone reads them, administrators change them, for all
+// guests or one.
+func TestAnomalyRulesAPI(t *testing.T) {
+	admin, _ := setup(t)
+	if code, out := admin.do("POST", "/api/setup", map[string]string{"code": "abcd-efgh", "username": "admin", "password": "0123456789"}, false); code != 200 {
+		t.Fatalf("setup: %d %v", code, out)
+	}
+	viewer := account(t, admin, "leser", "viewer")
+	if code, out := viewer.do("GET", "/api/anomalies/rules", nil, false); code != 200 || out["rules"] == nil || out["shipped"] == nil {
+		t.Fatalf("read: %d %v", code, out)
+	}
+	if code, _ := viewer.do("PUT", "/api/anomalies/rules", map[string]any{"factor": 3, "min_up_gib": 1, "shrink_pct": 50}, true); code != 403 {
+		t.Fatalf("a viewer changed the limits: %d", code)
+	}
+	if code, out := admin.do("PUT", "/api/anomalies/rules", map[string]any{"factor": 1, "min_up_gib": 1, "shrink_pct": 50}, true); code != 422 || out["fields"].(map[string]any)["factor"] == nil {
+		t.Fatalf("bad factor: %d %v", code, out)
+	}
+	if code, out := admin.do("PUT", "/api/anomalies/rules", map[string]any{"factor": 3, "min_up_gib": 0.5, "shrink_pct": -1}, true); code != 200 {
+		t.Fatalf("common: %d %v", code, out)
+	}
+	if code, out := admin.do("PUT", "/api/anomalies/rules/vm/102", map[string]any{"factor": 500}, true); code != 422 || out["fields"].(map[string]any)["factor"] == nil {
+		t.Fatalf("bad guest factor must name the field of the form: %d %v", code, out)
+	}
+	if code, out := admin.do("PUT", "/api/anomalies/rules/vm/102", map[string]any{"off": true}, true); code != 200 {
+		t.Fatalf("guest: %d %v", code, out)
+	}
+	if code, _ := admin.do("PUT", "/api/anomalies/rules/xx/102", map[string]any{"off": true}, true); code != 422 {
+		t.Fatalf("unknown guest type: %d", code)
+	}
+	_, out := admin.do("GET", "/api/anomalies/rules", nil, false)
+	rules := out["rules"].(map[string]any)
+	if rules["default"].(map[string]any)["factor"] != 3.0 || rules["guests"].(map[string]any)["vm/102"].(map[string]any)["off"] != true {
+		t.Fatalf("stored: %v", rules)
+	}
+	changes := 0
+	_, ch := admin.do("GET", "/api/tasks?kind=changes", nil, false)
+	for _, e := range ch["entries"].([]any) {
+		if strings.Contains(e.(map[string]any)["action"].(string), "auffällige Sicherungen") {
+			changes++
+		}
+	}
+	if changes != 2 {
+		t.Fatalf("changes in the log: %d", changes)
+	}
+}

@@ -199,6 +199,7 @@ var actionNames = map[string]string{
 	"POST /api/account/passkeys/start": "Passkey angefordert", "POST /api/account/passkeys": "Passkey hinzugefügt", "DELETE /api/account/passkeys/{id}": "Passkey entfernt",
 	"PUT /api/update": "Aktualisierung eingestellt", "POST /api/update/install": "Aktualisierung installiert", "PUT /api/update/auto": "Automatische Aktualisierung eingestellt", "PUT /api/settings/channels": "Benachrichtigungen je Kanal eingestellt", "POST /api/pbs/{id}/datastores/{store}/grow": "Datastore vergrößert",
 	"POST /api/pbs/{id}/packages": "Paketlisten aktualisiert", "POST /api/pbs/{id}/upgrade": "Systemupdates gestartet", "POST /api/pbs/{id}/reboot": "Backup-Server neu gestartet", "POST /api/anomalies/{id}/ack": "Auffällige Sicherung als geprüft markiert",
+	"PUT /api/anomalies/rules": "Grenzen für auffällige Sicherungen geändert", "PUT /api/anomalies/rules/{type}/{vmid}": "Grenzen eines Gasts für auffällige Sicherungen geändert",
 	"PUT /api/pbs/{id}/autoupdate": "Automatische Updates eingestellt", "POST /api/pbs/{id}/ssh": "SSH-Zugang eingerichtet",
 	"GET /api/handbook/document": "Notfallhandbuch angesehen", "PUT /api/handbook": "Notfallhandbuch bearbeitet", "POST /api/handbook/printed": "Notfallhandbuch als ausgedruckt vermerkt",
 	"PUT /api/hostbackup/{cluster}": "Host-Sicherung eingestellt", "POST /api/hostbackup/{cluster}/run": "Host-Sicherung gestartet",

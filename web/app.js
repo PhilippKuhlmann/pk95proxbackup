@@ -471,7 +471,7 @@ function field(f) {
     case "html":
       return `<div class="field ${f.wide ? "wide" : ""}" data-field="${f.name || ""}">${f.html}</div>`;
     default:
-      input = `<input type="${f.type || "text"}" id="${id}" name="${f.name}" value="${esc(f.value)}"${ph}${cls} ${f.autocomplete ? `autocomplete="${f.autocomplete}"` : 'autocomplete="off"'} ${f.min !== undefined ? `min="${f.min}"` : ""} spellcheck="false">`;
+      input = `<input type="${f.type || "text"}" id="${id}" name="${f.name}" value="${esc(f.value)}"${ph}${cls} ${f.autocomplete ? `autocomplete="${f.autocomplete}"` : 'autocomplete="off"'} ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.step ? `step="${f.step}"` : ""} spellcheck="false">`;
   }
   if (f.button) input = `<div class="inline">${input}<button type="button" class="btn gray" data-fbtn="${f.name}">${esc(f.button)}</button></div>`;
   return `<div class="field ${f.wide ? "wide" : ""}" data-field="${f.name}"><label class="fl" for="${id}">${esc(f.label)}${req}</label>${input}${f.hint ? `<span class="hint">${f.hintHTML ? f.hint : esc(f.hint)}</span>` : ""}<span class="err" hidden></span></div>`;
@@ -3621,15 +3621,25 @@ function chainCell(l, label) {
   return `<div class="chain-cell" title="${esc(tip)}">${main}</div>${sub ? `<div class="t-sub" title="${sub}">${sub.replace(/Diese Appliance \([^)]*\)/, "Appliance")}</div>` : ""}`;
 }
 
+// ackedText says who marked an unusual backup as checked, or that a check of an earlier one closed it.
+const ackedText = (a) => a.ack_auto ? `nicht mehr auffällig, seit ein früherer Stand${a.ack_by ? " von " + esc(a.ack_by) : ""} als geprüft markiert wurde`
+  : `geprüft ${fmtAgo(a.ack_at)}${a.ack_by ? " von " + esc(a.ack_by) : ""}`;
+
 // ackAnomaly marks an unusual backup as checked. The protected backup is released with the last open
 // report that needs it; list holds all reports.
 async function ackAnomaly(btn, list, id, done) {
   const a = list.find((x) => x.id === id);
   const others = list.some((x) => x.id !== id && !x.ack_at && x.kept === a.kept && x.server_id === a.server_id && x.store === a.store && (x.ns || "") === (a.ns || "") && x.type === a.type && x.guest_id === a.guest_id);
+  const later = list.filter((x) => x.id !== id && !x.ack_at && x.time > a.time && x.server_id === a.server_id && x.store === a.store && (x.ns || "") === (a.ns || "") && x.type === a.type && x.guest_id === a.guest_id).length;
   const ok = await confirmDialog({ title: "Als geprüft markieren?", tone: "", ic: "check", button: "Geprüft",
-    text: `${guestKind(a.type)} ${esc(a.guest_id)} ${esc(a.name || "")}: ${esc(a.text)}.${!a.kept_own ? "" : others ? ` Die Sicherung vom ${fmtTime(a.kept, true)} bleibt geschützt, bis auch die anderen Meldungen dazu geprüft sind.` : ` Der Schutz der Sicherung vom ${fmtTime(a.kept, true)} wird aufgehoben – danach räumt der Backup-Server sie nach den normalen Regeln auf.`}` });
+    text: `${guestKind(a.type)} ${esc(a.guest_id)} ${esc(a.name || "")}: ${esc(a.text)}.
+      Ab dieser Sicherung gilt ${a.kind === "shrink" ? "die neue Größe" : "die neue Menge"} als normal: Folgen weitere wie diese, sind sie nicht mehr auffällig${later ? ` – auch die ${later === 1 ? "spätere Meldung" : later + " späteren Meldungen"} dazu nicht` : ""}. Ein neuer Sprung fällt weiter auf.${!a.kept_own ? "" : others ? ` Die Sicherung vom ${fmtTime(a.kept, true)} bleibt geschützt, bis auch die anderen Meldungen dazu geprüft sind.` : ` Der Schutz der Sicherung vom ${fmtTime(a.kept, true)} wird aufgehoben – danach räumt der Backup-Server sie nach den normalen Regeln auf.`}` });
   if (!ok) return;
-  run(btn, async () => { await POST(`/api/anomalies/${enc(a.id)}/ack`); toast("Als geprüft markiert."); await done(); });
+  run(btn, async () => {
+    const r = await POST(`/api/anomalies/${enc(a.id)}/ack`);
+    toast(r && r.closed ? `Als geprüft markiert – ${r.closed === 1 ? "eine spätere Meldung ist" : r.closed + " spätere Meldungen sind"} damit auch erledigt.` : "Als geprüft markiert.");
+    await done();
+  });
 }
 
 // fitGuests shows the text of the buttons and the speed lines only where the table has room for them,
@@ -3660,13 +3670,13 @@ PAGES["/sicherungen"] = async (el, token) => {
     const list = anomalies.filter((a) => !a.ack_at || (showChecked && now - a.ack_at < 30 * 86400));
     if (!list.length) return "";
     return `<div class="panel flush"><div class="panel-head"><div><div class="panel-title">Auffällige Sicherungen</div>
-        <div class="muted small">Ungewöhnlich viele neue Daten – etwa ein Verschlüsselungstrojaner oder ein Dienst, der viel schreibt – oder eine viel kleinere Sicherung als sonst. Die letzte unauffällige Sicherung bleibt geschützt, bis die Meldung als geprüft markiert ist.</div></div></div>
+        <div class="muted small">Ungewöhnlich viele neue Daten – etwa ein Verschlüsselungstrojaner oder ein Dienst, der viel schreibt – oder eine viel kleinere Sicherung als sonst. Die letzte unauffällige Sicherung bleibt geschützt, bis die Meldung als geprüft markiert ist. <a href="/loeschschutz#auffaellig" data-go>Was als auffällig gilt</a></div></div></div>
       <div class="table-wrap"><table class="resp"><thead><tr><th>Gast</th><th>Sicherung</th><th>Befund</th><th>Geschützt</th><th></th></tr></thead><tbody>
       ${list.map((a) => `<tr class="${a.ack_at ? "dim" : ""}">
         <td data-l="Gast"><div class="t-main"><span class="tag mono">${guestKind(a.type)}</span> ${esc(a.guest_id)} ${esc(a.name || "")}</div><div class="t-sub">${esc(a.server_name)} / ${esc(a.store)}${a.ns ? " / " + esc(a.ns) : ""}</div></td>
         <td data-l="Sicherung">${fmtTime(a.time, true)}<div class="t-sub">${fmtAgo(a.time)}</div></td>
         <td data-l="Befund">${pill(a.kind === "shrink" ? "viel kleiner" : "viele neue Daten", "amber")}<div class="t-sub">${esc(a.text)}</div></td>
-        <td data-l="Geschützt" class="small">${!a.kept ? '<span class="muted">—</span>' : a.ack_at && a.kept_own ? `<span class="muted">Schutz aufgehoben</span>` : `Stand vom ${fmtTime(a.kept, true)}`}${a.ack_at ? `<div class="t-sub">geprüft ${fmtAgo(a.ack_at)}${a.ack_by ? " von " + esc(a.ack_by) : ""}</div>` : ""}</td>
+        <td data-l="Geschützt" class="small">${!a.kept ? '<span class="muted">—</span>' : a.ack_at && a.kept_own ? `<span class="muted">Schutz aufgehoben</span>` : `Stand vom ${fmtTime(a.kept, true)}`}${a.ack_at ? `<div class="t-sub">${ackedText(a)}</div>` : ""}</td>
         <td class="act"><div class="row-actions"><a class="btn gray sm" href="${restoreHref(a)}" data-go>${icon("restore")} Stände ansehen</a>
           ${!a.ack_at && can("operator") ? `<button class="btn sm" type="button" data-ack="${esc(a.id)}">${icon("check")} Geprüft</button>` : ""}</div></td></tr>`).join("")}
       </tbody></table></div></div>`;
@@ -4105,7 +4115,7 @@ async function restoreGuest(el, token, g, source) {
     // The note of a backup is the name of the guest: another one before means the ID was probably reused.
     if (before && before.comment && g.name && sn.comment === g.name && before.comment !== g.name) parts.push(`Der Stand vom ${fmtTime(before["backup-time"], true)} heißt noch „${esc(before.comment)}“. Wurde die ID ${g.vmid} neu vergeben, vergleicht die Appliance zwei verschiedene Server – das würde die Meldung erklären.`);
     if (can("files")) parts.push("Unter „Dateien und Ordner“ steht bei jeder Datei, wann sie zuletzt geändert wurde.");
-    if (a.ack_at) parts.push(`Geprüft ${fmtAgo(a.ack_at)}${a.ack_by ? " von " + esc(a.ack_by) : ""}.`);
+    if (a.ack_at) { const t = ackedText(a); parts.push(t[0].toUpperCase() + t.slice(1) + "."); }
     else if (kept && kept.protected) parts.push(`Bis die Meldung geprüft ist, bleibt der Stand vom ${fmtTime(a.kept, true)} geschützt.`);
     return callout(a.ack_at ? "" : "yellow", `Auffällig: ${a.text}`, parts.join(" "), !a.ack_at && can("operator") ? `<button class="btn gray sm" type="button" data-ack>${icon("check")} Geprüft</button>` : "");
   };
@@ -7213,7 +7223,9 @@ SET_PAGES.loeschschutz = async (box) => {
     </div>
     <div class="panel"><div class="panel-head"><div class="panel-title">Alarm bei auffälligem Löschen</div>${pill("immer an", "green", true)}</div>
       <p class="panel-intro">Alle zehn Minuten vergleicht die Appliance die Sicherungen der festen Datastores mit dem letzten Stand. Verschwinden alle Sicherungen eines Servers oder mehr als ein Fünftel auf einmal, kommt eine kritische Meldung per Mail, Telegram oder Push. Was du in der Appliance selbst löschst, zählt nicht. Das normale Aufräumen nach der Aufbewahrung bleibt darunter.</p></div></div>
+    <div class="panel flush" id="auffaellig" data-arules><div class="flex" style="padding:16px"><span class="spinner"></span> Lade …</div></div>
   </div>`;
+  anomalyRulesPanel(qs("[data-arules]", box));
   const nf = qs("[data-newst]", box);
   qs('[name="new_storages"]', nf).onchange = (e) => run(null, async () => { await PUT("/api/protect", { ...set, new_storages: e.target.checked }); set.new_storages = e.target.checked; }, "Gespeichert.");
   const af = qs("[data-auto]", box);
@@ -7243,6 +7255,86 @@ SET_PAGES.loeschschutz = async (box) => {
     toast("Löschschutz eingeschaltet."); reload();
   });
 };
+
+// anomalyRulesPanel shows what the appliance learned as normal per guest and from where on a
+// backup is unusual, with the limits for all guests and for single ones.
+async function anomalyRulesPanel(p) {
+  let r;
+  try { r = await GET("/api/anomalies/rules"); } catch (e) { p.innerHTML = `<p class="bad small" style="padding:16px">${esc(e.message)}</p>`; return; }
+  const num = (f) => String(f).replace(".", ",");
+  const shrinkText = (pct) => pct > 0 ? `unter ${pct} % der üblichen Größe` : "nie wegen der Größe";
+  const ruleText = (x) => x.off ? "nicht geprüft" : `ab dem ${num(x.factor)}-Fachen, mindestens ${num(x.min_up_gib)} GiB · ${shrinkText(x.shrink_pct)}`;
+  const d = r.rules.default;
+  // one line per guest: the datastore with the newest backup, the others named below it
+  const byGuest = new Map();
+  for (const g of r.guests) {
+    const k = g.type + "/" + g.guest_id;
+    if (!byGuest.has(k)) byGuest.set(k, { ...g, more: [] }); else byGuest.get(k).more.push(g.server_name + " / " + g.store);
+  }
+  const rows = [...byGuest.values()];
+  const limitCell = (g) => {
+    if (g.rule.off) return '<span class="muted">wird nicht geprüft</span>';
+    if (g.count < g.need) return `<span class="muted">lernt noch (${g.count} von ${g.need} Sicherungen)</span>`;
+    return `über ${esc(fmtBytes(g.burst_at))} neue Daten${g.shrink_at ? `<div class="t-sub">oder kleiner als ${esc(fmtBytes(g.shrink_at))}</div>` : ""}`;
+  };
+  const shrinkOpts = (cur) => {
+    const o = [[75, "unter 75 %"], [50, "unter 50 %"], [33, "unter 33 %"], [25, "unter 25 %"], [-1, "nie"]];
+    if (!o.some(([v]) => v === cur)) o.unshift([cur, `unter ${cur} %`]);
+    return o.map(([v, l]) => [String(v), l]);
+  };
+  const ruleFields = (x) => [
+    { name: "factor", label: "Neue Daten: auffällig ab dem …-Fachen", type: "number", min: 1.5, step: 0.5, value: x.factor, hint: "Des Üblichen. Standard 5." },
+    { name: "min_up_gib", label: "… und mindestens (GiB)", type: "number", min: 0.1, step: 0.1, value: x.min_up_gib, hint: "Schützt kleine Gäste vor Meldungen um wenige MiB. Standard 1." },
+    { name: "shrink_pct", label: "Größe: auffällig", type: "select", value: String(x.shrink_pct), options: shrinkOpts(x.shrink_pct), hint: "Nur bei Gästen ab 1 GiB. Standard unter 50 %." },
+  ];
+  const ruleOf = (v) => ({ factor: v.factor, min_up_gib: v.min_up_gib, shrink_pct: Number(v.shrink_pct) });
+  p.innerHTML = `<div class="panel-head"><div><div class="panel-title">Auffällige Sicherungen erkennen</div>
+      <p class="panel-intro" style="margin:4px 0 0">Die Appliance lernt je Gast, wie viele neue Daten eine Sicherung üblich schickt und wie groß sie ist – aus den letzten 14 Sicherungen, frühestens ab der fünften. Was deutlich darüber oder darunter liegt, meldet sie und schützt den letzten unauffälligen Stand. Wer eine Meldung als geprüft markiert, macht den neuen Wert zum üblichen.</p></div>
+      ${can("admin") ? `<button class="btn gray sm" type="button" data-arall>${icon("pencil")} Grenzen ändern</button>` : ""}</div>
+    <div class="ar-common small" style="padding:0 16px 12px"><b>Für alle Gäste:</b> ${esc(ruleText(d))}</div>
+    ${rows.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Gast</th><th>Üblich</th><th>Auffällig bei</th><th>Letzte Sicherung</th><th>Grenzen</th><th></th></tr></thead><tbody>
+      ${rows.map((g, i) => `<tr>
+        <td data-l="Gast"><div class="t-main"><span class="tag mono">${guestKind(g.type)}</span> ${esc(g.guest_id)} ${esc(g.name || "")}</div><div class="t-sub">${esc(g.server_name || g.server_id)} / ${esc(g.store)}${g.more.length ? ` · auch ${esc(g.more.join(", "))}` : ""}</div></td>
+        <td data-l="Üblich">${g.count ? `${esc(fmtBytes(g.normal_up))} neue Daten${g.normal_size ? `<div class="t-sub">${esc(fmtBytes(g.normal_size))} groß</div>` : ""}` : '<span class="muted">—</span>'}${g.since ? `<div class="t-sub">gezählt ab ${esc(fmtTime(g.since, true))}</div>` : ""}</td>
+        <td data-l="Auffällig bei">${limitCell(g)}</td>
+        <td data-l="Letzte Sicherung">${(g.burst_at && g.last_up >= g.burst_at) || (g.shrink_at && g.last_size && g.last_size < g.shrink_at) ? `<span class="warnc" title="Über der Grenze">${icon("warn", "sm")} ${esc(fmtBytes(g.last_up))} neue Daten</span>` : `${esc(fmtBytes(g.last_up))} neue Daten`}<div class="t-sub">${esc(fmtAgo(g.last))}${g.last_size ? " · " + esc(fmtBytes(g.last_size)) + " groß" : ""}</div></td>
+        <td data-l="Grenzen">${g.own ? pill(g.rule.off ? "aus" : "eigene", g.rule.off ? "" : "blue") : '<span class="muted small">wie alle</span>'}</td>
+        <td class="act">${can("admin") ? `<button class="ib" type="button" data-arg="${i}" title="Grenzen für diesen Gast" aria-label="Grenzen für ${esc(guestKind(g.type) + " " + g.guest_id)}">${icon("pencil")}</button>` : ""}</td></tr>`).join("")}
+      </tbody></table></div>`
+      : `<div class="empty">${icon("chart")}<b>Noch keine Sicherungen gelernt</b><p>Die Appliance liest die Sicherungen der Backup-Server alle zehn Minuten.</p></div>`}`;
+  if (location.hash === "#auffaellig") p.scrollIntoView({ block: "start" });
+  const again = () => anomalyRulesPanel(p);
+  const all = qs("[data-arall]", p);
+  if (all) all.onclick = () => formDialog({
+    title: "Grenzen für alle Gäste", ic: "warn", cls: "",
+    text: "Gilt für neue Sicherungen. Gäste mit eigenen Grenzen behalten ihre.",
+    fields: ruleFields(d),
+    extraButtons: `<button class="btn gray" type="button" data-shipped>Standard</button>`,
+    onMount: (dlg) => { qs("[data-shipped]", dlg).onclick = () => { const s = r.shipped; qs('[name="factor"]', dlg).value = s.factor; qs('[name="min_up_gib"]', dlg).value = s.min_up_gib; qs('[name="shrink_pct"]', dlg).value = String(s.shrink_pct); }; },
+    submit: async (v) => { await PUT("/api/anomalies/rules", ruleOf(v)); toast("Gespeichert."); again(); },
+  });
+  qsa("[data-arg]", p).forEach((b) => b.onclick = () => {
+    const g = rows[+b.dataset.arg];
+    const mode = !g.own ? "common" : g.rule.off ? "off" : "own";
+    formDialog({
+      title: `Grenzen für ${guestKind(g.type)} ${g.guest_id}${g.name ? " " + g.name : ""}`, ic: "warn", cls: "",
+      text: "Für Gäste, deren Daten von Natur aus stark schwanken – etwa ein Datenbank- oder Dateiserver mit großen Umzügen.",
+      fields: [
+        { name: "mode", type: "radio", label: "Prüfen", value: mode, options: [["common", "Wie bei allen Gästen", ruleText(d)], ["own", "Eigene Grenzen"], ["off", "Nicht prüfen", "Keine Meldungen für diesen Gast."]] },
+        ...ruleFields(g.rule),
+      ],
+      onMount: (dlg) => {
+        const show = () => { const own = formValues(qs("form", dlg)).mode === "own"; ["factor", "min_up_gib", "shrink_pct"].forEach((n) => { qs(`[data-field="${n}"]`, dlg).hidden = !own; }); };
+        qsa('[name="mode"]', dlg).forEach((x) => x.addEventListener("change", show));
+        show();
+      },
+      submit: async (v) => {
+        await PUT(`/api/anomalies/rules/${g.type}/${g.guest_id}`, v.mode === "off" ? { off: true } : v.mode === "own" ? ruleOf(v) : {});
+        toast("Gespeichert."); again();
+      },
+    });
+  });
+}
 
 // storageKeyDialog switches encryption of a PVE storage on, to another key or off.
 function storageKeyDialog(st, keys, reload) {
