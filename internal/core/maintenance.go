@@ -112,7 +112,8 @@ func (c *Core) startMaintenance(ctx context.Context, until time.Time, reason, by
 	if until.Sub(now) > maintenanceMax {
 		return Maintenance{}, false, errors.New("Höchstens 14 Tage am Stück.")
 	}
-	if cur := c.MaintenanceState(); cur.Active {
+	cur := c.MaintenanceState()
+	if cur.Active {
 		if onlyNew {
 			return cur, false, nil
 		}
@@ -130,6 +131,8 @@ func (c *Core) startMaintenance(ctx context.Context, until time.Time, reason, by
 	if pauseJobs {
 		m.Paused, m.Problems = c.pauseJobs(ctx)
 	}
+	// Jobs the last maintenance could not switch on again are still off: this one does it.
+	m.Paused = append(cur.Paused, m.Paused...)
 	body := "Bis " + fmtWhen(m.Until) + "."
 	if m.Reason != "" {
 		body = m.Reason + " – " + body
@@ -208,27 +211,7 @@ func (c *Core) EndMaintenance(ctx context.Context, why string) (Maintenance, err
 	if !m.Active {
 		return m, errors.New("Es läuft keine Wartung.")
 	}
-	var problems []string
-	var left []PausedJob
-	for _, p := range m.Paused {
-		var err error
-		switch p.Kind {
-		case "pve":
-			var pve *prox.PVE
-			if pve, _, err = c.PVE(p.Server); err == nil {
-				err = pve.UpdateBackupJob(ctx, p.ID, prox.Params{"enabled": 1})
-			}
-		case "pbs":
-			var pbs *prox.PBS
-			if pbs, _, err = c.PBS(p.Server); err == nil {
-				err = pbs.UpdateJob(ctx, p.Type, p.ID, prox.Params{"delete": "disable"})
-			}
-		}
-		if err != nil && !prox.IsStatus(err, 404) && !strings.Contains(err.Error(), "does not exist") {
-			problems = append(problems, p.Name+": "+err.Error())
-			left = append(left, p)
-		}
-	}
+	left, problems := c.resumeJobs(ctx, m.Paused)
 	ended := c.updateMaintenance(func(cur *Maintenance) { cur.Active, cur.Paused = false, left })
 	m.Muted = ended.Muted // counted until now
 	// What happened during the maintenance (warnings and errors).
@@ -265,7 +248,7 @@ func (c *Core) EndMaintenance(ctx context.Context, why string) (Maintenance, err
 	if len(problems) > 0 {
 		det.Log = problems
 		sev, det.Status = "critical", "error"
-		body += " Diese Jobs ließen sich nicht wieder einschalten – bitte von Hand prüfen."
+		body += " Diese Jobs ließen sich nicht wieder einschalten – die Appliance versucht es weiter, bitte trotzdem prüfen."
 	}
 	c.EventDetails(sev, "Wartung", "Wartung beendet", body, det)
 	c.RequestRefresh()
@@ -275,9 +258,79 @@ func (c *Core) EndMaintenance(ctx context.Context, why string) (Maintenance, err
 	return ended, nil
 }
 
-// checkMaintenance ends the maintenance at its time (called every minute).
-func (c *Core) checkMaintenance(ctx context.Context, now time.Time) {
-	if m := c.MaintenanceState(); m.Active && now.Unix() >= m.Until {
-		_, _ = c.EndMaintenance(ctx, "planmäßig beendet")
+// resumeJobs switches paused jobs on again; left are those that could not be (a job removed
+// meanwhile counts as done).
+func (c *Core) resumeJobs(ctx context.Context, paused []PausedJob) (left []PausedJob, problems []string) {
+	for _, p := range paused {
+		var err error
+		switch p.Kind {
+		case "pve":
+			var pve *prox.PVE
+			if pve, _, err = c.PVE(p.Server); err == nil {
+				err = pve.UpdateBackupJob(ctx, p.ID, prox.Params{"enabled": 1})
+			}
+		case "pbs":
+			var pbs *prox.PBS
+			if pbs, _, err = c.PBS(p.Server); err == nil {
+				err = pbs.UpdateJob(ctx, p.Type, p.ID, prox.Params{"delete": "disable"})
+			}
+		}
+		if err != nil && !prox.IsStatus(err, 404) && !strings.Contains(err.Error(), "does not exist") {
+			problems = append(problems, p.Name+": "+err.Error())
+			left = append(left, p)
+		}
 	}
+	return left, problems
+}
+
+// pausedRetry is how often jobs a finished maintenance could not switch on are tried again.
+const pausedRetry = 10 * time.Minute
+
+// checkMaintenance ends the maintenance at its time and switches on what it could not switch
+// on at its end (called every minute).
+func (c *Core) checkMaintenance(ctx context.Context, now time.Time) {
+	m := c.MaintenanceState()
+	if m.Active && now.Unix() >= m.Until {
+		_, _ = c.EndMaintenance(ctx, "planmäßig beendet")
+		return
+	}
+	if !m.Active && len(m.Paused) > 0 && c.tryNow("maintenance-resume", pausedRetry, now) {
+		c.retryPausedJobs(ctx)
+	}
+}
+
+// retryPausedJobs tries again to switch on the jobs left off after a maintenance.
+func (c *Core) retryPausedJobs(ctx context.Context) {
+	c.maintOp.Lock()
+	defer c.maintOp.Unlock()
+	m := c.MaintenanceState()
+	if m.Active || len(m.Paused) == 0 {
+		return
+	}
+	left, _ := c.resumeJobs(ctx, m.Paused)
+	if len(left) == len(m.Paused) {
+		return
+	}
+	still := map[string]bool{}
+	for _, p := range left {
+		still[p.Kind+"/"+p.Server+"/"+p.Type+"/"+p.ID] = true
+	}
+	var done []string
+	for _, p := range m.Paused {
+		if !still[p.Kind+"/"+p.Server+"/"+p.Type+"/"+p.ID] {
+			done = append(done, p.Name)
+		}
+	}
+	c.updateMaintenance(func(cur *Maintenance) {
+		if !cur.Active {
+			cur.Paused = left
+		}
+	})
+	body := "Nach der Wartung sind jetzt auch diese Jobs wieder eingeschaltet."
+	if len(left) > 0 {
+		body += fmt.Sprintf(" %d Jobs sind noch aus, die Appliance versucht es weiter.", len(left))
+	}
+	c.EventDetails("info", "Wartung", "Jobs nach der Wartung wieder eingeschaltet", body,
+		&notify.Details{Status: "ok", Link: "/", Log: done})
+	c.RequestRefresh()
 }

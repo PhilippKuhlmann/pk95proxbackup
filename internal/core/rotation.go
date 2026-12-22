@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -664,7 +665,12 @@ func (c *Core) aftercare(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDi
 	key := rtKey(r, d)
 	defer c.setPhase(key, rt, "")
 	var problems []string
-	if rotKeep(r).Any() {
+	// Cleaning up deletes: only on a datastore folder that really lies on the disk.
+	dirErr := c.checkStoreDir(ctx, pbs, r.ServerID, d.Store)
+	if dirErr != nil {
+		problems = append(problems, "Aufräumen und Speicher freigeben ausgelassen: "+dirErr.Error())
+	}
+	if rotKeep(r).Any() && dirErr == nil {
 		c.setPhase(key, rt, "pruning")
 		if err := c.prune(ctx, pbs, d.Store, r); err != nil {
 			problems = append(problems, "Aufräumen (prune): "+err.Error())
@@ -673,7 +679,7 @@ func (c *Core) aftercare(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDi
 	c.mu.Lock()
 	gcDue := time.Since(time.Unix(rt.LastGC, 0)) > 6*24*time.Hour
 	c.mu.Unlock()
-	if gcDue {
+	if gcDue && dirErr == nil {
 		c.setPhase(key, rt, "gc")
 		if upid, err := pbs.GC(ctx, d.Store); err != nil {
 			problems = append(problems, "Speicher freigeben (GC): "+err.Error())
@@ -831,8 +837,81 @@ func (c *Core) aftercare(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDi
 	c.EventDetails("info", rotationSource, title, msg, det)
 }
 
+// storeDirScript checks that the folder of a removable datastore lies on the disk itself: the
+// folder and its chunk store are real directories on the disk's filesystem, nothing else is
+// mounted below it and nothing in its backup tree is a symbolic link. Whoever holds a disk
+// away from the appliance can change its filesystem; a link could otherwise send the cleanup
+// (prune, GC) or a backup into another datastore of the server. Arguments: mount point,
+// folder relative to it. Exit 3 with the reason when something is wrong.
+const storeDirScript = `# pk95-store-dir
+mp=$1 rel=$2
+fail() { echo "$1"; exit 3; }
+findmnt -rn --mountpoint "$mp" >/dev/null 2>&1 || fail "nicht eingehängt"
+[ "$(realpath -e -- "$mp")" = "$mp" ] || fail "der Einhängepunkt ist ein Verweis"
+dir=$mp
+[ -z "$rel" ] || dir=$mp/$rel
+[ -d "$dir" ] && [ ! -L "$dir" ] || fail "der Datastore-Ordner fehlt oder ist ein Verweis"
+[ "$(realpath -e -- "$dir")" = "$dir" ] || fail "der Datastore-Ordner führt über einen Verweis woandershin"
+dev=$(stat -c %d -- "$mp")
+for p in "$dir" "$dir/.chunks"; do
+	[ -e "$p" ] || [ -L "$p" ] || continue
+	[ ! -L "$p" ] || fail "$p ist ein Verweis"
+	[ "$(stat -c %d -- "$p")" = "$dev" ] || fail "$p liegt nicht auf der Platte"
+done
+sub=$(findmnt -rn -o TARGET | while read -r t; do case "$t" in ("$mp"/*) echo "$t";; esac; done)
+[ -z "$sub" ] || fail "unter dem Datastore ist etwas anderes eingehängt: $sub"
+l=$(find "$dir" -path "$dir/.chunks" -prune -o -type l -print -quit 2>/dev/null)
+[ -z "$l" ] || fail "Verweis im Datastore: $l"
+if [ -d "$dir/.chunks" ]; then
+	l=$(find "$dir/.chunks" -mindepth 1 -maxdepth 1 -type l -print -quit 2>/dev/null)
+	[ -z "$l" ] || fail "Verweis im Datastore: $l"
+fi
+exit 0
+`
+
+// checkStoreDir makes sure a removable datastore is what it claims to be before the appliance
+// cleans it up or backs up onto it (see storeDirScript). Other datastores pass. An error
+// means: do not touch it – the folder is wrong, or it could not be checked (no shell).
+func (c *Core) checkStoreDir(ctx context.Context, pbs *prox.PBS, serverID, store string) error {
+	cfgs, err := pbs.Datastores(ctx)
+	if err != nil {
+		return fmt.Errorf("Datastore-Ordner nicht geprüft: %w", err)
+	}
+	var cfg *prox.DatastoreConfig
+	for i := range cfgs {
+		if cfgs[i].Name == store {
+			cfg = &cfgs[i]
+		}
+	}
+	if cfg == nil {
+		return fmt.Errorf("Datastore %s gibt es auf dem Server nicht mehr", store)
+	}
+	if cfg.BackingDevice == "" {
+		return nil // not on a removable disk
+	}
+	srv, err := c.Server(serverID)
+	if err != nil {
+		return err
+	}
+	run, err := c.Runner(srv)
+	if err != nil {
+		return fmt.Errorf("Datastore-Ordner auf der Platte nicht geprüft (dafür braucht die Appliance den SSH-Zugang zum Backup-Server): %w", err)
+	}
+	rel := strings.Trim(path.Clean("/"+cfg.Path), "/")
+	out, err := run.Run(ctx, "sh", "-c", storeDirScript, "sh", "/mnt/datastore/"+store, rel)
+	if err != nil {
+		if why := strings.TrimSpace(out); why != "" {
+			return fmt.Errorf("Datastore-Ordner auf der Platte stimmt nicht: %s", notify.TruncateRunes(why, 300))
+		}
+		return fmt.Errorf("Datastore-Ordner auf der Platte nicht geprüft: %w", err)
+	}
+	return nil
+}
+
 func (c *Core) prune(ctx context.Context, pbs *prox.PBS, store string, r Rotation) error {
-	upid, err := pbs.PruneDatastore(ctx, store, r.SourceNS, rotKeep(r))
+	// The copy job writes the source namespace into the root namespace of the disk (no
+	// "ns" on the job), so the disk is cleaned up from its root, whatever SourceNS is.
+	upid, err := pbs.PruneDatastore(ctx, store, "", rotKeep(r))
 	if err != nil {
 		return err
 	}
@@ -1002,7 +1081,11 @@ func (c *Core) remind(r Rotation, st RotationState, now time.Time) {
 		rows = append(rows, row)
 	}
 	if st.Overdue {
-		msgs = append([]string{"Die letzte USB-Sicherung ist vom " + fmtWhen(st.LastCopy) + ". Bitte schließen Sie eine der Festplatten (" + strings.Join(labels, ", ") + ") an, damit wieder gesichert wird."}, msgs...)
+		last := "Die letzte USB-Sicherung ist vom " + fmtWhen(st.LastCopy) + "."
+		if st.LastCopy == 0 {
+			last = "Auf die Festplatten wurde noch nie gesichert."
+		}
+		msgs = append([]string{last + " Bitte schließen Sie eine der Festplatten (" + strings.Join(labels, ", ") + ") an, damit wieder gesichert wird."}, msgs...)
 	}
 	if len(msgs) == 0 {
 		return

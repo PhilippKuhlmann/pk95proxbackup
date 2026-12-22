@@ -29,6 +29,7 @@ type selfRunState struct {
 	Busy      []string `json:"busy,omitempty"`
 	Postponed string   `json:"postponed,omitempty"` // why the last planned update did not happen
 	Installed string   `json:"installed,omitempty"` // version installed at the last planned time
+	CheckErr  string   `json:"check_err,omitempty"` // why the last look for a new version failed
 }
 
 // SelfAutoUpdateInfo is the plan and its state for the settings page.
@@ -119,7 +120,14 @@ func (c *Core) RunSelfAutoUpdate(ctx context.Context, now time.Time) {
 	}
 	if !in { // the window ended while the appliance waited for work to finish
 		r.Phase = "done"
-		r.Postponed = fmt.Sprintf("Am %s lief bis zum Ende des Zeitfensters noch: %s.", dayText(r.Day), strings.Join(r.Busy, ", "))
+		switch {
+		case len(r.Busy) > 0:
+			r.Postponed = fmt.Sprintf("Am %s lief bis zum Ende des Zeitfensters noch: %s.", dayText(r.Day), strings.Join(r.Busy, ", "))
+		case r.CheckErr != "":
+			r.Postponed = fmt.Sprintf("Am %s ließ sich bis zum Ende des Zeitfensters nicht nach einer neuen Version suchen: %s.", dayText(r.Day), strings.TrimSuffix(r.CheckErr, "."))
+		default:
+			r.Postponed = fmt.Sprintf("Am %s kam das Update bis zum Ende des Zeitfensters nicht zustande.", dayText(r.Day))
+		}
 		save()
 		c.Event("warning", "Appliance", "Update der Appliance verschoben",
 			r.Postponed+" Das Update folgt zum nächsten geplanten Termin – oder jetzt per Klick unter Einstellungen → Aktualisierung.")
@@ -130,9 +138,11 @@ func (c *Core) RunSelfAutoUpdate(ctx context.Context, now time.Time) {
 		r.Checked = now.Unix()
 		var err error
 		if info, err = c.CheckUpdate(ctx); err != nil {
+			r.CheckErr = err.Error()
 			save() // GitHub not reachable: ask again in half an hour, within the window
 			return
 		}
+		r.CheckErr = ""
 	}
 	if !info.Available {
 		r.Phase, r.Busy, r.Postponed = "done", nil, ""

@@ -185,23 +185,31 @@ func (c *Core) setGuests(ctx context.Context, r Rotation) ([]guestSize, error) {
 	if err != nil {
 		return nil, err
 	}
-	groups, err := pbs.Groups(ctx, r.SourceStore)
+	// What the copy job takes: the source namespace and the namespaces below it.
+	groups, err := pbs.AllGroups(ctx, r.SourceStore)
 	if err != nil {
 		return nil, err
 	}
 	sizes := map[string]int64{}
-	if snaps, err := pbs.Snapshots(ctx, r.SourceStore, r.SourceNS); err == nil {
+	if snaps, err := pbs.AllSnapshots(ctx, r.SourceStore); err == nil {
 		for _, s := range snaps {
-			sizes[s.Type+"/"+s.ID] = max(sizes[s.Type+"/"+s.ID], s.Size)
+			if k := s.NS + "|" + s.Type + "/" + s.ID; nsWithin(s.NS, r.SourceNS) {
+				sizes[k] = max(sizes[k], s.Size)
+			}
 		}
 	}
 	for _, g := range groups {
-		if g.Type != "vm" && g.Type != "ct" {
+		if g.Type != "vm" && g.Type != "ct" || !nsWithin(g.NS, r.SourceNS) {
 			continue
 		}
-		out = append(out, from(g.ID, g.Comment, sizes[g.Type+"/"+g.ID]))
+		out = append(out, from(g.ID, g.Comment, sizes[g.NS+"|"+g.Type+"/"+g.ID]))
 	}
 	return out, nil
+}
+
+// nsWithin reports whether namespace ns is root or lies below it ("" = the whole datastore).
+func nsWithin(ns, root string) bool {
+	return root == "" || ns == root || strings.HasPrefix(ns, root+"/")
 }
 
 func rotKeep(r Rotation) prox.Keep {

@@ -223,8 +223,9 @@ func (p RestoreTestPlan) wants(id string) bool {
 // ---- state of the running test ----
 
 type rtActive struct {
-	run    *RestoreTestRun
-	cancel context.CancelFunc
+	run     *RestoreTestRun
+	cancel  context.CancelFunc
+	cluster string // ID of the Proxmox VE it tests on
 }
 
 var (
@@ -335,7 +336,7 @@ func (c *Core) StartRestoreTest(planID, by string) (string, error) {
 	if srv, err := c.Server(plan.PBS); err == nil {
 		run.Source = srv.Name + " / " + plan.Store
 	}
-	rtCur = &rtActive{run: run, cancel: cancel}
+	rtCur = &rtActive{run: run, cancel: cancel, cluster: plan.Cluster}
 	rtMu.Unlock()
 	_ = c.St.Put(KindRTRun, run.ID, run)
 	go func() {
@@ -407,9 +408,16 @@ func (c *Core) runRestoreTest(ctx context.Context, plan RestoreTestPlan, run *Re
 		fail(fmt.Errorf("Sicherungen von %s: %w", plan.Store, err))
 		return
 	}
+	// Only backups of this cluster: on a datastore several clusters share, each writes into
+	// its own namespace, and a test must not restore (or read) another cluster's guests.
+	nss, all, err := c.testNamespaces(ctx, plan)
+	if err != nil {
+		fail(err)
+		return
+	}
 	newest := map[string]prox.Snapshot{}
 	for _, s := range snaps {
-		if s.Type != "vm" && s.Type != "ct" {
+		if s.Type != "vm" && s.Type != "ct" || !all && !nss[s.NS] {
 			continue
 		}
 		k := s.Type + "/" + s.ID
@@ -439,6 +447,10 @@ func (c *Core) runRestoreTest(ctx context.Context, plan RestoreTestPlan, run *Re
 		}
 	})
 	if len(todo) == 0 {
+		if !all && len(nss) == 0 {
+			fail(errors.New("Proxmox VE „" + cl.Name + "“ sichert nicht in " + plan.Store + " – ein Test stellt nur eigene Sicherungen wieder her"))
+			return
+		}
 		fail(errors.New("in " + plan.Store + " gibt es keine passende Sicherung"))
 		return
 	}
@@ -466,6 +478,121 @@ func (c *Core) runRestoreTest(ctx context.Context, plan RestoreTestPlan, run *Re
 	c.RemoveTestStorages(ctx, true)
 	c.finishRun(plan, cl, run, ctx.Err() != nil)
 	c.SyncTestExcludes(context.WithoutCancel(ctx))
+}
+
+// testNamespaces lists the namespaces of the plan's datastore a test on the plan's cluster may
+// take backups from: those its own Proxmox VE storages write into (the root namespace only
+// when one of them does). On a USB disk (rotation set, archive) the namespaces of the source
+// map onto the disk. all is true when nothing tells which cluster wrote the backups (no
+// storage of any cluster reads the datastore or its source, a disk read in from elsewhere).
+func (c *Core) testNamespaces(ctx context.Context, plan RestoreTestPlan) (map[string]bool, bool, error) {
+	name := plan.Cluster
+	if cl, err := c.Cluster(plan.Cluster); err == nil {
+		name = cl.Name
+	}
+	unclear := errors.New("Nicht alle Proxmox VE erreichbar – unklar, welche Sicherungen in " + plan.Store + " zu „" + name + "“ gehören")
+	writers, err := c.storeWriters(ctx, plan.PBS, plan.Store, plan.Cluster)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(writers) > 0 {
+		return writers[plan.Cluster], false, nil
+	}
+	if writers == nil { // a cluster did not answer: it might write into the datastore
+		return nil, false, unclear
+	}
+	// A copy: the source namespace lands in the root namespace of the disk.
+	type origin struct{ server, store, ns string }
+	var from []origin
+	if rots, err := c.Rotations(); err == nil {
+		for _, r := range rots {
+			if r.Direct() || r.ServerID != plan.PBS {
+				continue
+			}
+			for _, d := range r.Disks {
+				if d.Store == plan.Store {
+					from = append(from, origin{r.SourceServer, r.SourceStore, r.SourceNS})
+				}
+			}
+		}
+	}
+	if archs, err := c.Archives(); err == nil {
+		for _, a := range archs {
+			if a.ServerID == plan.PBS && a.Store == plan.Store && !a.Imported && a.SourceServer != "" {
+				from = append(from, origin{a.SourceServer, a.SourceStore, a.SourceNS})
+			}
+		}
+	}
+	out := map[string]bool{}
+	for _, o := range from {
+		w, err := c.storeWriters(ctx, o.server, o.store, plan.Cluster)
+		if err != nil {
+			return nil, false, err
+		}
+		if w == nil {
+			return nil, false, unclear
+		}
+		if len(w) == 0 {
+			return nil, true, nil // nothing known about the source either
+		}
+		for ns := range w[plan.Cluster] {
+			switch {
+			case o.ns == "":
+				out[ns] = true
+			case ns == o.ns:
+				out[""] = true
+			case strings.HasPrefix(ns, o.ns+"/"):
+				out[strings.TrimPrefix(ns, o.ns+"/")] = true
+			}
+		}
+	}
+	if len(from) == 0 {
+		return nil, true, nil
+	}
+	return out, false, nil
+}
+
+// storeWriters lists per cluster the namespaces of a datastore its Proxmox VE storages write
+// into (storages added for a restore test do not count). The storages of own (the cluster of
+// the test) must be readable. When another cluster does not answer and own writes nothing
+// into the datastore, the answer is nil: who wrote the backups is not known.
+func (c *Core) storeWriters(ctx context.Context, serverID, store, own string) (map[string]map[string]bool, error) {
+	clusters, err := c.Clusters()
+	if err != nil {
+		return nil, err
+	}
+	temp := map[string]bool{}
+	for _, t := range c.TestStorages() {
+		temp[t.Cluster+"/"+t.Storage] = true
+	}
+	out := map[string]map[string]bool{}
+	silent := false
+	for _, cl := range clusters {
+		sts, err := c.PVEClient(cl).Storages(ctx)
+		if err != nil {
+			if cl.ID == own {
+				return nil, fmt.Errorf("Speicher von Proxmox VE „%s“: %w", cl.Name, err)
+			}
+			silent = true
+			continue
+		}
+		for _, st := range sts {
+			if st.Type != "pbs" || st.Datastore != store || temp[cl.ID+"/"+st.Storage] {
+				continue
+			}
+			if srv, ok := c.MatchServer(st); !ok || srv.ID != serverID {
+				continue
+			}
+			if out[cl.ID] == nil {
+				out[cl.ID] = map[string]bool{}
+			}
+			out[cl.ID][st.Namespace] = true
+		}
+	}
+	if silent && len(out[own]) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 type storageResult struct {
@@ -516,7 +643,7 @@ func (c *Core) testOne(ctx context.Context, plan RestoreTestPlan, pve *prox.PVE,
 
 	// What will the guest need?
 	var disk, mem int64
-	if conf, err := pbs.SnapshotFile(ctx, plan.Store, "", snap.Type, snap.ID, snap.Time, file); err == nil {
+	if conf, err := pbs.SnapshotFile(ctx, plan.Store, snap.NS, snap.Type, snap.ID, snap.Time, file); err == nil {
 		disk, mem = guestNeeds(string(conf), typ)
 		if n := prox.GuestNameFromConfig(conf); n != "" {
 			set(func(r *RestoreTestResult) {
@@ -562,10 +689,16 @@ func (c *Core) testOne(ctx context.Context, plan RestoreTestPlan, pve *prox.PVE,
 		if !created {
 			return
 		}
-		if plan.Keep && isolated && c.keepTestGuest(context.WithoutCancel(ctx), plan, pve, typ, testID, snap, run, idx) {
+		// A cancelled test keeps nothing; only an isolated guest may stay (its network cut or on
+		// a bridge of its own, no devices of the original).
+		stopped := ctx.Err() != nil
+		if plan.Keep && isolated && !stopped && c.keepTestGuest(context.WithoutCancel(ctx), plan, pve, typ, testID, snap, run, idx) {
 			return
 		}
-		if failed && plan.KeepFail {
+		if failed && plan.KeepFail && !isolated && !stopped {
+			set(func(r *RestoreTestResult) { r.Info += " – nicht isoliert, daher nicht behalten" })
+		}
+		if failed && plan.KeepFail && isolated && !stopped {
 			set(func(r *RestoreTestResult) {
 				r.Info += fmt.Sprintf(" – Test-%s %d bleibt zur Untersuchung erhalten", map[string]string{"qemu": "VM", "lxc": "Container"}[typ], testID)
 			})
@@ -1123,8 +1256,51 @@ func hasTag(tags, tag string) bool {
 	return false
 }
 
-// isTestGuest: a guest of a restore test (running or kept) – not a server that needs backups.
-func isTestGuest(tags string) bool { return hasTag(tags, rtTag) || hasTag(tags, rtKeptTag) }
+// testGuestFilter tells which guests of a cluster are the appliance's own test guests – not
+// servers that need backups: the guests of the running test, left-overs of earlier runs
+// (recorded test ID, tag and name prefix) and kept copies (recorded ID and name, tag). A tag
+// alone, which anyone who may edit a guest in Proxmox VE can set, is not enough.
+func (c *Core) testGuestFilter(cl PVECluster) func(g prox.Guest) bool {
+	running := map[int]bool{} // the test running right now on this cluster
+	rtMu.Lock()
+	if rtCur != nil && rtCur.cluster == cl.ID {
+		for _, r := range rtCur.run.Results {
+			if r.TestID > 0 {
+				running[r.TestID] = true
+			}
+		}
+	}
+	rtMu.Unlock()
+	earlier := map[int]bool{} // test guests of earlier runs (see sweepRestoreTests)
+	for _, run := range c.RestoreTestRuns() {
+		if run.Cluster != "" && run.Cluster != cl.Name {
+			continue
+		}
+		for _, r := range run.Results {
+			if r.TestID > 0 {
+				earlier[r.TestID] = true
+			}
+		}
+	}
+	kept := map[int]string{} // VMID → recorded name
+	for _, list := range c.KeptGuests() {
+		for _, k := range list {
+			if k.Cluster == cl.ID {
+				kept[k.VMID] = k.Name
+			}
+		}
+	}
+	return func(g prox.Guest) bool {
+		switch {
+		case running[g.VMID]:
+			return true
+		case earlier[g.VMID] && hasTag(g.Tags, rtTag) && strings.HasPrefix(g.Name, rtPrefix):
+			return true
+		}
+		name, ok := kept[g.VMID]
+		return ok && name != "" && g.Name == name && hasTag(g.Tags, rtKeptTag)
+	}
+}
 
 // stopAndDestroy stops a guest and deletes it with its disks.
 func (c *Core) stopAndDestroy(ctx context.Context, pve *prox.PVE, node, typ string, vmid int) error {
@@ -1145,10 +1321,16 @@ func (c *Core) stopAndDestroy(ctx context.Context, pve *prox.PVE, node, typ stri
 // can be set by anyone who may edit a guest in Proxmox VE: only a guest whose VMID a run of
 // this cluster recorded as its test guest is deleted.
 func (c *Core) sweepRestoreTests(ctx context.Context, pve *prox.PVE, cl PVECluster) {
+	active := ""
+	rtMu.Lock()
+	if rtCur != nil {
+		active = rtCur.run.ID
+	}
+	rtMu.Unlock()
 	ours := map[int]bool{}
 	for _, run := range c.RestoreTestRuns() {
-		if run.Cluster != "" && run.Cluster != cl.Name {
-			continue
+		if run.Cluster != "" && run.Cluster != cl.Name || run.ID == active && run.Status == "running" {
+			continue // the guests of the test running now are its own business
 		}
 		for _, r := range run.Results {
 			if r.TestID > 0 {
@@ -1172,6 +1354,67 @@ func (c *Core) sweepRestoreTests(ctx context.Context, pve *prox.PVE, cl PVEClust
 			}
 		}
 	}
+}
+
+// interruptedNote is the result text of a test a restart of the appliance interrupted.
+const interruptedNote = "Durch einen Neustart der Appliance unterbrochen"
+
+// resumeRestoreTests runs once after the start: a run that a restart of the appliance
+// interrupted would stay "running" for ever – it is marked as cancelled, and the test guests
+// it left on its cluster are removed in the background.
+func (c *Core) resumeRestoreTests(ctx context.Context) {
+	plans := map[string]RestoreTestPlan{}
+	if list, err := c.RestoreTestPlans(); err == nil {
+		for _, p := range list {
+			plans[p.ID] = p
+		}
+	}
+	clusters, _ := c.Clusters()
+	sweep := map[string]PVECluster{}
+	now := time.Now().Unix()
+	rtMu.Lock() // a test started meanwhile is in rtCur before its run is stored
+	active := ""
+	if rtCur != nil {
+		active = rtCur.run.ID
+	}
+	runs, _ := store.List[RestoreTestRun](c.St, KindRTRun)
+	for _, run := range runs {
+		if run.Status != "running" || run.ID == active {
+			continue
+		}
+		run.Status, run.Error = "cancelled", interruptedNote
+		if run.End == 0 {
+			run.End = now
+		}
+		for i := range run.Results {
+			if r := &run.Results[i]; r.Status == "pending" || r.Status == "running" {
+				r.Status, r.Phase, r.Info = "skipped", "", strings.TrimPrefix(r.Info+" – "+interruptedNote, " – ")
+			}
+		}
+		if run.Results == nil {
+			run.Results = []RestoreTestResult{}
+		}
+		_ = c.St.Put(KindRTRun, run.ID, run)
+		for _, cl := range clusters {
+			if p, ok := plans[run.PlanID]; ok && p.Cluster == cl.ID || !ok && run.Cluster == cl.Name {
+				sweep[cl.ID] = cl
+			}
+		}
+	}
+	rtMu.Unlock()
+	if len(sweep) == 0 {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
+		defer cancel()
+		for _, cl := range sweep {
+			if pve, cl, err := c.PVE(cl.ID); err == nil {
+				c.sweepRestoreTests(ctx, pve, cl)
+			}
+		}
+		c.SyncTestExcludes(ctx)
+	}()
 }
 
 func (c *Core) finishRun(plan RestoreTestPlan, cl PVECluster, run *RestoreTestRun, cancelled bool) {

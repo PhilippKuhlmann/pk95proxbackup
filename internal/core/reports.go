@@ -16,12 +16,71 @@ import (
 // node at the same time; they are reported together once all of them have ended.
 const backupWindow = 10 * time.Minute
 
+// seenKeep is how long a task that was dealt with stays remembered: longer than it can be
+// reported at all (reportMaxAge), so that a task that drops out of the list while its server
+// cannot be reached is not reported again when the server is back.
+const (
+	seenKeep     = 3 * 24 * time.Hour
+	reportMaxAge = 24 * time.Hour
+)
+
+// vzdumpSeen is what reportBackups remembers: the runs reported (UPID → end), and per
+// cluster since when the appliance follows it – runs that ended before are history.
+type vzdumpSeen struct {
+	V     int              `json:"v"`
+	Tasks map[string]int64 `json:"tasks"`
+	Since map[string]int64 `json:"since"`
+}
+
+const vzdumpSeenKey = "seen-vzdump-v2"
+
+func (c *Core) loadVzdumpSeen(ov *Overview, now int64) vzdumpSeen {
+	var s vzdumpSeen
+	_ = c.St.GetSetting(vzdumpSeenKey, &s)
+	if s.V == 0 {
+		// Before this version: the runs remembered then count as reported; clusters already
+		// followed then are not new (fresh installation: nothing was remembered).
+		var old map[string]bool
+		_ = c.St.GetSetting("seen-vzdump", &old)
+		s = vzdumpSeen{V: 1, Tasks: map[string]int64{}, Since: map[string]int64{}}
+		for upid := range old {
+			if upid != "-" {
+				s.Tasks[upid] = now
+			}
+		}
+		if len(old) > 0 {
+			for _, cl := range ov.Clusters {
+				s.Since["pve:"+cl.ID] = 1
+			}
+		}
+	}
+	if s.Tasks == nil {
+		s.Tasks = map[string]int64{}
+	}
+	if s.Since == nil {
+		s.Since = map[string]int64{}
+	}
+	return s
+}
+
 // reportBackups turns finished backup runs of Proxmox VE into one event each, with the list
 // of guests and how each one went.
 func (c *Core) reportBackups(ctx context.Context, ov *Overview) {
-	seen := map[string]bool{}
-	_ = c.St.GetSetting("seen-vzdump", &seen)
-	first := len(seen) == 0
+	now := time.Now().Unix()
+	seen := c.loadVzdumpSeen(ov, now)
+	changed := false
+	// A cluster seen online for the first time (new installation, newly added): what it
+	// lists from before is history; its next run is reported.
+	for _, cl := range ov.Clusters {
+		if src := "pve:" + cl.ID; cl.Online && seen.Since[src] == 0 {
+			seen.Since[src], changed = now, true
+		}
+	}
+	for _, t := range ov.Tasks {
+		if strings.HasPrefix(t.Source, "pve:") && seen.Since[t.Source] == 0 {
+			seen.Since[t.Source], changed = now, true
+		}
+	}
 	var done, running []TaskInfo
 	for _, t := range ov.Tasks {
 		if t.Type != "vzdump" || !strings.HasPrefix(t.Source, "pve:") {
@@ -29,20 +88,17 @@ func (c *Core) reportBackups(ctx context.Context, ov *Overview) {
 		}
 		if t.EndTime == 0 {
 			running = append(running, t)
-		} else if !seen[t.UPID] {
-			done = append(done, t)
+			continue
 		}
-	}
-	if len(done) == 0 {
-		return
-	}
-	if first {
-		// First look after installation or an update: remember, do not report the past.
-		for _, t := range done {
-			seen[t.UPID] = true
+		if _, ok := seen.Tasks[t.UPID]; ok {
+			continue
 		}
-		_ = c.St.SetSetting("seen-vzdump", seen)
-		return
+		if t.EndTime < seen.Since[t.Source] || now-t.EndTime > int64(reportMaxAge/time.Second) {
+			// the past (before the appliance followed the cluster, or long over): only remember
+			seen.Tasks[t.UPID], changed = t.EndTime, true
+			continue
+		}
+		done = append(done, t)
 	}
 	sort.Slice(done, func(i, j int) bool { return done[i].StartTime < done[j].StartTime })
 	// group by cluster and start time
@@ -61,7 +117,6 @@ func (c *Core) reportBackups(ctx context.Context, ov *Overview) {
 		}
 		g.tasks = append(g.tasks, t)
 	}
-	changed := false
 	for _, g := range groups {
 		start := g.tasks[0].StartTime
 		busy := false
@@ -75,22 +130,20 @@ func (c *Core) reportBackups(ctx context.Context, ov *Overview) {
 		}
 		c.reportBackupRun(ctx, g.tasks)
 		for _, t := range g.tasks {
-			seen[t.UPID] = true
+			seen.Tasks[t.UPID] = t.EndTime
 		}
 		changed = true
 	}
+	// keep the set small: by age, not by what the overview lists right now (a cluster that
+	// cannot be reached lists nothing for a while)
+	for upid, end := range seen.Tasks {
+		if now-end > int64(seenKeep/time.Second) {
+			delete(seen.Tasks, upid)
+			changed = true
+		}
+	}
 	if changed {
-		// keep the set small: only tasks the overview still lists
-		keep := map[string]bool{}
-		for _, t := range ov.Tasks {
-			if seen[t.UPID] {
-				keep[t.UPID] = true
-			}
-		}
-		if len(keep) == 0 {
-			keep["-"] = true
-		}
-		_ = c.St.SetSetting("seen-vzdump", keep)
+		_ = c.St.SetSetting(vzdumpSeenKey, seen)
 	}
 }
 

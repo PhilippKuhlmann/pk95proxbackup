@@ -207,8 +207,9 @@ func (c *Core) clusterState(ctx context.Context, cl PVECluster) (ClusterState, [
 	// not in the list "in no backup job" Proxmox VE gives, which holds them as well.
 	skip := map[int]bool{}
 	if g, err := pve.Guests(ctx); err == nil {
+		isTest := c.testGuestFilter(cl)
 		for _, x := range g {
-			if x.Template != 0 || isTestGuest(x.Tags) {
+			if x.Template != 0 || isTest(x) {
 				skip[x.VMID] = true
 				continue
 			}
@@ -284,6 +285,7 @@ func (c *Core) Run(ctx context.Context) {
 	go c.narrowStorageReads(ctx)
 	c.resumeUpgrades()
 	c.resumeLocalPBS()
+	c.resumeRestoreTests(ctx)
 	for {
 		if time.Since(localTry) > 2*time.Minute {
 			localTry = time.Now()
@@ -433,16 +435,45 @@ func pctOf(d prox.DatastoreUsage) int {
 	return int(d.Used * 100 / d.Total)
 }
 
+// failedSeen is what checkFailedTasks remembers: the failed tasks dealt with (UPID → end).
+// V is 0 before the first look.
+type failedSeen struct {
+	V     int              `json:"v"`
+	Tasks map[string]int64 `json:"tasks"`
+}
+
+const failedSeenKey = "seen-failed-v2"
+
 // checkFailedTasks reports tasks that ended with an error, with an excerpt of their log.
 // Backups of Proxmox VE are reported by reportBackups (with the list of guests).
 func (c *Core) checkFailedTasks(ctx context.Context, cur *Overview) {
-	var seen map[string]bool
-	_ = c.St.GetSetting("seen-failed", &seen)
-	if seen == nil {
-		seen = map[string]bool{}
+	// Remembered with the end time, for some days (seenKeep): a task that leaves the list
+	// while its server cannot be reached is not reported again when the server is back.
+	var st failedSeen
+	_ = c.St.GetSetting(failedSeenKey, &st)
+	if st.V == 0 {
+		var old map[string]bool // before this version
+		_ = c.St.GetSetting("seen-failed", &old)
+		st = failedSeen{Tasks: map[string]int64{}}
+		for upid := range old {
+			if upid != "-" {
+				st.Tasks[upid] = time.Now().Unix()
+			}
+		}
+		st.V = 1
+		if len(old) == 0 {
+			st.V = -1 // first look: the past is only remembered
+		}
 	}
-	first := len(seen) == 0
-	changed := false
+	if st.Tasks == nil {
+		st.Tasks = map[string]int64{}
+	}
+	first := st.V < 0
+	seen := map[string]bool{}
+	for upid := range st.Tasks {
+		seen[upid] = true
+	}
+	changed := first
 	keep := map[string]bool{}
 	read := c.VerifyResults()
 	// Reader errors held back (readerOutcome) stay here, so they are decided even when the task
@@ -529,11 +560,24 @@ func (c *Core) checkFailedTasks(ctx context.Context, cur *Overview) {
 		}
 		c.EventDetails("critical", t.Server, TaskLabel(t.Type)+" fehlgeschlagen", strings.TrimSpace(t.ID+" "+t.Node)+": "+t.Status, d)
 	}
-	if changed || len(keep) != len(seen) {
-		if len(keep) == 0 {
-			keep["-"] = true
+	byUPID := map[string]int64{}
+	for _, t := range tasks {
+		byUPID[t.UPID] = t.EndTime
+	}
+	for upid := range keep {
+		if _, ok := st.Tasks[upid]; !ok {
+			st.Tasks[upid], changed = byUPID[upid], true
 		}
-		_ = c.St.SetSetting("seen-failed", keep)
+	}
+	for upid, end := range st.Tasks {
+		if now.Unix()-end > int64(seenKeep/time.Second) {
+			delete(st.Tasks, upid)
+			changed = true
+		}
+	}
+	if changed {
+		st.V = 1
+		_ = c.St.SetSetting(failedSeenKey, st)
 	}
 	if len(pending) != 0 || pendingBefore != 0 {
 		_ = c.St.SetSetting("pending-readers", pending)

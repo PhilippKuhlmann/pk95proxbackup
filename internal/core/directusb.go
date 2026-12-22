@@ -560,6 +560,10 @@ func (c *Core) runDirect(ctx context.Context, r Rotation, d RotDisk) error {
 	if err := c.mountStore(ctx, pbs, d.Store); err != nil {
 		return fmt.Errorf("Platte %s einhängen: %w (steckt sie?)", d.Label, err)
 	}
+	// The backup goes into the folder on the disk, never through a link elsewhere.
+	if err := c.checkStoreDir(ctx, pbs, r.ServerID, d.Store); err != nil {
+		return fmt.Errorf("Platte %s: %w", d.Label, err)
+	}
 	pve, _, err := c.PVE(r.Cluster)
 	if err != nil {
 		return err

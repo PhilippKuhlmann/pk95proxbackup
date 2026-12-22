@@ -181,12 +181,12 @@ func (c *Core) scanZPools(ctx context.Context, src, host, node string, list func
 	}
 	seen := map[string]bool{}
 	for _, p := range pools {
+		id := src + "/" + node + "/" + p.Name
+		seen[id] = true // listed: it is there, even when its status cannot be read right now
 		st, err := status(ctx, p.Name)
 		if err != nil {
-			continue
+			continue // keep the last known state
 		}
-		id := src + "/" + node + "/" + p.Name
-		seen[id] = true
 		var old ZPoolState
 		had := c.St.Get(KindZPool, id, &old) == nil
 		z := ZPoolState{ID: id, Source: src, Host: host, Node: node, Name: p.Name, Health: firstNonEmpty(st.State, p.Health),

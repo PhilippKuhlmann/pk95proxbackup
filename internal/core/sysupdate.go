@@ -284,11 +284,13 @@ func (c *Core) finishUpgrade(ctx context.Context, srv PBSServer, u SysUpgrade, r
 	} else {
 		u.State = "ok"
 	}
-	_ = c.St.SetSetting(upgradeKey(srv.ID), u)
-	// the package state has changed: read it again (this also reports a needed reboot)
+	// the package state has changed: read it again (this also reports a needed reboot) –
+	// before the result is stored, so that the automatic run, which goes on as soon as it
+	// sees the result, already finds the reboot the new kernel needs
 	h, _ := c.refreshPackagesQuiet(ctx, srv.ID)
+	_ = c.St.SetSetting(upgradeKey(srv.ID), u)
 	if u.State == "failed" {
-		c.EventDetails("error", srv.Name, "Updates nicht vollständig eingespielt", failure,
+		c.EventDetails("critical", srv.Name, "Updates nicht vollständig eingespielt", failure,
 			&notify.Details{Status: "error", Link: "/einstellungen/aktualisierung", Log: lastN(u.Log, 15)})
 		return u, nil
 	}
@@ -511,12 +513,12 @@ func (c *Core) stepAutoUpdate(ctx context.Context, s PBSServer, a AutoUpdate, r 
 		h, err := c.RefreshPackages(ctx, s.ID)
 		switch {
 		case err != nil:
-			c.Event("error", s.Name, "Automatische Updates ausgefallen", "Paketlisten nicht geladen: "+err.Error())
+			c.Event("critical", s.Name, "Automatische Updates ausgefallen", "Paketlisten nicht geladen: "+err.Error())
 			r.Phase = "done"
 		case h.Updates > 0:
 			_ = c.St.SetSetting(autoRunKey(s.ID), autoRunState{Day: r.Day, Phase: "upgrading", Postponed: r.Postponed})
 			if _, err := c.StartUpgrade(ctx, s.ID, AutoUpdateBy); err != nil {
-				c.Event("error", s.Name, "Automatische Updates nicht gestartet", err.Error())
+				c.Event("critical", s.Name, "Automatische Updates nicht gestartet", err.Error())
 				r.Phase = "done"
 				return
 			}
@@ -574,7 +576,7 @@ func (c *Core) stepAutoUpdate(ctx context.Context, s PBSServer, a AutoUpdate, r 
 		}
 		r.Phase, r.Busy, r.Postponed = "done", nil, ""
 		if err != nil {
-			c.Event("error", s.Name, "Automatischer Neustart fehlgeschlagen", prefixed(c.takePendingUpdate(s.ID))+err.Error())
+			c.Event("critical", s.Name, "Automatischer Neustart fehlgeschlagen", prefixed(c.takePendingUpdate(s.ID))+err.Error())
 		}
 	}
 }

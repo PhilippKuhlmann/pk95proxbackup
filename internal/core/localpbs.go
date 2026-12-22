@@ -294,9 +294,9 @@ func (c *Core) finishLocalPBS(ctx context.Context, op LocalPBSOp, failure string
 	case op.Action == "remove" && op.State == "ok":
 		c.Event("info", "Appliance", "Eigener Backup-Server entfernt", "Proxmox Backup Server ist deinstalliert. Debian spielt seine Sicherheitsupdates jetzt selbst ein.")
 	case op.Action == "install":
-		c.Event("error", "Appliance", "Backup-Server nicht installiert", failure)
+		c.Event("critical", "Appliance", "Backup-Server nicht installiert", failure)
 	default:
-		c.Event("error", "Appliance", "Backup-Server nicht entfernt", failure)
+		c.Event("critical", "Appliance", "Backup-Server nicht entfernt", failure)
 	}
 	return op
 }
@@ -347,9 +347,11 @@ func (c *Core) LocalPBSRemovalCheck(ctx context.Context) (RemovalCheck, error) {
 	}
 	for _, d := range cfgs {
 		chk.Stores = append(chk.Stores, d.Name)
-		if groups, err := pbs.Groups(ctx, d.Name); err == nil {
+		// every namespace: backups of a cluster in its own namespace are lost just the same
+		if groups, err := pbs.AllGroups(ctx, d.Name); err == nil {
 			for _, g := range groups {
-				if g.Type == selfBackupType && g.ID == selfBackupID {
+				// the appliance's own configuration backups (root namespace, written by it)
+				if g.NS == "" && g.Type == selfBackupType && g.ID == selfBackupID && !foreignConfigOwner(g.Owner) {
 					continue
 				}
 				chk.Groups++

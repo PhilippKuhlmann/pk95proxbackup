@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -186,6 +187,9 @@ func (c *Core) rebuildDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskR
 func (c *Core) checkRebuilt(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDisk, rt *diskRuntime) (bad string, err error) {
 	key := rtKey(r, d)
 	c.setPhase(key, rt, "verifying")
+	// The copy job does not start on mount while the disk is read back; afterwards it does
+	// again – also when the check was started before a restart of the appliance.
+	defer c.restoreRunOnMount(context.WithoutCancel(ctx), r)
 	c.mu.Lock()
 	upid := rt.VerifyUPID
 	c.mu.Unlock()
@@ -196,7 +200,6 @@ func (c *Core) checkRebuilt(ctx context.Context, pbs *prox.PBS, r Rotation, d Ro
 	job := r.SyncJobID(d)
 	if r.RunOnMount {
 		_ = pbs.UpdateJob(ctx, "sync", job, prox.Params{"run-on-mount": false})
-		defer func() { _ = c.ApplyRotation(context.WithoutCancel(ctx), c.currentRotation(r)) }()
 	}
 	if err := c.unmountStore(ctx, pbs, d.Store); err != nil {
 		return "", fmt.Errorf("Aushängen vor dem Zurücklesen: %w", err)
@@ -241,18 +244,25 @@ func verifyResult(ctx context.Context, pbs *prox.PBS, upid string) (bad string, 
 }
 
 // currentRotation returns the stored version of a set (it may have changed while a long
-// check ran), or r when it is gone.
-func (c *Core) currentRotation(r Rotation) Rotation {
-	rots, err := c.Rotations()
-	if err != nil {
-		return r
+// check ran); ok is false when the set is gone (or cannot be read).
+func (c *Core) currentRotation(r Rotation) (Rotation, bool) {
+	x, err := c.Rotation(r.ID)
+	if err != nil || x.ID != r.ID {
+		return r, false
 	}
-	for _, x := range rots {
-		if x.ID == r.ID {
-			return x
-		}
+	return x, true
+}
+
+// restoreRunOnMount turns "copy on plug-in" back on after a check that switched it off,
+// following the stored version of the set (nothing when the set was removed meanwhile).
+func (c *Core) restoreRunOnMount(ctx context.Context, r Rotation) {
+	cur, ok := c.currentRotation(r)
+	if !ok || !cur.RunOnMount {
+		return
 	}
-	return r
+	if err := c.ApplyRotation(ctx, cur); err != nil {
+		log.Printf("rotation %s: Kopieren beim Anstecken nicht wieder eingeschaltet: %v", cur.Name, err)
+	}
 }
 
 // resumeRotations runs once after the start: work on a rotation disk that a restart of the
@@ -301,6 +311,10 @@ func (c *Core) resumeRotations(ctx context.Context) {
 			}
 			if vupid == "" {
 				c.setPhase(key, rt, "") // pruning, unmounting … cannot be resumed: release
+				if phase == "verifying" {
+					// The check had switched "copy on plug-in" off before it got going.
+					c.restoreRunOnMount(ctx, r)
+				}
 				continue
 			}
 			c.saveRuntime(key, rt)

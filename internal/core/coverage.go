@@ -340,11 +340,12 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 				nb[g.VMID] = true
 			}
 			jobs, _ := pve.BackupJobs(ctx)
+			isTest := c.testGuestFilter(cl)
 			mu.Lock()
 			jobsOf[cl.ID] = jobs
 			nbKnown[cl.ID] = nbErr == nil
 			for _, g := range list {
-				if g.Template == 0 && !isTestGuest(g.Tags) {
+				if g.Template == 0 && !isTest(g) {
 					gc := GuestCoverage{Guest: g, Cluster: cl.ID, ClusterName: cl.Name, InJob: !nb[g.VMID]}
 					if !gc.InJob {
 						gc.NoBackup = noBackupOf(marks, cl.ID, g)
