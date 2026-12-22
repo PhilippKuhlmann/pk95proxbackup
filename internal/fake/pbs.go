@@ -960,6 +960,10 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				data(w, nil)
 				return
 			}
+			if m == "DELETE" {
+				p.deleteNamespace(w, s, f.Get("ns"), boolv(f.Get("delete-groups")))
+				return
+			}
 			// like PBS: the root namespace and every other one, parents before children
 			out := []map[string]string{}
 			for _, ns := range storeNamespaces(s) {
@@ -1367,6 +1371,45 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		apiErr(w, 404, "Path '"+path+"' not found (demo)")
 	}
+}
+
+// deleteNamespace removes a namespace and those below it like PBS: without deleteGroups only
+// when none of them holds a backup group (PBS removes the empty ones bottom up and fails on
+// the first that is not empty); with it, their snapshots go first (protected ones stay).
+func (p *PBS) deleteNamespace(w http.ResponseWriter, s *store, ns string, deleteGroups bool) {
+	ns = strings.Trim(ns, "/")
+	if ns == "" {
+		apiErr(w, 400, "cannot delete root namespace")
+		return
+	}
+	if !slices.Contains(storeNamespaces(s), ns) {
+		apiErr(w, 400, "namespace '"+ns+"' does not exist")
+		return
+	}
+	below := func(x string) bool { return x == ns || strings.HasPrefix(x, ns+"/") }
+	keep := s.snaps[:0]
+	kept := 0
+	for _, sn := range s.snaps {
+		switch {
+		case !below(sn.NS):
+			keep = append(keep, sn)
+		case !deleteGroups || sn.Protected:
+			keep = append(keep, sn)
+			kept++
+		}
+	}
+	s.snaps = keep
+	s.namespaces = slices.DeleteFunc(s.namespaces, below)
+	if kept > 0 {
+		// the namespaces that still hold groups (and their parents) stay
+		if deleteGroups {
+			apiErr(w, 400, "group only partially deleted due to protected snapshots")
+			return
+		}
+		apiErr(w, 400, "failed to prune namespace, not empty")
+		return
+	}
+	data(w, nil)
 }
 
 // storeNamespaces lists the namespaces of a datastore: the root namespace, those created

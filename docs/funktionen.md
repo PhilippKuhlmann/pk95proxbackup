@@ -139,6 +139,15 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   Sicherungskette, Wiederherstellen, Restore-Tests, Notfall-Wiederherstellung, Langzeitschutz, Löschalarm und die Liste
   der Sicherungen eines Datastores. Zum Wiederherstellen nutzt die Appliance einen Speicher, der genau diesen Namespace
   liest, und trägt ihn bei Bedarf selbst ein.
+- **Namespaces verwalten** (Datastores → Ordner-Symbol): alle Namespaces eines Datastores als Baum, je Namespace die
+  Zahl der Sicherungen und Gäste, ihre Größe (vor Deduplizierung) und wer ihn benutzt – Speicher in Proxmox VE (auch die
+  von Restore-Tests), Kopierjobs auf allen verbundenen Backup-Servern (Quelle oder Ziel), Wechselplatten-Sätze,
+  Linux-Server und die Sicherung der Appliance (`pk95-appliance`). Administratoren legen neue Namespaces an (Regeln wie
+  in PBS: Buchstaben, Ziffern, `- . _`, höchstens 31 Zeichen je Ebene und 7 Ebenen) und löschen einen Namespace nur,
+  wenn er leer ist (auch alles darunter) und nichts ihn benutzt; ist eine Quelle nicht erreichbar, bleibt Löschen
+  gesperrt. Sicherungen werden dabei nie gelöscht – die Appliance fragt den Backup-Server ohne „delete-groups“, er
+  lehnt einen Namespace mit Sicherungen also selbst ab. Die Wurzel und `pk95-appliance` bleiben immer. USB-Platten
+  zeigen ihre Namespaces, solange sie eingehängt sind.
 - **Bandbreite und Zeitfenster:** je Backup-Server Grenzen für Empfangen und Senden – immer oder zu festen Zeiten
   (z. B. Mo–Fr 7–19 Uhr), für alle oder bestimmte Adressen (Traffic Control von PBS). Je Kopierjob eine Obergrenze und
   „spätestens fertig um“: Läuft die Kopie dann noch, hält die Appliance sie an, der nächste Lauf setzt fort. Für

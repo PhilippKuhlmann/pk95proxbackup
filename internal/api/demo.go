@@ -51,6 +51,7 @@ var demoOpen = map[string]bool{
 	"GET /api/pbs/{id}/traffic": true, "GET /api/pbs/{id}/sync": true, "GET /api/pbs/{id}/foreign": true, "GET /api/pbs/{id}/foreign/scan": true,
 	"GET /api/pbs/{id}/datastores": true, "GET /api/pbs/{id}/datastores/{store}/space": true,
 	"GET /api/pbs/{id}/datastores/{store}/grow": true, "GET /api/pbs/{id}/datastores/{store}/snapshots": true,
+	"GET /api/pbs/{id}/datastores/{store}/namespaces": true,
 	"GET /api/pve": true, "GET /api/pve/{id}/storages": true, "GET /api/pve/{id}/jobs": true, "GET /api/pve/{id}/mail": true,
 	"GET /api/pve/{id}/nodes/{node}/storages": true, "GET /api/pve/{id}/nodes/{node}/bridges": true,
 	"GET /api/enckeys": true, "GET /api/guests": true, "GET /api/guests/snapshots": true, "GET /api/guests/backups": true, "GET /api/rto": true,

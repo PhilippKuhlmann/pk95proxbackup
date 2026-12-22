@@ -1830,6 +1830,7 @@ PAGES["/datastores"] = async (el, token) => {
           <button class="ib" type="button" title="Speicher jetzt freigeben (Garbage Collection)" aria-label="Speicher freigeben" data-act="gc" data-store="${esc(d.name)}" ${mounted ? "" : "disabled"}>${icon("sparkles")}</button>
           <button class="ib" type="button" title="Jetzt prüfen (Verify)" aria-label="Prüfen" data-act="verify" data-store="${esc(d.name)}" ${mounted ? "" : "disabled"}>${icon("shield")}</button>
           ${!d.removable && !s3Of(d) ? `<button class="ib" type="button" title="Wer belegt den Platz? (Platz je Gast)" aria-label="Platz je Gast in ${esc(d.name)}" data-space="${esc(d.name)}" ${mounted ? "" : "disabled"}>${icon("chart")}</button>` : ""}
+          <button class="ib" type="button" title="Namespaces" aria-label="Namespaces in ${esc(d.name)}" data-ns="${esc(d.name)}" ${mounted ? "" : "disabled"}>${icon("folder")}</button>
           ${!d.removable && !s3Of(d) && can("admin") ? `<button class="ib" type="button" title="Datastore vergrößern" aria-label="Vergrößern" data-grow="${esc(d.name)}">${icon("expand")}</button>` : ""}
           <button class="ib" type="button" title="Aufbewahrung und Zeitpläne" aria-label="Einstellungen" data-edit="${esc(d.name)}">${icon("cog")}</button>
           <button class="ib red" type="button" title="Entfernen" aria-label="Entfernen" data-del="${esc(d.name)}">${icon("trash")}</button></div></td></tr>`; }).join("")}
@@ -1872,6 +1873,7 @@ PAGES["/datastores"] = async (el, token) => {
     qsa("[data-edit]", box).forEach((b) => b.onclick = () => datastoreSettings(srv, list.find((d) => d.name === b.dataset.edit), draw));
     qsa("[data-grow]", box).forEach((b) => b.onclick = () => growDialog(srv, b.dataset.grow, draw, b));
     qsa("[data-space]", box).forEach((b) => b.onclick = () => spaceDialog(srv, b.dataset.space));
+    qsa("[data-ns]", box).forEach((b) => b.onclick = () => namespacesDialog(srv, b.dataset.ns));
     qsa("[data-del]", box).forEach((b) => b.onclick = () => datastoreDelete(srv, b.dataset.del, draw, linksOf(srv, { name: b.dataset.del })));
     qsa("[data-connect]", box).forEach((b) => b.onclick = () => connectStoreDialog(srv, b.dataset.connect, linksOf(srv, { name: b.dataset.connect }), draw));
   };
@@ -2026,6 +2028,61 @@ function spaceDialog(srv, store) {
     } catch (e) { qs("[data-body]", dlg).innerHTML = callout("red", "Nicht geladen", esc(e.message)); }
   };
   qs("[data-measure]", dlg).onclick = (e) => run(e.currentTarget, async () => { draw(await POST(url)); clearTimeout(timer); timer = setTimeout(load, 1500); });
+  load();
+}
+
+// namespacesDialog lists the namespaces of a datastore with their backups and who uses them;
+// admins create new ones and delete those that are empty and unused (never backups).
+function namespacesDialog(srv, store) {
+  const admin = can("admin");
+  const dlg = openDialog(`${dlgHead({ ic: "folder", title: `Namespaces: ${esc(store)}`, text: esc(srv.name) })}
+    <div class="dlg-body" data-body><div class="row flex"><span class="spinner"></span> Lade …</div></div>
+    <div class="dlg-foot">${admin ? `<button class="btn gray" type="button" data-new hidden>${icon("plus")} Namespace anlegen</button>` : ""}<span class="spacer"></span><button class="btn" type="button" data-close>Schließen</button></div>`, "xwide");
+  const url = `/api/pbs/${enc(srv.id)}/datastores/${enc(store)}/namespaces`;
+  let list = [];
+  const depth = (ns) => (ns ? ns.split("/").length : 0);
+  const draw = (r) => {
+    const body = qs("[data-body]", dlg);
+    const add = qs("[data-new]", dlg);
+    if (add) add.hidden = !r.mounted;
+    if (!r.mounted) { body.innerHTML = callout("yellow", "Platte nicht eingehängt", "Die Namespaces stehen auf der Platte. Zum Ansehen und Anlegen den Datastore zuerst einhängen."); return; }
+    list = r.namespaces;
+    body.innerHTML = (r.unknown?.length ? callout("yellow", "Nicht alles erreichbar – Löschen gesperrt", `Was diese Quellen benutzen, fehlt in der Liste: ${r.unknown.map(esc).join("; ")}.`) : "") +
+      `<div class="table-wrap"><table class="resp"><thead><tr><th>Namespace</th><th class="num">Sicherungen</th><th class="num">Größe</th><th>Benutzt von</th>${admin ? "<th></th>" : ""}</tr></thead><tbody>
+      ${list.map((n) => {
+        const dp = depth(n.ns);
+        const name = n.ns ? n.ns.split("/").pop() : "Wurzel";
+        const quiet = n.ns && !n.deletable && !n.snapshots && !n.uses.length; // the reason is not visible otherwise
+        return `<tr><td data-l="Namespace"><div style="padding-left:${Math.max(0, dp - 1) * 18}px"><div class="t-main">${n.ns ? `<span class="mono">${esc(name)}</span>` : "<b>Wurzel</b>"}</div>${dp > 1 ? `<div class="t-sub mono">${esc(n.ns)}</div>` : ""}</div></td>
+          <td data-l="Sicherungen" class="num">${n.snapshots ? `${n.snapshots}<div class="t-sub">${n.groups} ${n.groups === 1 ? "Gast/Server" : "Gäste/Server"}</div>` : '<span class="muted">—</span>'}</td>
+          <td data-l="Größe" class="num">${n.size ? fmtBytes(n.size) : '<span class="muted">—</span>'}</td>
+          <td data-l="Benutzt von" class="small">${n.uses.length ? n.uses.map((u) => `<div>${esc(u.label)}</div>`).join("") : '<span class="muted">nichts</span>'}${quiet ? `<div class="t-sub">${esc(n.reason)}</div>` : ""}</td>
+          ${admin ? `<td class="act">${n.ns ? `<button class="ib red" type="button" title="${esc(n.deletable ? "Löschen" : n.reason)}" aria-label="Namespace ${esc(n.ns)} löschen" data-del="${esc(n.ns)}" ${n.deletable ? "" : "disabled"}>${icon("trash")}</button>` : ""}</td>` : ""}</tr>`;
+      }).join("")}</tbody></table></div>
+      <p class="hint mt"><b>Sicherungen</b> und <b>Größe</b> zählen nur, was direkt in diesem Namespace liegt; die Größe ist die Summe der Sicherungen vor Deduplizierung. Löschen lässt sich nur ein Namespace, der leer ist (auch darunter) und den nichts benutzt – Sicherungen werden hier nie gelöscht.</p>`;
+    qsa("[data-del]", body).forEach((b) => b.onclick = async () => {
+      const ns = b.dataset.del;
+      const kids = list.filter((n) => n.ns.startsWith(ns + "/")).length;
+      if (!await confirmDialog({ title: `Namespace ${ns} löschen?`, text: `Er ist leer und wird von nichts benutzt${kids === 1 ? "; der leere Namespace darunter geht mit" : kids ? `; die ${kids} leeren Namespaces darunter gehen mit` : ""}. Sicherungen werden dabei nie gelöscht – liegt inzwischen doch eine darin, lehnt der Backup-Server ab.` })) return;
+      run(b, async () => { await DEL(`${url}?ns=${enc(ns)}`); await load(); }, "Namespace gelöscht.");
+    });
+  };
+  const load = async () => {
+    try {
+      const r = await GET(url);
+      if (dlg.open) draw(r);
+    } catch (e) { qs("[data-body]", dlg).innerHTML = callout("red", "Nicht geladen", esc(e.message)); }
+  };
+  const add = qs("[data-new]", dlg);
+  if (add) add.onclick = () => formDialog({
+    title: `Namespace in ${store} anlegen`, ic: "folder", button: "Anlegen", cls: "",
+    text: "Proxmox VE, Linux-Server und Kopierjobs können danach in diesen Namespace sichern – getrennt von allem anderen im Datastore.",
+    fields: [
+      { name: "name", label: "Name", required: true, mono: true, wide: true, placeholder: "z. B. kunde-mueller", hint: "Buchstaben (ohne Umlaute), Ziffern und - . _ – höchstens 31 Zeichen, bis zu 7 Ebenen." },
+      { name: "parent", label: "Liegt in", type: "select", wide: true, value: "", options: [["", "Wurzel"], ...list.filter((n) => n.ns && depth(n.ns) < 7 && n.ns !== "pk95-appliance" && !n.ns.startsWith("pk95-appliance/")).map((n) => [n.ns, n.ns])] },
+    ],
+    submit: async (v) => { const r = await POST(url, v); toast(`Namespace ${r.ns} angelegt.`); await load(); },
+  });
   load();
 }
 
