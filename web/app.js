@@ -6167,7 +6167,7 @@ async function linuxCheckDialog(v, done) {
   await done();
   const d = openDialog(`${dlgHead({ ic: "terminal", title: `Verbindung zu ${esc(v.name)}`, text: esc(r.os || "Betriebssystem unbekannt") })}
     <div class="dlg-body">${r.problems.length ? callout(r.client ? "red" : "yellow", "Noch nicht bereit", r.problems.map(esc).join("<br>")) : callout("green", "Bereit", `SSH funktioniert, proxmox-backup-client ${esc(r.client)}.`)}
-      ${!r.client ? (r.installable ? `<p class="small">Die Appliance kann proxmox-backup-client mit <span class="mono">apt-get install proxmox-backup-client</span> installieren.</p>` : `<p class="small">Bitte proxmox-backup-client von Hand installieren (Paketquelle von Proxmox für den Client).</p>`) : ""}
+      ${!r.client ? (r.installable ? `<p class="small">Die Appliance kann proxmox-backup-client mit <span class="mono">apt-get install proxmox-backup-client</span> installieren. Fehlt das Paket in den Paketquellen (Debian 13), trägt sie vorher die Client-Paketquelle von Proxmox ein – mit geprüftem Schlüssel, nur für amd64.</p>` : `<p class="small">Bitte proxmox-backup-client von Hand installieren (Paketquelle von Proxmox für den Client).</p>`) : ""}
       <pre class="log" data-out hidden></pre></div>
     <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Schließen</button>${r.installable ? `<button class="btn" type="button" data-install>${icon("download")} Client installieren</button>` : ""}</div>`, "wide");
   const btn = qs("[data-install]", d);

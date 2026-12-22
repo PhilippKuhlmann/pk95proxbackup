@@ -1133,6 +1133,10 @@ df -Pk /tmp | awk 'NR==2 && $4 < 262144 {print "PK95-MISS: weniger als 256 MiB f
 exit 0
 `
 
+// proxmoxKeyringTrixieSHA256 is the checksum Proxmox publishes for the keyring of its Debian 13
+// repositories (proxmox-archive-keyring-trixie.gpg, pbs.proxmox.com/docs/installation.html).
+const proxmoxKeyringTrixieSHA256 = "136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45"
+
 const linuxInstallScript = linuxInstallMarker + `
 [ -r /etc/os-release ] && . /etc/os-release
 case " ${ID:-} ${ID_LIKE:-} " in
@@ -1141,6 +1145,47 @@ case " ${ID:-} ${ID_LIKE:-} " in
 esac
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q 2>&1 || echo "Hinweis: apt-get update meldet Fehler"
+if ! apt-cache policy proxmox-backup-client 2>/dev/null | grep -q 'Candidate: [0-9]'; then
+  # Not in the configured sources (Debian 13 has no package of its own): the client-only
+  # repository of Proxmox, with the keyring checked against the checksum Proxmox publishes.
+  case "${VERSION_CODENAME:-}" in
+    trixie)
+      if [ "$(dpkg --print-architecture)" != amd64 ]; then
+        echo "PK95-ERR: Die Client-Paketquelle von Proxmox gibt es nur für amd64 (dieser Server: $(dpkg --print-architecture)) – bitte proxmox-backup-client von Hand einrichten"
+        exit 3
+      fi
+      key=/usr/share/keyrings/proxmox-archive-keyring.gpg
+      if [ ! -s "$key" ]; then
+        url=https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg
+        tmp=$(mktemp)
+        if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+          apt-get install -y -q wget 2>&1 || true
+        fi
+        if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$tmp" "$url"; else wget -q -O "$tmp" "$url"; fi
+        if [ ! -s "$tmp" ]; then
+          rm -f "$tmp"
+          echo "PK95-ERR: Schlüssel der Paketquelle von Proxmox nicht geladen ($url)"
+          exit 3
+        fi
+        if ! echo "` + proxmoxKeyringTrixieSHA256 + `  $tmp" | sha256sum -c --quiet - >/dev/null 2>&1; then
+          rm -f "$tmp"
+          echo "PK95-ERR: Schlüssel der Paketquelle von Proxmox hat nicht die erwartete Prüfsumme – nichts eingetragen"
+          exit 3
+        fi
+        install -m 0644 "$tmp" "$key" && rm -f "$tmp"
+      fi
+      if ! grep -rqs 'download.proxmox.com/debian/pbs-client' /etc/apt/sources.list /etc/apt/sources.list.d/; then
+        printf 'Types: deb\nURIs: http://download.proxmox.com/debian/pbs-client\nSuites: trixie\nComponents: main\nSigned-By: %s\n' "$key" >/etc/apt/sources.list.d/pbs-client.sources
+        echo "Paketquelle von Proxmox für den Client eingetragen: /etc/apt/sources.list.d/pbs-client.sources"
+      fi
+      apt-get update -q 2>&1 || echo "Hinweis: apt-get update meldet Fehler"
+      ;;
+    *)
+      echo "PK95-ERR: proxmox-backup-client ist nicht in den Paketquellen von ${PRETTY_NAME:-diesem System} – bitte die Client-Paketquelle von Proxmox von Hand eintragen (pbs.proxmox.com/docs/installation.html)"
+      exit 3
+      ;;
+  esac
+fi
 if ! apt-get install -y -q proxmox-backup-client 2>&1; then
   echo "PK95-ERR: apt-get install proxmox-backup-client fehlgeschlagen – ist das Paket in den Paketquellen?"
   exit 3
