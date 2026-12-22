@@ -147,7 +147,10 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   Appliance eine falsche Platte.
   Lässt sich eine Platte nicht mehr lesen (beschädigtes Dateisystem), steht dort die Empfehlung **„Neu aufsetzen“**:
   formatieren, neu befüllen und danach zur Kontrolle von der Platte zurücklesen (ein defektes USB-Gehäuse fällt so auf).
-  Liegt auf den Platten nur die neueste Sicherung, kann die Appliance das auf Wunsch selbst tun und die Kopie wiederholen.
+  Liegt auf den Platten nur die neueste Sicherung, kann die Appliance das auf Wunsch selbst tun und die Kopie wiederholen –
+  aber erst, wenn die Prüfung der Sicherungen auf dem Backup-Server fehlerfrei war (sonst lag der Fehler dort) und auf der
+  Platte nichts liegt, was es auf dem Backup-Server nicht mehr gibt (etwa die letzte Sicherung eines gelöschten Gastes).
+  Sonst bleibt die Platte unverändert, und die Appliance meldet den Grund.
 - **Archiv-Platten (USB):** einmalige Sicherung auf eine eigene Platte zum Mitnehmen oder Einlagern über Jahre –
   nur die neueste Sicherung je Server, auf Wunsch nur ausgewählte Server, danach vollständig geprüft und ausgehängt.
   Später anstecken und „Prüfen“ liest alles erneut; zum Wiederherstellen erscheint die Platte als Quelle.

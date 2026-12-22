@@ -342,6 +342,13 @@ func (c *Core) drOne(ctx context.Context, run *DRRun, i int, pve *prox.PVE, stor
 	}
 	set(func(g *DRGuest) { g.UPID = upid })
 	if _, err := pve.WaitTaskCtx(ctx, upid); err != nil {
+		if errors.Is(err, prox.ErrTaskUnknown) && ctx.Err() == nil {
+			// Not failed: Proxmox VE could not be asked. The guest is not started blind.
+			set(func(g *DRGuest) {
+				g.Status, g.Info = "warning", "Ergebnis der Wiederherstellung unbekannt: "+err.Error()+" – in Proxmox VE nachsehen und den Server bei Bedarf von Hand starten"
+			})
+			return
+		}
 		set(func(g *DRGuest) { g.Status, g.Info = "error", "Wiederherstellung fehlgeschlagen: "+err.Error() })
 		return
 	}

@@ -53,12 +53,15 @@ func (c *Core) noteDamage(r Rotation, d RotDisk, rt *diskRuntime, info string) s
 	rt.Damaged = info
 	failedBefore := rt.RepairFailed
 	recent := time.Since(time.Unix(rt.RepairAt, 0)) < autoRepairPause
+	held := rt.RepairHeld
 	c.mu.Unlock()
 	c.saveRuntime(key, rt)
 	msg := "Die Daten auf der Festplatte „" + d.Label + "“ lassen sich nicht mehr richtig lesen – das Dateisystem auf der Platte ist beschädigt. "
 	switch {
 	case failedBefore:
 		return msg + "Schon nach dem letzten Neuaufsetzen war die Platte fehlerhaft: Bitte USB-Gehäuse, Kabel oder Platte tauschen."
+	case r.AutoRepair && r.SingleCopy() && held != "":
+		return msg + "Automatisch neu aufgesetzt wird sie nicht: " + held
 	case r.AutoRepair && r.SingleCopy() && !recent:
 		go func() {
 			// The work that found the damage still holds the disk: wait until it lets go.
@@ -71,12 +74,25 @@ func (c *Core) noteDamage(r Rotation, d RotDisk, rt *diskRuntime, info string) s
 				}
 				time.Sleep(time.Second)
 			}
+			// Formatting must lose nothing and must hit the right disk: first prove that the
+			// backups on the source are sound (else the error came from there) and that the
+			// disk holds no backup the source does not have.
+			if why := c.autoRepairBlocked(context.Background(), r, d); why != "" {
+				c.mu.Lock()
+				rt.RepairHeld = why
+				c.mu.Unlock()
+				c.saveRuntime(key, rt)
+				c.EventDetails("critical", rotationSource, "Festplatte „"+d.Label+"“ nicht automatisch neu aufgesetzt",
+					why+" Die Platte bleibt unverändert. Bitte die Ursache prüfen; „Neu aufsetzen“ unter Wechselplatten formatiert sie, wenn das gewollt ist.",
+					&notify.Details{Status: "error", Link: "/wechselplatten", Facts: []notify.Fact{diskFact(d)}})
+				return
+			}
 			if err := c.RebuildDisk(context.Background(), r, d, true); err != nil {
 				c.EventDetails("critical", rotationSource, "Festplatte „"+d.Label+"“ konnte nicht neu aufgesetzt werden", err.Error(),
 					&notify.Details{Status: "error", Link: "/wechselplatten"})
 			}
 		}()
-		return msg + "Die Appliance setzt die Platte jetzt automatisch neu auf und wiederholt die Sicherung. Bitte die Platte angeschlossen lassen."
+		return msg + "Die Appliance prüft jetzt die Sicherungen auf dem Backup-Server und ob auf der Platte nichts liegt, was es nur dort gibt. Ist beides in Ordnung, setzt sie die Platte automatisch neu auf und wiederholt die Sicherung. Bitte die Platte angeschlossen lassen."
 	case r.AutoRepair && r.SingleCopy():
 		return msg + "Sie wurde vor kurzem schon automatisch neu aufgesetzt; bitte USB-Gehäuse, Kabel oder Platte prüfen."
 	}
@@ -163,7 +179,7 @@ func (c *Core) rebuildDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskR
 		return fmt.Errorf("Kopierjob anlegen: %w", err)
 	}
 	c.mu.Lock()
-	rt.Damaged, rt.RepairAt, rt.VerifyNext, rt.VerifyWhy, rt.DoneAt = "", time.Now().Unix(), true, "rebuild", 0
+	rt.Damaged, rt.RepairAt, rt.VerifyNext, rt.VerifyWhy, rt.DoneAt, rt.RepairHeld = "", time.Now().Unix(), true, "rebuild", 0, ""
 	// A new disk: failures of the old one are history.
 	rt.LastFail, rt.LastError = 0, ""
 	rt.DamageSeen = rt.SeenUPID // the old failed run is dealt with
@@ -321,4 +337,79 @@ func (c *Core) resumeRotations(ctx context.Context) {
 			c.aftercareWhenFree(ctx, pbs, r, d, rt)
 		}
 	}
+}
+
+// autoRepairBlocked tells why a disk must not be formatted on its own ("" = it may): the
+// failed copy may come from damaged backups on the source, and the disk may hold the only copy
+// of a backup (a guest deleted on the source since). Whatever cannot be proven blocks.
+func (c *Core) autoRepairBlocked(ctx context.Context, r Rotation, d RotDisk) string {
+	if r.Mode == "direct" {
+		return "Auf einer Platte für direkte Sicherungen liegt jede Sicherung nur dort."
+	}
+	src, _, err := c.PBS(r.SourceServer)
+	if err != nil {
+		return "Der Backup-Server mit den Sicherungen ist nicht erreichbar: " + err.Error()
+	}
+	pbs, _, err := c.PBS(r.ServerID)
+	if err != nil {
+		return "Der Backup-Server der Platte ist nicht erreichbar: " + err.Error()
+	}
+	// 1. The source reads back without errors: then the copy failed on the disk.
+	upid, err := src.VerifyAll(ctx, r.SourceStore)
+	if err != nil {
+		return "Die Sicherungen auf " + r.SourceStore + " ließen sich nicht prüfen: " + err.Error()
+	}
+	bad, err := verifyResult(ctx, src, upid)
+	switch {
+	case err != nil:
+		return "Die Sicherungen auf " + r.SourceStore + " ließen sich nicht prüfen: " + err.Error()
+	case bad != "":
+		return "Die Prüfung der Sicherungen auf " + r.SourceStore + " hat Fehler gefunden (" + bad + ") – der Fehler liegt also nicht nur an der USB-Platte."
+	}
+	// 2. Everything on the disk is also on the source.
+	have, err := strictSnapshots(ctx, src, r.SourceStore)
+	if err != nil {
+		return "Die Sicherungen auf " + r.SourceStore + " ließen sich nicht auflisten: " + err.Error()
+	}
+	on, err := strictSnapshots(ctx, pbs, d.Store)
+	if err != nil {
+		return "Was auf der Platte liegt, ließ sich nicht auflisten: " + err.Error()
+	}
+	key := func(s prox.Snapshot) string { return s.Type + "/" + s.ID + "/" + fmt.Sprint(s.Time) }
+	known := map[string]bool{}
+	for _, s := range have {
+		known[key(s)] = true
+	}
+	var only []string
+	for _, s := range on {
+		if !known[key(s)] {
+			only = append(only, s.Type+"/"+s.ID+" vom "+time.Unix(s.Time, 0).Format("02.01.2006 15:04"))
+		}
+	}
+	if len(only) > 0 {
+		list := only
+		if len(list) > 5 {
+			list = append(list[:5:5], "…")
+		}
+		return fmt.Sprintf("Auf der Platte liegen %d Sicherungen, die es auf %s nicht mehr gibt (%s).", len(only), r.SourceStore, strings.Join(list, ", "))
+	}
+	return ""
+}
+
+// strictSnapshots lists the snapshots of all namespaces of a datastore; unlike AllSnapshots it
+// fails when any namespace cannot be read.
+func strictSnapshots(ctx context.Context, pbs *prox.PBS, store string) ([]prox.Snapshot, error) {
+	nss, err := pbs.Namespaces(ctx, store)
+	if err != nil {
+		return nil, err
+	}
+	var out []prox.Snapshot
+	for _, ns := range nss {
+		list, err := pbs.Snapshots(ctx, store, ns)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, list...)
+	}
+	return out, nil
 }

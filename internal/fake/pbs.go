@@ -454,6 +454,11 @@ func (p *PBS) runSync(j *job) string {
 				j.end, j.state = time.Now().Unix(), "datastore '"+target+"' is not mounted"
 				return j.state, nil
 			}
+			if src := p.stores[j.params["remote-store"]]; src != nil && src.corrupt {
+				// The source is damaged: reading its chunks fails (the disk is fine).
+				j.end, j.state = time.Now().Unix(), "sync failed with some errors."
+				return j.state, []string{time.Now().Format(time.RFC3339) + ": [vm/101]: sync group vm/101 failed - unable to load chunk '4e1c…' - Bad message (os error 74)"}
+			}
 			if dst.corrupt {
 				j.end, j.state = time.Now().Unix(), "sync failed with some errors."
 				var lines []string
@@ -762,7 +767,7 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// one group, with the rules of the Backup Server; dry-run only reports
 			var group []prox.Snapshot
 			for _, sn := range s.snaps {
-				if sn.Type == f.Get("backup-type") && sn.ID == f.Get("backup-id") {
+				if sn.NS == f.Get("ns") && sn.Type == f.Get("backup-type") && sn.ID == f.Get("backup-id") {
 					group = append(group, sn)
 				}
 			}
@@ -777,7 +782,7 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !boolv(f.Get("dry-run")) {
 				keep := s.snaps[:0]
 				for _, sn := range s.snaps {
-					if sn.Type != f.Get("backup-type") || sn.ID != f.Get("backup-id") || marks[sn.Time] {
+					if sn.NS != f.Get("ns") || sn.Type != f.Get("backup-type") || sn.ID != f.Get("backup-id") || marks[sn.Time] {
 						keep = append(keep, sn)
 					}
 				}
@@ -788,8 +793,8 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// keep-last only (enough for the demo and the tests)
 			if n := atoi(f.Get("keep-last")); n > 0 && f.Get("keep-daily")+f.Get("keep-weekly")+f.Get("keep-monthly") == "" {
 				byGroup := map[string][]prox.Snapshot{}
-				for _, sn := range s.snaps {
-					byGroup[sn.Type+"/"+sn.ID] = append(byGroup[sn.Type+"/"+sn.ID], sn)
+				for _, sn := range s.snaps { // a prune job goes through every namespace
+					byGroup[sn.NS+"\x00"+sn.Type+"/"+sn.ID] = append(byGroup[sn.NS+"\x00"+sn.Type+"/"+sn.ID], sn)
 				}
 				s.snaps = nil
 				for _, list := range byGroup {

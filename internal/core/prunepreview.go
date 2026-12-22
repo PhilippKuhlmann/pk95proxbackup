@@ -23,6 +23,7 @@ type PruneMark struct {
 
 // PruneGroup is the preview for one guest.
 type PruneGroup struct {
+	NS        string      `json:"ns,omitempty"` // namespace ("" = root)
 	Type      string      `json:"type"`
 	ID        string      `json:"bid"`
 	Name      string      `json:"name"`
@@ -42,14 +43,16 @@ type PrunePreview struct {
 	Errors      []string     `json:"errors"`
 }
 
-// PrunePreview asks the Backup Server what a cleanup with these rules would keep.
+// PrunePreview asks the Backup Server what a cleanup with these rules would keep. Like the
+// prune job of the datastore (no namespace, no depth limit) it covers every namespace; a
+// namespace that cannot be read fails the preview rather than leaving its backups out.
 func (c *Core) PrunePreview(ctx context.Context, srvID, store string, k prox.Keep) (PrunePreview, error) {
 	out := PrunePreview{Groups: []PruneGroup{}, Errors: []string{}}
 	pbs, _, err := c.PBS(srvID)
 	if err != nil {
 		return out, err
 	}
-	snaps, err := pbs.Snapshots(ctx, store, "")
+	snaps, err := strictSnapshots(ctx, pbs, store)
 	if err != nil {
 		return out, err
 	}
@@ -59,10 +62,13 @@ func (c *Core) PrunePreview(ctx context.Context, srvID, store string, k prox.Kee
 	names := c.guestNames(ctx)
 	newest := map[string]int64{}
 	for _, sn := range snaps {
-		g := sn.Type + "/" + sn.ID
+		g := sn.NS + "\x00" + sn.Type + "/" + sn.ID
 		size[fmt.Sprint(g, "@", sn.Time)] = sn.Size
 		if byGroup[g] == nil {
-			byGroup[g] = &PruneGroup{Type: sn.Type, ID: sn.ID, Name: names[g]}
+			byGroup[g] = &PruneGroup{NS: sn.NS, Type: sn.Type, ID: sn.ID}
+			if sn.NS == "" {
+				byGroup[g].Name = names[sn.Type+"/"+sn.ID] // other namespaces: other clusters
+			}
 			keys = append(keys, g)
 		}
 		if byGroup[g].Name == "" && sn.Comment != "" && sn.Time > newest[g] {
@@ -80,11 +86,15 @@ func (c *Core) PrunePreview(ctx context.Context, srvID, store string, k prox.Kee
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			items, err := pbs.PruneDryRun(ctx, store, "", g.Type, g.ID, k)
+			items, err := pbs.PruneDryRun(ctx, store, g.NS, g.Type, g.ID, k)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				out.Errors = append(out.Errors, g.Type+"/"+g.ID+": "+err.Error())
+				where := g.Type + "/" + g.ID
+				if g.NS != "" {
+					where = g.NS + ": " + where
+				}
+				out.Errors = append(out.Errors, where+": "+err.Error())
 				return
 			}
 			sort.Slice(items, func(i, j int) bool { return items[i].Time > items[j].Time })
@@ -119,6 +129,9 @@ func (c *Core) PrunePreview(ctx context.Context, srvID, store string, k prox.Kee
 		a, b := out.Groups[i], out.Groups[j]
 		if a.Remove != b.Remove {
 			return a.Remove > b.Remove
+		}
+		if a.NS != b.NS {
+			return a.NS < b.NS
 		}
 		if a.Type != b.Type {
 			return a.Type < b.Type

@@ -319,22 +319,49 @@ type TaskStatus struct {
 	StartTime  int64  `json:"starttime"`
 }
 
+// ErrTaskUnknown marks a wait that ended without the result of the task: the server did not
+// answer for TaskOutage, or the time limit ran out while the task still ran. The task may
+// still succeed; it did not fail.
+var ErrTaskUnknown = errors.New("Ergebnis der Aufgabe unbekannt")
+
+type unknownTask struct{ text string }
+
+func (e unknownTask) Error() string        { return e.text }
+func (e unknownTask) Is(target error) bool { return target == ErrTaskUnknown }
+
+// TaskOutage is how long the status of a task may not be readable before a wait gives up:
+// a short outage (restart of the proxy, network) does not end the wait.
+var TaskOutage = 2 * time.Minute
+
 // WaitTask polls a task until it is stopped. statusPath is ".../tasks/<upid>/status".
+// A failed task returns its exit status; a result that could not be read returns an error
+// that is ErrTaskUnknown.
 func (c *Client) waitTask(ctx context.Context, statusPath string, timeout time.Duration) (TaskStatus, error) {
 	deadline := time.Now().Add(timeout)
+	var failing time.Time // since when the status cannot be read
 	for {
 		var st TaskStatus
-		if err := c.Do(ctx, http.MethodGet, statusPath, nil, &st); err != nil {
-			return st, err
-		}
-		if st.Status == "stopped" {
+		err := c.Do(ctx, http.MethodGet, statusPath, nil, &st)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return st, ctx.Err()
+		case err != nil:
+			if failing.IsZero() {
+				failing = time.Now()
+			}
+			if time.Since(failing) >= TaskOutage {
+				return st, unknownTask{fmt.Sprintf("Stand der Aufgabe nicht abrufbar (%v) – sie läuft womöglich weiter, Ergebnis unter Aufgaben", err)}
+			}
+		case st.Status == "stopped":
 			if !TaskOK(st.ExitStatus) {
 				return st, fmt.Errorf("Aufgabe fehlgeschlagen: %s", st.ExitStatus)
 			}
 			return st, nil
+		default:
+			failing = time.Time{}
 		}
 		if time.Now().After(deadline) {
-			return st, errors.New("Aufgabe läuft noch (Zeitlimit erreicht), Stand unter Aufgaben")
+			return st, unknownTask{"Aufgabe läuft noch (Zeitlimit erreicht), Stand unter Aufgaben"}
 		}
 		select {
 		case <-ctx.Done():

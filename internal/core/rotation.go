@@ -241,8 +241,11 @@ type diskRuntime struct {
 	DamageSeen   string `json:"damage_seen,omitempty"`   // failed run already looked at for damage
 	VerifyWhy    string `json:"verify_why,omitempty"`    // rebuild, unplugged
 	VerifyUPID   string `json:"verify_upid,omitempty"`   // the check running on the server
-	UnpluggedAt  int64  `json:"unplugged_at,omitempty"`
-	Saved        string `json:"saved,omitempty"` // direct: what the last backup wrote
+	// RepairHeld is why the disk was not formatted on its own ("" = nothing held it back);
+	// cleared by a good copy or a rebuild by hand.
+	RepairHeld  string `json:"repair_held,omitempty"`
+	UnpluggedAt int64  `json:"unplugged_at,omitempty"`
+	Saved       string `json:"saved,omitempty"` // direct: what the last backup wrote
 	// Owner the backup groups on the disk were last handed to (see handOver; "" never).
 	Owner string `json:"owner,omitempty"`
 }
@@ -616,6 +619,7 @@ func (c *Core) trackJob(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDis
 		rt.LastOK = j.LastRunEnd
 		rt.LastError = ""
 		rt.Damaged = ""
+		rt.RepairHeld = ""
 	} else {
 		rt.LastFail = j.LastRunEnd
 		rt.LastError = j.LastRunState

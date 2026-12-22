@@ -396,7 +396,7 @@ func (c *Core) adoptDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskRun
 		return fmt.Errorf("Kopierjob anlegen: %w", err)
 	}
 	c.mu.Lock()
-	rt.Damaged, rt.RepairAt, rt.VerifyNext, rt.VerifyWhy, rt.DoneAt = "", time.Now().Unix(), true, "rebuild", 0
+	rt.Damaged, rt.RepairAt, rt.VerifyNext, rt.VerifyWhy, rt.DoneAt, rt.RepairHeld = "", time.Now().Unix(), true, "rebuild", 0, ""
 	rt.LastFail, rt.LastError = 0, ""
 	rt.DamageSeen = rt.SeenUPID
 	c.mu.Unlock()
