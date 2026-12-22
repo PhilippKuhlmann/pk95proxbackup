@@ -161,7 +161,7 @@ func (c *Core) BuildMonthlyReport(ctx context.Context, month string) (MonthlyRep
 					g.LastError = r.Info
 				}
 			}
-		case d.Kind == "usb-done" || d.Kind == "usb-failed" ||
+		case d.Kind == "usb-done" || d.Kind == "usb-failed" || d.Kind == "usb-partial" ||
 			d.Kind == "" && e.Source == rotationSource && strings.Contains(e.Title, "USB-Sicherung"):
 			// by set and disk; events from before versions with Kind: by the disk's label
 			label := strings.Trim(factValue(&d, "Festplatte"), "„“")
@@ -177,6 +177,10 @@ func (c *Core) BuildMonthlyReport(ctx context.Context, month string) (MonthlyRep
 				}
 				if d.Kind == "usb-done" || d.Kind == "" && strings.Contains(e.Title, "fertig") {
 					u.Copies++
+					u.LastOK = e.TS
+				} else if d.Kind == "usb-partial" { // a copy, but not of every guest
+					u.Copies++
+					u.Failed++
 					u.LastOK = e.TS
 				} else if d.Kind == "usb-failed" || strings.Contains(e.Title, "fehlgeschlagen") {
 					u.Failed++

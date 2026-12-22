@@ -486,7 +486,7 @@ func (c *Core) noteDirectRuns(ctx context.Context, clusterID string, runs map[st
 			key := rtKey(r, d)
 			rt := c.runtime(key)
 			c.mu.Lock()
-			rt.CopyStart, rt.CopyUPID, rt.Saved = dr.start, "", dr.saved()
+			rt.CopyStart, rt.CopyUPID, rt.Saved, rt.Missed = dr.start, "", dr.saved(), ""
 			if dr.ok > 0 && dr.end > rt.LastOK {
 				rt.LastOK, rt.LastError = dr.end, ""
 			}
@@ -495,6 +495,8 @@ func (c *Core) noteDirectRuns(ctx context.Context, clusterID string, runs map[st
 				rt.LastError = "nicht gesichert: " + strings.Join(dr.failedIDs, ", ")
 				if dr.failed == 0 {
 					rt.LastError = "Sicherung fehlgeschlagen"
+				} else if dr.ok > 0 {
+					rt.Missed = strings.Join(dr.failedIDs, ", ")
 				}
 			}
 			c.mu.Unlock()
