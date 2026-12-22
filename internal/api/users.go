@@ -73,6 +73,7 @@ var routeRole = map[string]string{
 	"GET /api/settings":                         "admin",
 	"GET /api/users":                            "admin",
 	"GET /api/audit":                            "admin",
+	"GET /api/apitokens":                        "admin",
 	"GET /api/pbs/{id}/datastores/{store}/grow": "admin", // runs commands on the Backup Server
 	"GET /api/pbs/{id}/foreign":                 "admin", // only used to read in a foreign disk (admin)
 	"GET /api/pbs/{id}/foreign/scan":            "admin", // mounts a partition as root on the Backup Server
@@ -192,7 +193,7 @@ func (s *Server) auth(pattern string, next http.HandlerFunc) http.Handler {
 
 // actionNames word the routes for the audit log.
 var actionNames = map[string]string{
-	"POST /api/login": "Anmeldung", "POST /api/logout": "Abmeldung", "POST /api/network/check": "Netzwerkverbindungen geprüft",
+	"POST /api/login": "Anmeldung", "POST /api/apitokens": "API-Token angelegt", "DELETE /api/apitokens/{id}": "API-Token widerrufen", "POST /api/logout": "Abmeldung", "POST /api/network/check": "Netzwerkverbindungen geprüft",
 	"PUT /api/settings": "Benachrichtigungen geändert", "POST /api/settings/test": "Testnachricht", "PUT /api/settings/access": "Zugriff geändert",
 	"POST /api/account/password": "Eigenes Passwort geändert", "POST /api/account/totp/enable": "Zwei-Faktor eingeschaltet",
 	"POST /api/account/totp/disable": "Zwei-Faktor ausgeschaltet", "POST /api/account/totp/recovery": "Neue Wiederherstellungscodes",

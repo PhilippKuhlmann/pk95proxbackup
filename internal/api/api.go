@@ -123,6 +123,8 @@ func (s *Server) routes() {
 	pub("POST /api/logout", s.logout)
 	pub("POST /api/setup", s.setup)
 	pub("POST /api/setup/restore", s.setupRestore)
+	// monitoring: an API token or a session (checked in the handler)
+	pub("GET /api/status", s.getStatus)
 
 	a := func(pattern string, h http.HandlerFunc) {
 		s.patterns = append(s.patterns, pattern)
@@ -139,6 +141,9 @@ func (s *Server) routes() {
 	a("POST /api/users/{id}/totp-reset", s.resetUserTOTP)
 	a("DELETE /api/users/{id}/passkeys", s.resetUserPasskeys)
 	a("GET /api/audit", s.listAudit)
+	a("GET /api/apitokens", s.listAPITokens)
+	a("POST /api/apitokens", s.createAPIToken)
+	a("DELETE /api/apitokens/{id}", s.deleteAPIToken)
 
 	a("GET /api/overview", s.overview)
 	a("GET /api/overview/jobs", s.overviewJobs)

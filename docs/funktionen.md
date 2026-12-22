@@ -240,6 +240,14 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   ihn „Als behoben markieren“ lässt – das steht mit Namen unter Ereignisse. Bei Verschlüsselung
   „keine“ meldet sich die Appliance auch ohne TLS am Mailserver an (interne Relays ohne STARTTLS); die Testmail
   lässt sich an eine eigene Adresse schicken.
+- **Abfrage durch das Monitoring** (Einstellungen → API-Zugriff): Checkmk, Zabbix, Uptime Kuma, Prometheus oder
+  PK95 Monitoring lesen über `GET /api/status` den Zustand der Appliance – dieselben Hinweise wie auf der Übersicht,
+  dazu Gesamtzustand (`ok`, `warning`, `critical`), letzte Sicherung, USB-Kopie und Restore-Test, Backup-Server,
+  Cluster, Belegung der Datastores und Wechselplatten-Sätze; mit `?format=prometheus` als Prometheus-Metriken
+  (`pk95pb_status`, `pk95pb_issues`, `pk95pb_last_backup_timestamp_seconds` …). Zugang über einen API-Token
+  (`Authorization: Bearer pk95pb_…`), den ein Administrator anlegt – gültig 30 Tage bis unbegrenzt, nur einmal
+  angezeigt, jederzeit widerrufbar. Ein Token liest nur diese Abfrage und kann nichts ändern; falsche Tokens zählen
+  wie falsche Passwörter, Anlegen und Widerrufen stehen unter Ereignisse.
 - **Ruhe bei Updates und Neustarts:** Je Update kommt eine Meldung mit dem Ergebnis („Updates eingespielt und neu
   gestartet, nach etwa 2 Minuten wieder erreichbar“) statt einer je Schritt; die Schritte stehen unter Ereignisse.
   Startet die Appliance einen Backup-Server selbst neu, meldet sie ihn nicht als ausgefallen – erst wenn er nach

@@ -31,7 +31,8 @@ und Einrichtungscode im Terminal. Die Einzelheiten stehen unter [Installation](#
 - **Schutz:** Verschlüsselung mit Papierschlüssel, Löschschutz gegen Erpressersoftware und Warnung bei auffälligen
   Sicherungen.
 - **Überwachen:** Festplatten (SMART) und ZFS-Pools, Platzprognose und Updates der Backup-Server. Meldungen gehen per
-  E-Mail, Telegram, ntfy, Gotify oder Webhook raus.
+  E-Mail, Telegram, ntfy, Gotify oder Webhook raus; Checkmk, Zabbix oder Prometheus fragen den Zustand über
+  `/api/status` mit einem API-Token ab.
 - **Dokumentieren:** Notfallhandbuch, Sicherungsnachweis und Monatsbericht zum Ausdrucken.
 
 Die Appliance bringt einen eigenen Proxmox Backup Server mit oder verwaltet nur vorhandene Backup-Server. Sie ist ein

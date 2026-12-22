@@ -36,6 +36,7 @@ var demoOpen = map[string]bool{
 	"GET /api/settings/preview":                           true,
 
 	// pages
+	"GET /api/status": true, "GET /api/apitokens": true,
 	"GET /api/users": true, "GET /api/audit": true, "GET /api/account/totp": true, "GET /api/account/passkeys": true,
 	"GET /api/overview": true, "GET /api/overview/jobs": true, "GET /api/overview/next": true,
 	"GET /api/zeitplan": true, "GET /api/zeitplan/vorschlag": true,

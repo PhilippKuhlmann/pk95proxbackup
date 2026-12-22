@@ -1384,7 +1384,9 @@ PAGES["/"] = async (el, token) => {
   const rotSig = (rots) => JSON.stringify((rots || []).map((x) => [x.id, x.overdue, x.plan_state, x.plan_late,
     x.disks.map((d) => [d.key, d.present, d.mounted, d.state, d.phase, d.damaged, d.orphan])]));
   const draw = async (fresh, cached) => {
-    const [r, jr, mt, nx] = cached && last ? last : await Promise.all([GET("/api/overview" + (fresh ? "?fresh=1" : "")), GET("/api/overview/jobs").catch(() => ({ jobs: [] })), GET("/api/maintenance").catch(() => null), GET("/api/overview/next").catch(() => null)]);
+    // cached: draw the last answers again; "ov": fetch only the overview again (its hints follow
+    // the USB disks, which the server reads directly).
+    const [r, jr, mt, nx] = cached === true && last ? last : cached === "ov" && last ? [await GET("/api/overview"), ...last.slice(1)] : await Promise.all([GET("/api/overview" + (fresh ? "?fresh=1" : "")), GET("/api/overview/jobs").catch(() => ({ jobs: [] })), GET("/api/maintenance").catch(() => null), GET("/api/overview/next").catch(() => null)]);
     if (token !== pageToken) return;
     last = [r, jr, mt, nx];
     if (live) r.overview.rotations = live;
@@ -1427,48 +1429,8 @@ PAGES["/"] = async (el, token) => {
     }
     if (r.update && r.update.available) callouts += callout("", `Version ${r.update.latest} ist verfügbar`, `Installiert ist ${esc(r.update.current)}. Das Update dauert etwa eine Minute; laufende Sicherungen in Proxmox laufen weiter.`, `<a class="btn sm" href="/einstellungen/aktualisierung" data-go>Ansehen</a>`);
     const rt = r.restore_test;
-    const issues = [];
-    const issue = (tone, text, href) => issues.push({ tone, text, href });
-    for (const s of servers.filter((s) => !s.online)) issue("error", `${s.name} ist nicht erreichbar`, "/backup-server");
-    for (const c of clusters.filter((c) => !c.online)) issue("error", `${c.name} ist nicht erreichbar`, "/proxmox-ve");
-    for (const s of shares.filter((s) => !s.mounted)) issue("error", `Freigabe ${s.name} ist nicht eingehängt`, "/freigaben");
-    if (failed.length) issue("error", `${failed.length} ${failed.length === 1 ? "Aufgabe ist" : "Aufgaben sind"} in den letzten 24 Stunden fehlgeschlagen`, "/aufgaben?stand=fehler&tage=1");
-    if (rt && rt.status === "error") issue("error", "Der letzte Restore-Test ist fehlgeschlagen", "/restoretests");
-    if (notBacked) issue("warning", `${notBacked} ${notBacked === 1 ? "VM bzw. Container ist" : "VMs und Container sind"} in keinem Sicherungsjob`, "/sicherungen?ohnejob=1");
-    for (const x of rots.filter((x) => x.overdue && !x.disks.some((d) => d.state === "ready"))) issue("warning", `${x.name}: USB-Kopie überfällig (zuletzt ${fmtAgo(x.last_copy)})`, "/wechselplatten");
-    for (const x of rots) for (const d of x.disks.filter((d) => d.orphan))
-      issue("warning", `Wechselplatte „${d.label}“ wurde abgezogen, ohne ausgehängt zu werden`, "/wechselplatten");
-    for (const h of r.server_health || []) {
-      if (h.restart_needed) issue("warning", `${h.name}: Dienste laufen noch mit ${h.running}, installiert ist ${h.installed} – neu laden`, "/backup-server");
-      else if (h.reboot_needed) issue("warning", `${h.name}: Neustart nötig (neuer Kernel ${h.newest_kernel})`, "/backup-server");
-    }
-    for (const x of rots) for (const d of x.disks.filter((d) => d.damaged && !d.phase))
-      issue("error", d.repair_failed ? `Wechselplatte „${d.label}“ speichert nicht zuverlässig – Gehäuse oder Platte tauschen` : `Wechselplatte „${d.label}“ ist beschädigt – neu aufsetzen`, "/wechselplatten");
-    for (const x of rots.filter((x) => x.check_plan && x.plan_late && (x.plan_state === "swap" || x.plan_state === "missing")))
-      issue("warning", `${x.name}: heute ist „${x.plan_today}“ dran – ${x.plan_state === "swap" ? "es steckt die falsche Platte" : "nicht angesteckt"}`, "/wechselplatten");
-    for (const d of stores.filter((d) => d.total && d.used / d.total >= 0.9)) issue("warning", `Datastore ${d.store} ist zu ${pct(d.used, d.total)} % voll`, "/datastores");
-    if (rt && rt.status === "warning") issue("warning", `Letzter Restore-Test: ${rt.ok} von ${rt.total} Servern in Ordnung`, "/restoretests");
-    for (const z of r.zpools || []) issue(z.status, `ZFS-Pool ${z.name} auf ${z.host}: ${z.problem}`, "/festplatten");
-    for (const d of (r.disk_health || {}).issues || []) {
-      if (d.status === "error") issue("error", `Festplatte ${d.label} bald tauschen: ${d.problem}`, "/festplatten");
-      else issue("warning", `Festplatte ${d.label}: ${d.problem}`, "/festplatten");
-    }
-    for (const a of r.stale_archives || []) issue("warning", `Archiv-Platte „${a.name}“ zuletzt angesteckt ${fmtAgo(a.last_seen)} – einmal prüfen`, "/wechselplatten");
-    for (const x of r.space || []) issue(x.state === "critical" ? "error" : "warning", `Datastore ${x.store} auf ${x.server}: ${x.days_left <= 0 ? "voll" : `voraussichtlich in ${x.days_left} ${x.days_left === 1 ? "Tag" : "Tagen"} voll`}`, `/datastores?server=${x.server_id}`);
-    const cov = r.coverage || {};
-    if (cov.bad) issue("warning", `${cov.bad} ${cov.bad === 1 ? "VM bzw. Container hat" : "VMs und Container haben"} eine Lücke in der Sicherungskette${cov.names?.length ? " (" + cov.names.join(", ") + (cov.bad > cov.names.length ? ", …" : "") + ")" : ""}`, "/sicherungen?luecken=1");
-    for (const x of r.damaged || []) issue("error", `${x.damaged.length} ${x.damaged.length === 1 ? "beschädigte Sicherung" : "beschädigte Sicherungen"} auf ${x.server_name} / ${x.store} – betroffene Server neu sichern`, `/datastores?server=${x.server_id}`);
-    for (const a of r.anomalies || []) issue("warning", `Auffällige Sicherung: ${guestKind(a.type)} ${a.guest_id}${a.name ? " " + a.name : ""} – ${a.text}`, "/sicherungen?auffaellig=1");
-    const hb = r.handbook || {};
-    if (servers.length && hb.state === "never" && can("admin")) issue("warning", "Das Notfallhandbuch ist noch nicht ausgedruckt", "/notfallhandbuch");
-    else if (hb.state === "changed") issue("warning", `Notfallhandbuch veraltet – geändert: ${hb.changed.join(", ")}`, "/notfallhandbuch");
-    else if (hb.state === "old") issue("warning", "Notfallhandbuch seit über einem halben Jahr nicht neu ausgedruckt", "/notfallhandbuch");
-    for (const h of r.host_issues || []) issue("warning", h.error ? `Host-Sicherung von ${h.node} fehlgeschlagen: ${h.error}` : `Host-Sicherung von ${h.node} zuletzt ${fmtAgo(h.last_ok)}`, `/hosts?cluster=${enc(h.cluster)}&node=${enc(h.node)}`);
-    for (const f of r.notify_failures || []) issue("warning", `${f.label}-Benachrichtigungen kommen nicht an: ${f.error}`, "/benachrichtigungen");
-    for (const k of r.unsaved_keys || []) issue("warning", `Schlüssel „${k}“ hat noch keine Kopie außer Haus – ausdrucken oder als Datei sichern`, "/verschluesselung");
-    const sb = r.selfbackup || {};
-    if (servers.length && !sb.enabled) issue("warning", "Die Konfiguration der Appliance wird nicht gesichert", "/einstellungen/sicherung");
-    else if (sb.enabled && sb.last_error) issue("warning", "Konfiguration der Appliance nicht gesichert: " + sb.last_error, "/einstellungen/sicherung");
+    // The hints come from the server (internal/api/overview.go), so /api/status reports the same.
+    const issues = r.issues || [];
     const errors = issues.filter((i) => i.tone === "error").length;
     const tone = errors ? "error" : issues.length ? "warning" : "ok";
     const headline = tone === "ok" ? "Alles in Ordnung" : errors ? `${errors} ${errors === 1 ? "Problem" : "Probleme"}${issues.length > errors ? ` und ${issues.length - errors} ${issues.length - errors === 1 ? "Hinweis" : "Hinweise"}` : ""}` : `${issues.length} ${issues.length === 1 ? "Hinweis" : "Hinweise"}`;
@@ -1540,7 +1502,7 @@ PAGES["/"] = async (el, token) => {
   every(4000, token, async () => {
     if (document.hidden || !(last?.[0].overview.rotations || []).length) return;
     live = (await GET("/api/rotations")).rotations || [];
-    if (token === pageToken && rotSig(live) !== shown) await draw(false, true);
+    if (token === pageToken && rotSig(live) !== shown) await draw(false, "ov");
   });
 };
 
@@ -6498,7 +6460,7 @@ PAGES["/loeschschutz"] = async (el) => {
 // ---------- Einstellungen ----------
 const SET_TABS = [
   ["sicherung", "Sicherung der Appliance", "archive"], ["aktualisierung", "Aktualisierung", "download"],
-  ["zugriff", "Zugriff", "globe"], ["system", "System", "server"], ["konten", "Konten", "user"], ["protokoll", "Protokoll", "list"], ["konto", "Mein Konto", "key"],
+  ["zugriff", "Zugriff", "globe"], ["api", "API-Zugriff", "link"], ["system", "System", "server"], ["konten", "Konten", "user"], ["protokoll", "Protokoll", "list"], ["konto", "Mein Konto", "key"],
 ];
 
 PAGES["/einstellungen"] = async (el) => {
@@ -7558,6 +7520,52 @@ SET_PAGES.protokoll = async (box) => {
   };
   await draw("");
 };
+
+// API tokens for monitoring: each reads GET /api/status and nothing else.
+SET_PAGES.api = async (box) => {
+  const draw = async () => {
+    const r = await GET("/api/apitokens");
+    const url = `${location.origin}/api/status`;
+    box.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">API-Tokens für das Monitoring</div><button class="btn sm" type="button" data-tadd>${icon("plus")} Token anlegen</button></div>
+      <p class="panel-intro" style="padding:0 16px">Checkmk, Zabbix, Uptime Kuma, Prometheus oder PK95 Monitoring fragen damit den Zustand der Appliance ab – dieselben Hinweise wie auf der Übersicht. Ein Token liest nur <code>/api/status</code>, sonst nichts; ändern kann er nichts.</p>
+      ${r.tokens.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Token</th><th>Gültig</th><th>Zuletzt benutzt</th><th></th></tr></thead><tbody>
+      ${r.tokens.map((t) => `<tr><td data-l="Token"><div class="t-main">${esc(t.name)}</div><div class="t-sub">angelegt ${esc(fmtTime(t.created, true))} von ${esc(t.created_by)} · <span class="mono">pk95pb_${esc(t.id)}_…</span></div></td>
+        <td data-l="Gültig">${t.expired ? pill("abgelaufen", "rose") : t.expires ? `bis ${esc(fmtTime(t.expires))}` : '<span class="muted">unbegrenzt</span>'}</td>
+        <td data-l="Zuletzt benutzt" class="small">${t.last_used ? `${esc(fmtAgo(t.last_used))} <span class="mono muted">${esc(t.last_ip || "")}</span>` : '<span class="muted">nie</span>'}</td>
+        <td class="act"><div class="row-actions"><button class="ib red" type="button" title="Widerrufen" aria-label="Token ${esc(t.name)} widerrufen" data-tdel="${esc(t.id)}">${icon("trash")}</button></div></td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="flush-pad">${empty("Noch kein Token")}</div>`}</div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">So fragt das Monitoring ab</div></div>
+        <p class="panel-intro">Die Antwort ist immer 200; der Zustand steht in <code>status</code>: <code>ok</code>, <code>warning</code> oder <code>critical</code>, dazu die Hinweise mit Text und Link.</p>
+        ${codeBlock(`curl -s -H "Authorization: Bearer pk95pb_…" ${url}`)}
+        <p class="panel-intro mt">Für Prometheus dieselbe Adresse mit <code>?format=prometheus</code> (Metriken <code>pk95pb_status</code>, <code>pk95pb_issues</code>, <code>pk95pb_last_backup_timestamp_seconds</code> …).</p>
+        ${codeBlock(`curl -s -H "Authorization: Bearer pk95pb_…" "${url}?format=prometheus"`)}</div>`;
+    bindCopy(box);
+    qs("[data-tadd]", box).onclick = () => formDialog({
+      title: "API-Token anlegen", ic: "link", button: "Anlegen", cls: "",
+      text: "Der Token wird nur einmal angezeigt. Er liest den Zustand der Appliance und kann nichts ändern.",
+      fields: [{ name: "name", label: "Name", placeholder: "z. B. Checkmk", wide: true, hint: "Wofür er gebraucht wird – damit er sich später zuordnen lässt." },
+        { name: "days", label: "Gültig", type: "select", value: "365", wide: true, options: [["30", "30 Tage"], ["90", "90 Tage"], ["365", "1 Jahr"], ["0", "unbegrenzt"]] }],
+      submit: async (v) => { const res = await POST("/api/apitokens", { name: v.name, days: Number(v.days) }); setTimeout(() => apiTokenDialog(res, url), 0); draw(); },
+    });
+    qsa("[data-tdel]", box).forEach((b) => b.onclick = async () => {
+      const t = r.tokens.find((x) => x.id === b.dataset.tdel);
+      if (await confirmDialog({ title: `Token ${t.name} widerrufen?`, text: "Das Monitoring, das ihn benutzt, bekommt danach keine Antwort mehr.", button: "Widerrufen" }))
+        run(b, async () => { await DEL(`/api/apitokens/${enc(t.id)}`); draw(); }, "Widerrufen.");
+    });
+  };
+  await draw();
+};
+
+// apiTokenDialog shows a new API token once; the appliance keeps only its hash.
+function apiTokenDialog(res, url) {
+  const d = openDialog(`
+    ${dlgHead({ ic: "link", title: `Token „${esc(res.name)}“ angelegt`, text: "<b>Er wird nur jetzt angezeigt</b> – bitte gleich im Monitoring eintragen oder im Passwort-Manager ablegen." })}
+    <div class="dlg-body">${codeBlock(res.token)}<p class="small muted mt">Abfrage:</p>${codeBlock(`curl -s -H "Authorization: Bearer ${res.token}" ${url}`)}</div>
+    <div class="dlg-foot"><span class="spacer"></span><button class="btn" type="button" data-done>Token ist gesichert</button></div>`);
+  d.dataset.busy = "1"; // no close by clicking beside it
+  bindCopy(d);
+  qs("[data-done]", d).onclick = () => d.close();
+}
 
 // passkeyPanel lists the passkeys of the account; new ones need the password.
 function passkeyPanel(el, r, reload) {
