@@ -13,9 +13,7 @@ import (
 // Linux servers: administrators set them up, operators may only start a backup, viewers only
 // look; their backups are browsed by administrators like host backups.
 func TestLinuxServersAPI(t *testing.T) {
-	old := fake.HostBackupDuration
-	fake.HostBackupDuration = 0
-	t.Cleanup(func() { fake.HostBackupDuration = old })
+	t.Cleanup(fake.SetHostBackupDuration(0))
 	admin, c := setup(t)
 	if code, out := admin.do("POST", "/api/setup", map[string]string{"code": "ABCD-EFGH", "username": "admin", "password": "0123456789"}, false); code != 200 {
 		t.Fatalf("setup: %d %v", code, out)

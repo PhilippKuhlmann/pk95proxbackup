@@ -7,13 +7,26 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"pk95proxbackup/internal/prox"
 )
 
-// HostBackupDuration is how long a simulated host backup runs (tests shorten it).
-var HostBackupDuration = 4 * time.Second
+// hostBackupDuration is how long a simulated host backup runs (tests shorten it). Atomic: a
+// backup of one test may still run while the next test sets it.
+var hostBackupDuration atomic.Int64
+
+func init() { hostBackupDuration.Store(int64(4 * time.Second)) }
+
+// HostBackupDuration is how long a simulated host backup runs.
+func HostBackupDuration() time.Duration { return time.Duration(hostBackupDuration.Load()) }
+
+// SetHostBackupDuration changes it and returns the function that puts the old value back.
+func SetHostBackupDuration(d time.Duration) (restore func()) {
+	old := hostBackupDuration.Swap(int64(d))
+	return func() { hostBackupDuration.Store(old) }
+}
 
 // NodeShell simulates the SSH login to a Proxmox VE node for the host backup: the backup
 // lands as host/<node> in a datastore of a simulated Backup Server.
@@ -96,7 +109,7 @@ func (n *NodeShell) Run(ctx context.Context, name string, args ...string) (strin
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case <-time.After(HostBackupDuration):
+		case <-time.After(HostBackupDuration()):
 		}
 		n.mu.Lock()
 		n.runs++

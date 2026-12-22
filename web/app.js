@@ -4207,8 +4207,9 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
   const arch = (text) => { const a = text.replace(/\.pxar\.didx$/, ""); return typ === "host" ? ({ etc: "/etc", root: "/root", info: "Systeminfo" }[a] || a) : a; };
   const stack = want.stack.slice();
   const typeIcon = { d: "folder", v: "disk", f: "copy", l: "link", h: "link" };
-  // Files go back only into the guest the backup is of, while it exists (operators and up).
-  const canWriteBack = (typ === "vm" || typ === "ct") && !!g?.exists && can("operator");
+  // Files go back only into the guest the backup is of, while it exists (operators and up). Guests
+  // from a source list say so in exists; those from /api/guests exist when they have a node.
+  const canWriteBack = (typ === "vm" || typ === "ct") && !!(g?.exists ?? g?.node) && can("operator");
   const crumbName = (e) => typ === "vm" && isRoot(e) ? named.get(e.filepath) || where(e) : e.type === "v" && e.text.startsWith("drive-") ? "Platte " + e.text.replace(/^drive-|\.img\.fidx$/g, "") : e.type === "v" ? arch(e.text) : e.text;
   let fresh = true, seek = false, typed = false;
   // go navigates on the user's behalf: the new folder becomes the wanted one.

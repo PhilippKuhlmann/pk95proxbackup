@@ -34,9 +34,7 @@ func hostNode(v core.HostBackupView, n string) core.HostNodeView {
 // The nodes of the demo cluster back up /etc, /root and the system information into the
 // datastore of the appliance with the login of the PVE storage.
 func TestHostBackup(t *testing.T) {
-	old := fake.HostBackupDuration
-	fake.HostBackupDuration = 0
-	t.Cleanup(func() { fake.HostBackupDuration = old })
+	t.Cleanup(fake.SetHostBackupDuration(0))
 	c := newCore(t)
 	ctx := context.Background()
 
@@ -162,9 +160,7 @@ func TestHostSSHOnly(t *testing.T) {
 // The daily run starts once per day (also late, after the appliance was off) and a failed
 // node is tried again after an hour, three times at most.
 func TestHostBackupSchedule(t *testing.T) {
-	old := fake.HostBackupDuration
-	fake.HostBackupDuration = 0
-	t.Cleanup(func() { fake.HostBackupDuration = old })
+	t.Cleanup(fake.SetHostBackupDuration(0))
 	c := newCore(t)
 	shells := map[string]*fake.NodeShell{}
 	for _, n := range []string{"pve1", "pve2"} {

@@ -305,9 +305,7 @@ func TestGrowFreeSpaceUnreadable(t *testing.T) {
 
 // The daily host backup that does not reach Proxmox VE is tried again after an hour.
 func TestHostBackupClusterUnreached(t *testing.T) {
-	old := fake.HostBackupDuration
-	fake.HostBackupDuration = 0
-	t.Cleanup(func() { fake.HostBackupDuration = old })
+	t.Cleanup(fake.SetHostBackupDuration(0))
 	c := newCore(t)
 	shell := &fake.NodeShell{PBS: fake.Current.Local, Store: "backup", Node: "pve1"}
 	c.NodeRunner = func(_ core.PVECluster, node string) hostexec.Runner { return shell }
@@ -337,9 +335,7 @@ func TestHostBackupClusterUnreached(t *testing.T) {
 
 // Two clusters with a node of the same name must not back it up into the same group host/<node>.
 func TestHostBackupNodeNameClash(t *testing.T) {
-	old := fake.HostBackupDuration
-	fake.HostBackupDuration = 0
-	t.Cleanup(func() { fake.HostBackupDuration = old })
+	t.Cleanup(fake.SetHostBackupDuration(0))
 	c := newCore(t)
 	ctx := context.Background()
 	b := addClusterNodes(t, c, []string{"pve1"}, "")

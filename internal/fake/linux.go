@@ -122,7 +122,7 @@ func (l *LinuxShell) backup(ctx context.Context, script, stdin string) (string, 
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()
-	case <-time.After(HostBackupDuration):
+	case <-time.After(HostBackupDuration()):
 	}
 	l.mu.Lock()
 	l.runs++

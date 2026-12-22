@@ -16,9 +16,7 @@ const linuxToken = core.LinuxHostsUser + "!lx-web01"
 
 func fastLinux(t *testing.T) {
 	t.Helper()
-	old := fake.HostBackupDuration
-	fake.HostBackupDuration = 0
-	t.Cleanup(func() { fake.HostBackupDuration = old })
+	t.Cleanup(fake.SetHostBackupDuration(0))
 }
 
 func addWeb01(t *testing.T, c *core.Core, ns string) core.LinuxServer {
