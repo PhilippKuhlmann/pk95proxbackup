@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -468,11 +469,23 @@ func (s *Server) readNotify(w http.ResponseWriter, r *http.Request) (notify.Sett
 	}
 	n := req.Notify
 	cur := s.C.NotifySettings()
-	if n.SMTPPass == "" {
-		n.SMTPPass = cur.SMTPPass
+	errs := map[string]string{}
+	// A stored password or token goes only to the server it was entered for: with another
+	// server it has to be typed again.
+	n.SMTPHost = strings.TrimSpace(n.SMTPHost)
+	if n.SMTPPass == "" && cur.SMTPPass != "" {
+		if strings.EqualFold(n.SMTPHost, cur.SMTPHost) {
+			n.SMTPPass = cur.SMTPPass
+		} else if n.MailEnabled && n.SMTPUser != "" {
+			errs["smtp_password"] = secretAgain
+		}
 	}
-	if n.HookToken == "" {
-		n.HookToken = cur.HookToken
+	if n.HookToken == "" && cur.HookToken != "" {
+		if sameOrigin(n.HookURL, cur.HookURL) {
+			n.HookToken = cur.HookToken
+		} else if n.HookEnabled {
+			errs["hook_token"] = secretAgain
+		}
 	}
 	n.TelegramToken, n.TelegramChat = strings.TrimSpace(n.TelegramToken), strings.TrimSpace(n.TelegramChat)
 	if n.TelegramToken == "" {
@@ -483,8 +496,14 @@ func (s *Server) readNotify(w http.ResponseWriter, r *http.Request) (notify.Sett
 	}
 	if strings.TrimSpace(n.MailTo) == "" { // the recipients are set under "Was wohin" (putChannels)
 		n.MailTo = cur.MailTo
+	} else {
+		for _, a := range notify.MailAddresses(n.MailTo) {
+			if !mailRe.MatchString(a) {
+				errs["mail_to"] = "„" + a + "“ ist keine E-Mail-Adresse."
+				break
+			}
+		}
 	}
-	errs := map[string]string{}
 	if n.MinSeverity == "" { // set under "Was wohin", not on the channels form
 		n.MinSeverity = cur.MinSeverity
 	}
@@ -498,8 +517,9 @@ func (s *Server) readNotify(w http.ResponseWriter, r *http.Request) (notify.Sett
 		if n.SMTPHost == "" || !hostRe.MatchString(n.SMTPHost) {
 			errs["smtp_host"] = "SMTP-Server angeben."
 		}
-		if !strings.Contains(n.MailFrom, "@") {
-			errs["mail_from"] = "Absenderadresse angeben."
+		n.MailFrom = strings.TrimSpace(n.MailFrom)
+		if !mailRe.MatchString(n.MailFrom) {
+			errs["mail_from"] = "Absenderadresse angeben, z. B. backup@firma.de."
 		}
 	}
 	if n.HookEnabled && !strings.HasPrefix(n.HookURL, "http://") && !strings.HasPrefix(n.HookURL, "https://") {
@@ -725,6 +745,28 @@ func (s *Server) listShares(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"shares": s.C.ShareStates(r.Context())})
 }
 
+// storedShare reads a stored share (empty when there is none).
+func (s *Server) storedShare(id string) shares.Share {
+	var sh shares.Share
+	_ = s.C.St.Get(core.KindShare, id, &sh)
+	return sh
+}
+
+// keepSharePassword fills in the stored password of a share when none was typed, but only for
+// the same source and user: it must not go to another server.
+func keepSharePassword(sh *shares.Share, old shares.Share, errs map[string]string) {
+	if sh.Password != "" || old.Password == "" {
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(sh.Source), strings.TrimSpace(old.Source)) && sh.Username == old.Username {
+		sh.Password = old.Password
+		return
+	}
+	if errs["password"] == "" {
+		errs["password"] = secretAgain
+	}
+}
+
 func (s *Server) readShare(w http.ResponseWriter, r *http.Request, id string) (shares.Share, core.PBSServer, bool) {
 	var req shares.Share
 	if !decode(w, r, &req) {
@@ -737,11 +779,11 @@ func (s *Server) readShare(w http.ResponseWriter, r *http.Request, id string) (s
 			return req, core.PBSServer{}, false
 		}
 		req.ID, req.Store, req.ServerID = cur.ID, cur.Store, cur.ServerID
-		if req.Password == "" {
-			req.Password = cur.Password
-		}
 	}
 	errs := req.Validate()
+	if id != "" {
+		keepSharePassword(&req, s.storedShare(id), errs)
+	}
 	srv, err := s.C.Server(req.ServerID)
 	if err != nil {
 		errs["server_id"] = "Backup-Server wählen."
@@ -799,9 +841,9 @@ func (s *Server) testShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if of := r.URL.Query().Get("of"); of != "" && sh.Password == "" {
-		var cur shares.Share
-		if s.C.St.Get(core.KindShare, of, &cur) == nil {
-			sh.Password = cur.Password
+		errs := map[string]string{}
+		if keepSharePassword(&sh, s.storedShare(of), errs); fieldErrs(w, errs) {
+			return
 		}
 	}
 	run, err := s.C.Runner(srv)
@@ -836,10 +878,33 @@ func (s *Server) deleteShare(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	_ = s.C.St.Delete(core.KindShare, sh.ID)
+	if err := s.C.St.Delete(core.KindShare, sh.ID); err != nil {
+		fail(w, err)
+		return
+	}
+	_ = s.C.St.DeleteSetting(shareOfflineKey(sh.ID))
 	s.C.Event("info", "Freigaben", "Freigabe "+sh.Name+" entfernt", "Die Daten auf der Freigabe bleiben erhalten.")
 	s.C.RequestRefresh()
 	ok(w)
+}
+
+// shareOfflineKey is the setting that marks the maintenance mode of a share's datastore as set
+// by the appliance (unmount).
+func shareOfflineKey(id string) string { return "share-offline:" + id }
+
+// maintenanceMode reads the maintenance mode of a datastore ("" none). When it cannot be read,
+// it counts as set, so the appliance does not take over a mode that is not its own.
+func maintenanceMode(ctx context.Context, pbs *prox.PBS, store string) string {
+	cfgs, err := pbs.Datastores(ctx)
+	if err != nil {
+		return "unknown"
+	}
+	for _, c := range cfgs {
+		if c.Name == store {
+			return c.Maintenance
+		}
+	}
+	return ""
 }
 
 func (s *Server) shareAction(w http.ResponseWriter, r *http.Request) {
@@ -858,22 +923,39 @@ func (s *Server) shareAction(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	ctx := r.Context()
+	pbs := s.C.PBSClient(srv)
+	// The datastore on the share goes offline while the share is away, so PBS does not write
+	// into the empty mount point. Only a maintenance mode the appliance set itself is lifted
+	// again: one an administrator set in PBS stays.
+	mark := shareOfflineKey(sh.ID)
+	lift := func() {
+		if err := pbs.UpdateDatastore(ctx, sh.Store, prox.Params{"delete": "maintenance-mode"}); err == nil {
+			_ = s.C.St.DeleteSetting(mark)
+		}
+	}
 	switch r.PathValue("action") {
 	case "mount":
-		err = shares.Mount(r.Context(), run, &sh, true)
-	case "unmount":
-		if sh.Store != "" {
-			pbs := s.C.PBSClient(srv)
-			// Keep PBS from writing while the share is away.
-			_ = pbs.UpdateDatastore(r.Context(), sh.Store, prox.Params{"maintenance-mode": "offline"})
+		err = shares.Mount(ctx, run, &sh, true)
+		var ours bool
+		if err == nil && sh.Store != "" && s.C.St.GetSetting(mark, &ours) == nil && ours {
+			lift()
 		}
-		err = shares.Mount(r.Context(), run, &sh, false)
+	case "unmount":
+		offline := false
+		if sh.Store != "" && maintenanceMode(ctx, pbs, sh.Store) == "" {
+			if e := pbs.UpdateDatastore(ctx, sh.Store, prox.Params{"maintenance-mode": "offline"}); e == nil {
+				offline = true
+				_ = s.C.St.SetSetting(mark, true)
+			}
+		}
+		err = shares.Mount(ctx, run, &sh, false)
+		if err != nil && offline { // still mounted: the datastore can be used again
+			lift()
+		}
 	default:
 		writeErr(w, http.StatusNotFound, "Unbekannte Aktion.")
 		return
-	}
-	if err == nil && r.PathValue("action") == "mount" && sh.Store != "" {
-		_ = s.C.PBSClient(srv).UpdateDatastore(r.Context(), sh.Store, prox.Params{"delete": "maintenance-mode"})
 	}
 	if err != nil {
 		fail(w, err)
@@ -948,6 +1030,8 @@ func (s *Server) saveRotation(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	s.rotMu.Lock()
+	defer s.rotMu.Unlock()
 	id := r.PathValue("id")
 	var cur core.Rotation
 	if id != "" {
@@ -978,26 +1062,12 @@ func (s *Server) saveRotation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Switching what goes onto the disks: the old jobs go, the backups on the disks stay (the
-	// monitor hands their groups to the new writer once a disk is mounted).
+	// monitor hands their groups to the new writer once a disk is mounted). The new jobs come
+	// first: if they cannot be set up, the old ones still run.
 	switched := id != "" && (cur.Direct() != req.Direct() || cur.Direct() && req.Cluster != cur.Cluster)
-	if switched {
-		if cur.Direct() {
-			if err := s.C.RemoveDirect(r.Context(), cur); err != nil {
-				fail(w, err)
-				return
-			}
-			if req.Direct() { // another Proxmox VE: its own storages
-				for i := range req.Disks {
-					req.Disks[i].Storage = ""
-				}
-			}
-		} else {
-			for _, d := range cur.Disks {
-				if err := s.C.RemoveRotationDisk(r.Context(), cur, d); err != nil {
-					fail(w, err)
-					return
-				}
-			}
+	if switched && cur.Direct() && req.Direct() { // another Proxmox VE: its own storages
+		for i := range req.Disks {
+			req.Disks[i].Storage = ""
 		}
 	}
 	if req.Direct() {
@@ -1010,16 +1080,23 @@ func (s *Server) saveRotation(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	if err := s.C.St.Put(core.KindRotation, req.ID, req); err != nil {
+		fail(w, err)
+		return
+	}
+	if switched {
+		if err := s.removeRotationJobs(r.Context(), cur); err != nil {
+			s.C.Event("warning", "Wechselplatten", "Alte Jobs von „"+cur.Name+"“ nicht entfernt", err.Error())
+			fail(w, fmt.Errorf("Gespeichert, aber die bisherigen Jobs ließen sich nicht entfernen: %w", err))
+			return
+		}
+	}
 	if switched && len(req.Disks) > 0 {
 		what := "Die Platten bekommen wieder eine Kopie der Sicherungen von einem Datastore."
 		if req.Direct() {
 			what = "Proxmox VE sichert jetzt direkt auf die angesteckte Platte."
 		}
 		s.C.Event("info", "Wechselplatten", "Satz „"+req.Name+"“ umgestellt", what+" Die Sicherungen auf den Platten bleiben erhalten; sobald eine Platte eingehängt ist, übergibt die Appliance sie an den neuen Schreiber.")
-	}
-	if err := s.C.St.Put(core.KindRotation, req.ID, req); err != nil {
-		fail(w, err)
-		return
 	}
 	s.C.RequestRefresh()
 	writeJSON(w, http.StatusOK, map[string]any{"id": req.ID})
@@ -1046,7 +1123,9 @@ func (s *Server) saveRotationPlan(w http.ResponseWriter, r *http.Request) {
 		}
 		plan[d.Key] = core.RotDisk{Label: d.Label, Days: d.Days, Week: d.Week}
 	}
+	s.rotMu.Lock()
 	_, msg, err := s.C.SetPlan(r.PathValue("id"), req.CheckPlan, plan)
+	s.rotMu.Unlock()
 	if err != nil {
 		fail(w, err)
 		return
@@ -1058,27 +1137,60 @@ func (s *Server) saveRotationPlan(w http.ResponseWriter, r *http.Request) {
 	ok(w)
 }
 
+// clusterGone reports a direct set whose Proxmox VE is no longer connected: there is no job
+// left there that the appliance could remove.
+func (s *Server) clusterGone(rot core.Rotation) bool {
+	if !rot.Direct() {
+		return false
+	}
+	_, err := s.C.Cluster(rot.Cluster)
+	return errors.Is(err, store.ErrNotFound)
+}
+
+// removeRotationJobs removes the jobs that write onto the disks of a set.
+func (s *Server) removeRotationJobs(ctx context.Context, rot core.Rotation) error {
+	if s.clusterGone(rot) {
+		return nil
+	}
+	if rot.Direct() {
+		return s.C.RemoveDirect(ctx, rot)
+	}
+	for _, d := range rot.Disks {
+		if err := s.C.RemoveRotationDisk(ctx, rot, d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Server) deleteRotation(w http.ResponseWriter, r *http.Request) {
+	s.rotMu.Lock()
+	defer s.rotMu.Unlock()
 	rot, err := s.C.Rotation(r.PathValue("id"))
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	for _, d := range rot.Disks {
-		if err := s.C.RemoveRotationDisk(r.Context(), rot, d); err != nil {
-			fail(w, err)
-			return
+	if !s.clusterGone(rot) {
+		for _, d := range rot.Disks {
+			if err := s.C.RemoveRotationDisk(r.Context(), rot, d); err != nil {
+				fail(w, err)
+				return
+			}
 		}
 	}
 	body := "Die Datastores auf den Platten bleiben erhalten."
 	if rot.Direct() {
-		if err := s.C.RemoveDirect(r.Context(), rot); err != nil {
+		if err := s.removeRotationJobs(r.Context(), rot); err != nil {
 			fail(w, err)
 			return
 		}
 		body = "Der Sicherungsjob in Proxmox VE ist gelöscht. Die Platten, ihre Sicherungen und ihre Speicher in Proxmox VE (zum Wiederherstellen) bleiben erhalten."
 	}
-	_ = s.C.St.Delete(core.KindRotation, rot.ID)
+	if err := s.C.St.Delete(core.KindRotation, rot.ID); err != nil {
+		fail(w, err)
+		return
+	}
 	s.C.ForgetRotation(rot)
 	s.C.Event("warning", "Wechselplatten", "Satz „"+rot.Name+"“ entfernt", body)
 	s.C.RequestRefresh()
@@ -1109,14 +1221,7 @@ func (s *Server) addRotationDisk(w http.ResponseWriter, r *http.Request) {
 	if !storeRe.MatchString(req.Store) {
 		errs["store"] = "Datastore-Name: 3–32 Zeichen, Buchstaben, Ziffern, - und _."
 	}
-	for _, d := range rot.Disks {
-		if d.Store == req.Store {
-			errs["store"] = "Diese Platte ist schon im Satz."
-		}
-		if strings.EqualFold(d.Label, req.Label) {
-			errs["label"] = "Diese Bezeichnung gibt es schon."
-		}
-	}
+	s.diskTaken(rot, req.Store, req.Label, errs)
 	if req.Disk != "" && req.Confirm != req.Disk {
 		errs["confirm"] = "Zur Bestätigung den Namen der Platte (" + req.Disk + ") eintippen."
 	}
@@ -1156,6 +1261,23 @@ func (s *Server) addRotationDisk(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Preparing a disk takes minutes: the set may have changed meanwhile. Read it again and
+	// change it under the lock, so no other change of the set gets lost.
+	s.rotMu.Lock()
+	defer s.rotMu.Unlock()
+	serverID := rot.ServerID
+	if rot, err = s.C.Rotation(rot.ID); err != nil {
+		fail(w, err)
+		return
+	}
+	if rot.ServerID != serverID {
+		writeErr(w, http.StatusConflict, "Der Satz wurde inzwischen geändert. Bitte erneut versuchen.")
+		return
+	}
+	errs = map[string]string{}
+	if s.diskTaken(rot, req.Store, req.Label, errs); fieldErrs(w, errs) {
+		return
+	}
 	d := core.RotDisk{Key: core.NewID(2), Store: req.Store, Label: req.Label, Added: time.Now().Unix()}
 	if rot.Direct() {
 		if d.Storage, err = s.directStorage(ctx, rot, d.Store); err != nil {
@@ -1177,6 +1299,34 @@ func (s *Server) addRotationDisk(w http.ResponseWriter, r *http.Request) {
 	ok(w)
 }
 
+// diskTaken notes in errs when the datastore is already a disk of a set on the same server
+// (this one or another: two sets on one disk would overwrite each other's plan) or the label is
+// used in the set.
+func (s *Server) diskTaken(rot core.Rotation, store, label string, errs map[string]string) {
+	for _, d := range rot.Disks {
+		if d.Store == store {
+			errs["store"] = "Diese Platte ist schon im Satz."
+		}
+		if strings.EqualFold(d.Label, label) {
+			errs["label"] = "Diese Bezeichnung gibt es schon."
+		}
+	}
+	if errs["store"] != "" {
+		return
+	}
+	rots, _ := s.C.Rotations()
+	for _, o := range rots {
+		if o.ID == rot.ID || o.ServerID != rot.ServerID {
+			continue
+		}
+		for _, d := range o.Disks {
+			if d.Store == store {
+				errs["store"] = "Diese Platte gehört schon zum Satz „" + o.Name + "“."
+			}
+		}
+	}
+}
+
 func (s *Server) findDisk(w http.ResponseWriter, r *http.Request) (core.Rotation, core.RotDisk, bool) {
 	rot, err := s.C.Rotation(r.PathValue("id"))
 	if err != nil {
@@ -1193,13 +1343,17 @@ func (s *Server) findDisk(w http.ResponseWriter, r *http.Request) (core.Rotation
 }
 
 func (s *Server) removeRotationDisk(w http.ResponseWriter, r *http.Request) {
+	s.rotMu.Lock()
+	defer s.rotMu.Unlock()
 	rot, d, good := s.findDisk(w, r)
 	if !good {
 		return
 	}
-	if err := s.C.RemoveRotationDisk(r.Context(), rot, d); err != nil {
-		fail(w, err)
-		return
+	if !s.clusterGone(rot) {
+		if err := s.C.RemoveRotationDisk(r.Context(), rot, d); err != nil {
+			fail(w, err)
+			return
+		}
 	}
 	keep := rot.Disks[:0]
 	for _, x := range rot.Disks {
@@ -1208,7 +1362,10 @@ func (s *Server) removeRotationDisk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rot.Disks = keep
-	_ = s.C.St.Put(core.KindRotation, rot.ID, rot)
+	if err := s.C.St.Put(core.KindRotation, rot.ID, rot); err != nil {
+		fail(w, err)
+		return
+	}
 	s.C.ForgetRotationDisk(rot, d)
 	s.C.Event("info", "Wechselplatten", "Platte "+d.Label+" aus „"+rot.Name+"“ entfernt", "Der Datastore "+d.Store+" und die Daten auf der Platte bleiben erhalten.")
 	s.C.RequestRefresh()
@@ -1428,4 +1585,19 @@ func (s *Server) overviewNext(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	writeJSON(w, http.StatusOK, map[string]any{"next": s.C.UpcomingRuns(ctx, time.Now(), 5)})
+}
+
+// secretAgain asks for a stored password or token again because the server it goes to changed.
+const secretAgain = "Neues Ziel: bitte das Passwort bzw. den Token erneut eingeben."
+
+// sameEndpoint reports the same host and port (a stored secret may go there again).
+func sameEndpoint(host string, port int, curHost string, curPort int) bool {
+	return curHost != "" && strings.EqualFold(strings.TrimSpace(host), strings.TrimSpace(curHost)) && port == curPort
+}
+
+// sameOrigin reports two URLs with the same scheme, host and port.
+func sameOrigin(a, b string) bool {
+	ua, err1 := url.Parse(strings.TrimSpace(a))
+	ub, err2 := url.Parse(strings.TrimSpace(b))
+	return err1 == nil && err2 == nil && ua.Host != "" && strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }

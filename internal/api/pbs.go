@@ -108,11 +108,15 @@ func (s *Server) savePBS(w http.ResponseWriter, r *http.Request) {
 	if !authIDRe.MatchString(req.AuthID) {
 		errs["auth_id"] = "Form: benutzer@realm!tokenname, z. B. root@pam!pk95"
 	}
-	if req.Secret == "" {
+	// The stored secret is sent only to the address it was entered for.
+	if req.Secret == "" && sameEndpoint(req.Host, req.Port, cur.Host, cur.Port) {
 		req.Secret = cur.Secret
 	}
 	if req.Secret == "" {
 		errs["secret"] = "Secret des API-Tokens angeben."
+		if cur.Secret != "" {
+			errs["secret"] = secretAgain
+		}
 	}
 	if prox.NormalizeFingerprint(req.Fingerprint) == "" {
 		errs["fingerprint"] = "Fingerabdruck abrufen oder eintragen."
@@ -367,7 +371,12 @@ func (s *Server) applyRetention(ctx context.Context, pbs *prox.PBS, store string
 	if err := pbs.UpdateDatastore(ctx, store, setOrDelete(map[string]string{"gc-schedule": rt.GCSched, "comment": rt.Comment})); err != nil {
 		return err
 	}
-	prunes, _ := pbs.Jobs(ctx, "prune")
+	// Without the list it is unknown whether the job exists: switching retention off would
+	// leave the old job running unnoticed.
+	prunes, err := pbs.Jobs(ctx, "prune")
+	if err != nil {
+		return err
+	}
 	pid := pruneJobID(store)
 	exists := false
 	for _, j := range prunes {
@@ -402,7 +411,10 @@ func (s *Server) applyRetention(ctx context.Context, pbs *prox.PBS, store string
 			return err
 		}
 	}
-	verifies, _ := pbs.Jobs(ctx, "verify")
+	verifies, err := pbs.Jobs(ctx, "verify")
+	if err != nil {
+		return err
+	}
 	vid := verifyJobID(store)
 	vexists := false
 	for _, j := range verifies {
@@ -844,6 +856,10 @@ func (s *Server) saveSync(w http.ResponseWriter, r *http.Request) {
 	pbs, srv, err := s.C.PBS(r.PathValue("id"))
 	if err != nil {
 		fail(w, err)
+		return
+	}
+	if strings.HasPrefix(r.PathValue("job"), "pk95r-") {
+		writeErr(w, http.StatusConflict, "Dieser Job gehört zu einem Wechselplatten-Satz und wird dort verwaltet.")
 		return
 	}
 	errs := map[string]string{}

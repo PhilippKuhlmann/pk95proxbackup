@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/netip"
 	"os"
@@ -48,6 +49,8 @@ type Server struct {
 	tickets  map[string]*loginTicket   // password checked, TOTP code still missing
 	confirms map[string]*confirmTicket // password given again (to delete backups)
 	spent    map[string]time.Time      // passkey challenges already used
+
+	rotMu sync.Mutex // read-modify-write of the rotation sets
 
 	challenges *passkey.Challenger
 }
@@ -92,7 +95,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 	}
 	if s.Demo && !s.demoAllows(r) {
 		writeErr(w, http.StatusForbidden, errDemo.Error())
@@ -105,6 +108,9 @@ func (s *Server) routes() {
 	m := s.mux
 	pub := func(pattern string, h http.HandlerFunc) {
 		s.patterns = append(s.patterns, pattern)
+		if strings.HasPrefix(pattern, "POST ") {
+			h = ownPage(h)
+		}
 		m.HandleFunc(pattern, h)
 	}
 	pub("GET /api/session", s.getSession)
@@ -365,6 +371,24 @@ func (s *Server) routes() {
 
 // ---- helpers ----
 
+// ownPage guards the public POST routes (sign-in, sign-out, invitation, setup), which have no
+// session to check: the request must carry X-PK95 or a JSON body. A form of another site can
+// send neither without a CORS preflight, so it cannot sign a browser in or out.
+func ownPage(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-PK95") != "1" && !jsonBody(r) {
+			writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
+			return
+		}
+		h(w, r)
+	}
+}
+
+func jsonBody(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mt == "application/json"
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -532,7 +556,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.C.St.UserByName(strings.TrimSpace(req.Username))
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(req.Password)) != nil {
+	hash := u.Hash
+	if err != nil {
+		hash = dummyHash() // an unknown name takes as long as a wrong password
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil || err != nil {
 		bad = true
 		s.addAudit(store.AuditEntry{TS: time.Now().Unix(), User: strings.TrimSpace(req.Username), IP: ip, Action: "Anmeldung fehlgeschlagen", Status: http.StatusUnauthorized})
 		time.Sleep(400 * time.Millisecond)
@@ -555,6 +583,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.loggedIn(r, u, "Anmeldung")
 	writeJSON(w, http.StatusOK, map[string]any{"user": u.Username, "role": u.Role, "totp_required": s.mustSetUpTOTP(u)})
 }
+
+// dummyHash is a bcrypt hash of a random password, compared when the user name is unknown.
+var dummyHash = sync.OnceValue(func() string {
+	h, _ := bcrypt.GenerateFromPassword([]byte(randomToken(16)), 12)
+	return string(h)
+})
 
 // loggedIn notes a sign-in.
 func (s *Server) loggedIn(r *http.Request, u store.User, how string) {
@@ -655,6 +689,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	s.dropTickets(u.ID)
 	ok(w)
 }
 

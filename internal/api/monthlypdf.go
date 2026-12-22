@@ -182,6 +182,18 @@ func (l *layout) table(cols []pcol, rows [][]pcell) {
 	l.y += 4
 }
 
+// fitText shortens s with "…" until it is no wider than width.
+func fitText(s string, f pdf.Font, size, width float64) string {
+	if pdf.Width(s, f, size) <= width {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && pdf.Width(string(r)+"…", f, size) > width {
+		r = r[:len(r)-1]
+	}
+	return strings.TrimSpace(string(r)) + "…"
+}
+
 // renderMonthlyPDF writes the monthly report as PDF.
 func (s *Server) renderMonthlyPDF(rep core.MonthlyReport) []byte {
 	set := s.C.Monthly()
@@ -206,10 +218,12 @@ func (s *Server) renderMonthlyPDF(rep core.MonthlyReport) []byte {
 			d.Image(logo, x, 32+(28-h)/2, w, h)
 			x += w + 10
 		}
-		d.Text(x, 51, from, pdf.Bold, 14, cBrand)
-		right := "Monatsbericht " + rep.Title
+		// Sender on the left, report and customer on the right: each keeps to its half.
+		half := (pdf.PageW-mLeft-mRight)/2 - 10
+		d.Text(x, 51, fitText(from, pdf.Bold, 14, mLeft+half-x), pdf.Bold, 14, cBrand)
+		right := fitText("Monatsbericht "+rep.Title, pdf.Bold, 9, half)
 		d.Text(pdf.PageW-mRight-pdf.Width(right, pdf.Bold, 9), 44, right, pdf.Bold, 9, cInk)
-		sub := cmp.Or(set.Customer, rep.Host)
+		sub := fitText(cmp.Or(set.Customer, rep.Host), pdf.Regular, 8, half)
 		d.Text(pdf.PageW-mRight-pdf.Width(sub, pdf.Regular, 8), 56, sub, pdf.Regular, 8, cMuted)
 		d.Line(mLeft, 72, pdf.PageW-mRight, 72, 0.6, cLine)
 	}
@@ -218,19 +232,29 @@ func (s *Server) renderMonthlyPDF(rep core.MonthlyReport) []byte {
 	// Status band
 	t := tone(rep.Status)
 	headLines := pdf.Wrap(rep.Headline, pdf.Regular, 10, l.w-30)
-	bandH := 56 + float64(len(headLines))*13
+	titleLines := pdf.Wrap("Monatsbericht "+rep.Title, pdf.Bold, 19, l.w-30)
+	var custLines []string
 	if set.Customer != "" {
-		bandH += 16
+		custLines = pdf.Wrap("für "+set.Customer, pdf.Regular, 10, l.w-30)
+	}
+	bandH := 34 + float64(len(titleLines))*22 + float64(len(custLines))*14 + float64(len(headLines))*13
+	if len(custLines) > 0 {
+		bandH += 2
 	}
 	d.Rect(mLeft, l.y, l.w, bandH, t.wash)
 	d.Rect(mLeft, l.y, 5, bandH, t.accent)
 	y := l.y + 20
 	d.Text(mLeft+18, y, strings.ToUpper(statusWord(rep.Status)+" · Datensicherung"), pdf.Bold, 7.5, t.accent)
-	y += 22
-	d.Text(mLeft+18, y, "Monatsbericht "+rep.Title, pdf.Bold, 19, t.ink)
-	if set.Customer != "" {
-		y += 16
-		d.Text(mLeft+18, y, "für "+set.Customer, pdf.Regular, 10, t.ink)
+	for _, line := range titleLines {
+		y += 22
+		d.Text(mLeft+18, y, line, pdf.Bold, 19, t.ink)
+	}
+	if len(custLines) > 0 {
+		y += 2
+	}
+	for _, line := range custLines {
+		y += 14
+		d.Text(mLeft+18, y, line, pdf.Regular, 10, t.ink)
 	}
 	y += 3
 	for _, line := range headLines {

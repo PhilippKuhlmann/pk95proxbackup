@@ -493,6 +493,7 @@ func (s *Server) setUserPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.C.St.EndSessions(u.ID)
+	s.dropTickets(u.ID)
 	s.C.Event("warning", "Appliance", "Passwort von „"+u.Username+"“ neu gesetzt", "Alle Sitzungen des Kontos sind beendet (von "+currentUser(r).Username+").")
 	ok(w)
 }
@@ -508,6 +509,7 @@ func (s *Server) resetUserTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.C.St.EndSessions(u.ID)
+	s.dropTickets(u.ID)
 	s.C.Event("warning", "Appliance", "Zwei-Faktor-Anmeldung von „"+u.Username+"“ zurückgesetzt", "von "+currentUser(r).Username)
 	ok(w)
 }

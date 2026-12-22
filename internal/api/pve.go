@@ -68,11 +68,15 @@ func (s *Server) savePVE(w http.ResponseWriter, r *http.Request) {
 	if !authIDRe.MatchString(req.TokenID) {
 		errs["token_id"] = "Form: benutzer@realm!tokenname, z. B. root@pam!pk95"
 	}
-	if req.Secret == "" {
+	// The stored secret is sent only to the address it was entered for.
+	if req.Secret == "" && sameEndpoint(req.Host, req.Port, cur.Host, cur.Port) {
 		req.Secret = cur.Secret
 	}
 	if req.Secret == "" {
 		errs["secret"] = "Secret des API-Tokens angeben."
+		if cur.Secret != "" {
+			errs["secret"] = secretAgain
+		}
 	}
 	if prox.NormalizeFingerprint(req.Fingerprint) == "" {
 		errs["fingerprint"] = "Fingerabdruck abrufen oder eintragen."
@@ -115,7 +119,16 @@ func (s *Server) savePVE(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deletePVE(w http.ResponseWriter, r *http.Request) {
-	if err := s.C.St.Delete(core.KindPVE, r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	// A set that backs up directly needs its Proxmox VE: its job and storages live there.
+	rots, _ := s.C.Rotations()
+	for _, x := range rots {
+		if x.Direct() && x.Cluster == id {
+			writeErr(w, http.StatusConflict, "Zuerst den Wechselplatten-Satz „"+x.Name+"“ entfernen oder auf Kopieren umstellen.")
+			return
+		}
+	}
+	if err := s.C.St.Delete(core.KindPVE, id); err != nil {
 		fail(w, err)
 		return
 	}
@@ -1036,6 +1049,23 @@ type backupVolume struct {
 	time    int64
 }
 
+var (
+	vmidRe   = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
+	hostIDRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+)
+
+// validBackupID checks type and ID of a backup group before they go into a volume name: a
+// guest has a number, a host backup a host name.
+func validBackupID(typ, id string) bool {
+	switch typ {
+	case "vm", "ct":
+		return vmidRe.MatchString(id)
+	case "host":
+		return len(id) <= 64 && hostIDRe.MatchString(id)
+	}
+	return false
+}
+
 // resolveVolume reads cluster, pbs, store, type, bid, time (and optionally node) from the query.
 func (s *Server) resolveVolume(w http.ResponseWriter, r *http.Request) (*backupVolume, bool) {
 	q := r.URL.Query()
@@ -1051,7 +1081,7 @@ func (s *Server) resolveVolume(w http.ResponseWriter, r *http.Request) (*backupV
 	}
 	t, _ := strconv.ParseInt(q.Get("time"), 10, 64)
 	typ, id := q.Get("type"), q.Get("bid")
-	if (typ != "vm" && typ != "ct" && typ != "host") || id == "" || t == 0 {
+	if !validBackupID(typ, id) || t == 0 {
 		writeErr(w, http.StatusBadRequest, "Sicherung nicht angegeben.")
 		return nil, false
 	}
@@ -1170,15 +1200,12 @@ func (s *Server) restoreDownload(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "wiederherstellung"
 	}
-	ctype := resp.Header.Get("Content-Type")
 	if isDir {
 		name += ".zip"
-		ctype = "application/zip"
 	}
-	if ctype == "" {
-		ctype = "application/octet-stream"
-	}
-	w.Header().Set("Content-Type", ctype)
+	// The content comes from inside a guest: never let the browser show or run it.
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
 	if cl := resp.Header.Get("Content-Length"); cl != "" {
 		w.Header().Set("Content-Length", cl)
@@ -1222,6 +1249,10 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if req.Type != "vm" && req.Type != "ct" || !validBackupID(req.Type, req.ID) || req.Time <= 0 {
+		writeErr(w, http.StatusBadRequest, "Sicherung nicht angegeben.")
+		return
+	}
 	errs := map[string]string{}
 	if req.Node == "" {
 		errs["node"] = "Ziel-Knoten wählen."
@@ -1297,6 +1328,13 @@ func (s *Server) getPVEMail(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	// The recipients are part of the settings, which only administrators see.
+	if currentUser(r).Role != "admin" {
+		st.ApplianceTo = ""
+		for i := range st.Jobs {
+			st.Jobs[i].MailTo = ""
+		}
 	}
 	writeJSON(w, http.StatusOK, st)
 }

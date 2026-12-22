@@ -5265,7 +5265,7 @@ PAGES["/notfall"] = async (el, token) => {
 // mailStrip says who mails about the backup jobs of a Proxmox VE and switches it.
 function mailStrip(c, m) {
   const who = m.appliance
-    ? `<b>von der Appliance</b> – im eigenen Design mit allen Servern, Dauer und Datenmenge, an ${esc(m.appliance_to)}`
+    ? `<b>von der Appliance</b> – im eigenen Design mit allen Servern, Dauer und Datenmenge${m.appliance_to ? `, an ${esc(m.appliance_to)}` : ""}`
     : `<b>von Proxmox VE</b> – die schlichte Proxmox-Mail`;
   const notes = [];
   if (m.appliance && m.pve_sends) notes.push(`${m.pve_sends} ${m.pve_sends === 1 ? "Job meldet" : "Jobs melden"} sich noch selbst und ${m.pve_sends === 1 ? "wird" : "werden"} in Kürze umgestellt.`);
@@ -7613,7 +7613,8 @@ async function totpSetup(reload) {
   formDialog({
     title: "Zwei-Faktor-Anmeldung einrichten", ic: "shield", button: "Einschalten", cls: "",
     fields: [{ type: "html", wide: true, html: steps },
-      { name: "code", label: "Code aus der App", mono: true, placeholder: "123456", autocomplete: "one-time-code", wide: true }],
+      { name: "code", label: "Code aus der App", mono: true, placeholder: "123456", autocomplete: "one-time-code", wide: true },
+      { name: "password", label: "Passwort", type: "password", autocomplete: "current-password", wide: true }],
     onMount: (d) => { bindCopy(d); const c = qs('[name="code"]', d); c.setAttribute("inputmode", "numeric"); c.classList.add("otp-input"); c.focus(); },
     submit: async (v) => { const res = await POST("/api/account/totp/enable", v); setTimeout(() => recoveryDialog(res.recovery, reload, true), 0); },
   });
