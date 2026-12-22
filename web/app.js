@@ -4135,7 +4135,7 @@ async function restoreGuest(el, token, g, source) {
     if (!sel) { right.innerHTML = `<div class="panel">${empty("Links einen Stand wählen", "", "", "calendar")}</div>`; return; }
     right.innerHTML = oddNote() + `<div class="panel"><div class="panel-head"><div><div class="panel-title">2. Was wiederherstellen?</div><div class="muted small">Stand vom ${fmtTime(sel, true)}</div></div></div>
         ${can("files") ? `<div class="radio-cards">
-          <button type="button" class="radio-card" data-files>${icon("folder")}<span><b>Dateien und Ordner</b><small>Einzelne Dateien aus der Sicherung herunterladen. ${typ === "ct" ? "Der Container" : "Die VM"} läuft dabei normal weiter.</small></span></button>
+          <button type="button" class="radio-card" data-files>${icon("folder")}<span><b>Dateien und Ordner</b><small>Einzelne Dateien aus der Sicherung herunterladen${can("operator") && g.exists ? " oder direkt zurück in den Gast schreiben" : ""}. ${typ === "ct" ? "Der Container" : "Die VM"} läuft dabei normal weiter.</small></span></button>
           ${can("operator") ? `<button type="button" class="radio-card" data-whole>${icon("restore")}<span><b>Ganze${typ === "ct" ? "n Container" : " VM"}</b><small>Als neue${typ === "ct" ? "n Container" : " VM"} neben dem Original oder das Original ersetzen.</small></span></button>` : ""}
           ${can("operator") && typ === "vm" ? `<button type="button" class="radio-card" data-disk>${icon("disk")}<span><b>Einzelne Disk</b><small>Eine Platte aus der Sicherung zusätzlich an eine VM hängen – die VM bleibt, wie sie ist.</small></span></button>` : ""}
         </div>` : `<p class="muted small" style="margin:0">Mit der Rolle „${esc(ROLE_NAMES[state.role] || "")}“ lassen sich Sicherungen nur ansehen.</p>`}</div><div data-browser></div>`;
@@ -4199,6 +4199,8 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
   const arch = (text) => { const a = text.replace(/\.pxar\.didx$/, ""); return typ === "host" ? ({ etc: "/etc", root: "/root", info: "Systeminfo" }[a] || a) : a; };
   const stack = want.stack.slice();
   const typeIcon = { d: "folder", v: "disk", f: "copy", l: "link", h: "link" };
+  // Files go back only into the guest the backup is of, while it exists (operators and up).
+  const canWriteBack = (typ === "vm" || typ === "ct") && !!g?.exists && can("operator");
   const crumbName = (e) => typ === "vm" && isRoot(e) ? named.get(e.filepath) || where(e) : e.type === "v" && e.text.startsWith("drive-") ? "Platte " + e.text.replace(/^drive-|\.img\.fidx$/g, "") : e.type === "v" ? arch(e.text) : e.text;
   let fresh = true, seek = false, typed = false;
   // go navigates on the user's behalf: the new folder becomes the wanted one.
@@ -4421,15 +4423,17 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
         const sub = p ? [where(e), e.size ? fmtBytes(e.size) : "", p.ok ? "" : "kein Dateisystem, das Proxmox öffnen kann (z. B. reservierter Bereich)"].filter(Boolean).join(" · ")
           : `${e.type === "f" ? fmtBytes(e.size) + " · " : ""}${e.mtime ? fmtTime(e.mtime, true) : ""}`;
         return `<div class="row${p?.sys ? " hit" : ""}" style="align-items:center" data-row="${i}">${icon(p ? "disk" : typeIcon[e.type] || "copy")}
-          <div class="grow">${folder ? `<a href="#" data-open="${i}"><b>${esc(label)}</b></a>` : `<span${p ? ' class="muted"' : ""}>${esc(label)}</span>`}
+          <div class="grow"${e.type === "f" && canWriteBack ? ' style="min-width:10em"' : ""}>${folder ? `<a href="#" data-open="${i}"><b>${esc(label)}</b></a>` : `<span${p ? ' class="muted"' : ""}>${esc(label)}</span>`}
             <div class="t-sub">${esc(sub)}</div></div>
           ${e.type === "f" && ver ? `<button class="btn gray sm" type="button" data-ver="${i}" title="In welchen Ständen es diese Datei gibt und wann sie sich geändert hat">${icon("clock")} Versionen</button>` : ""}
+          ${e.type === "f" && canWriteBack ? `<button class="btn gray sm" type="button" data-wb="${i}" ${e.size > WRITEBACK_MAX ? `disabled title="Größer als ${fmtBytes(WRITEBACK_MAX)} – bitte herunterladen"` : `title="In den Gast zurückschreiben: diese Datei direkt in den laufenden Gast legen"`} aria-label="${esc(e.text)} in den Gast zurückschreiben">${icon("upload")} In den Gast</button>` : ""}
           ${e.type === "v" || (p && !p.ok) ? "" : `<a class="btn gray sm" href="${dl(e)}" download>${icon("download")} ${folder ? "Ordner (ZIP)" : "Herunterladen"}</a>`}</div>`;
       }).join("") || `<div class="row muted">Dieser Ordner ist leer.</div>`);
     if (drivesSlot) drives(view);
     const up = qs("[data-up]", box);
     if (up) up.onclick = () => { stack.pop(); go(); };
     qsa("[data-ver]", box).forEach((b) => b.onclick = () => versionsDialog(list[+b.dataset.ver], cur.path, typ, ver, time));
+    qsa("[data-wb]", box).forEach((b) => b.onclick = () => writebackDialog(b, list[+b.dataset.wb], query, g, typ, time));
     qsa("[data-open]", box).forEach((a) => a.onclick = (e2) => { e2.preventDefault(); const e = list[+a.dataset.open]; stack.push({ name: crumbName(e), path: e.filepath }); go(); });
     // A path that ends in a file: it is not a missing folder, mark the file instead.
     const missingNow = want.stack.slice(stack.length);
@@ -4444,6 +4448,74 @@ function fileBrowser(box, query, g, typ, want, time, ver, title = "3. Dateien au
   show();
   if (!carried) box.scrollIntoView({ behavior: "smooth", block: "start" });
   return want;
+}
+
+// Writing a file of a backup back into its guest (VM: guest agent, container: SSH to the node).
+const WRITEBACK_MAX = 100 * 1024 * 1024;
+
+// writebackDialog asks the server where the file was (and whether the guest can take it), then
+// lets the user confirm or change the target.
+async function writebackDialog(btn, file, query, g, typ, time) {
+  const q = `${query}&path=${enc(file.filepath)}`;
+  const info = await run(btn, () => GET(`/api/restore/writeback?${q}`));
+  if (!info) return;
+  const kind = typ === "ct" ? "Container" : "VM";
+  const how = typ === "ct"
+    ? "Die Appliance überträgt die Datei per SSH auf den Knoten " + esc(info.node) + " und legt sie mit <span class=\"mono\">pct push</span> in den Container."
+    : "Die Appliance schreibt die Datei über den Gast-Agent in die VM.";
+  formDialog({
+    title: `„${file.text}“ in den Gast zurückschreiben`, ic: "upload", button: "Zurückschreiben",
+    text: `Aus dem Stand vom <b>${fmtTime(time, true)}</b> direkt in ${kind} ${info.vmid} ${esc(info.name || "")} (${esc(info.node)}), ${fmtBytes(info.size)}. ${how} Erst wenn sie vollständig angekommen und geprüft ist (Größe und SHA-256), kommt sie an ihren Platz.`,
+    fields: [
+      { name: "target", label: "Ziel im Gast", value: info.target, mono: true, wide: true, required: true,
+        hint: info.os === "windows" ? "Vollständiger Windows-Pfad. Die Sicherung kennt den Laufwerksbuchstaben nicht – bitte prüfen. Der Ordner muss im Gast vorhanden sein." : "Vollständiger Pfad, wie die Datei in der Sicherung lag. Der Ordner muss im Gast vorhanden sein." },
+      { name: "overwrite", type: "checkbox", label: "Vorhandene Datei ersetzen", value: false, wide: true,
+        hint: "Aus: Gibt es die Datei schon, bleibt sie unangetastet und die zurückgeholte kommt als „Name.wiederhergestellt-JJJJMMTT-HHMM.Endung“ daneben." },
+    ],
+    submit: async (v) => {
+      const job = await POST(`/api/restore/writeback?${q}`, { target: v.target.trim(), overwrite: v.overwrite });
+      writebackJobDialog(job);
+    },
+  });
+}
+
+function writebackJobDialog(job) {
+  const kind = job.type === "ct" ? "Container" : "VM";
+  const dlg = openDialog(`${dlgHead({ ic: "upload", title: `Datei wird in ${kind} ${job.vmid} zurückgeschrieben`, text: `${esc(job.source)} aus dem Stand vom ${fmtTime(job.time, true)} nach <span class="mono">${esc(job.target)}</span>.` })}
+    <div class="dlg-body" data-body></div>
+    <div class="dlg-foot"><span class="muted small" style="flex:1" data-bg>Läuft im Hintergrund weiter, wenn du das Fenster schließt.</span><button class="btn" type="button" data-close>Schließen</button></div>`, "wide");
+  const order = ["read", "write", "verify", "done"];
+  const draw = (j) => {
+    const at = j.phase === "error" ? -1 : order.indexOf(j.phase);
+    const step = (i, text, sub) => {
+      const st = j.phase === "error" ? "" : at > i ? "done" : at === i ? "run" : "";
+      return `<div class="row" style="align-items:center">${st === "done" ? `<span class="good">${icon("check")}</span>` : st === "run" ? '<span class="spinner"></span>' : `<span class="muted">${icon("clock")}</span>`}
+        <div class="grow"><div class="title">${text}</div>${sub ? `<div class="t-sub">${sub}</div>` : ""}</div></div>`;
+    };
+    qs("[data-bg]", dlg).hidden = j.phase === "done" || j.phase === "error";
+    const pct = j.phase === "write" && j.percent > 0 ? `${Math.round(j.percent)} % · ${fmtBytes(j.written)} von ${fmtBytes(j.size)}` : "";
+    qs("[data-body]", dlg).innerHTML = `<div class="rows">
+        ${step(0, "Aus der Sicherung lesen", j.size ? fmtBytes(j.size) : "")}
+        ${step(1, job.type === "ct" ? "Auf den Knoten übertragen und in den Container legen" : "Über den Gast-Agent in die VM schreiben", pct)}
+        ${step(2, "Prüfen und an ihren Platz legen", "Größe und SHA-256, dann umbenennen")}</div>
+      ${j.phase === "done" ? `<div class="mt">${callout("green", j.replaced ? "Datei ersetzt" : "Datei zurückgeschrieben", `Jetzt unter <span class="mono">${esc(j.final)}</span>.${j.final !== j.target ? " Die vorhandene Datei am Ziel ist unverändert geblieben." : ""}`)}</div>` : ""}
+      ${j.phase === "error" ? `<div class="mt">${callout("red", "Nicht geklappt", esc(j.error))}</div>` : ""}`;
+  };
+  // Polls on after the dialog is closed, for the message with the final path.
+  let fails = 0;
+  const poll = async () => {
+    try {
+      const j = await GET(`/api/restore/writeback/${enc(job.id)}`);
+      fails = 0;
+      if (dlg.open) draw(j);
+      if (j.phase === "done") toast(`Zurückgeschrieben nach ${j.final}`);
+      if (j.phase === "error" && !dlg.open) toast(`Nicht zurückgeschrieben: ${j.error}`, "error");
+      if (j.phase === "done" || j.phase === "error") return;
+    } catch (e) { if (++fails > 30) return; }
+    setTimeout(poll, 1000);
+  };
+  draw(job);
+  setTimeout(poll, 700);
 }
 
 // versionsDialog looks for a file in every backup of the guest (same folder, same name) and

@@ -333,6 +333,9 @@ func (s *Server) routes() {
 	a("POST /api/disaster/cancel", s.cancelDisaster)
 	a("GET /api/restore/source", s.restoreSourceGuests)
 	a("GET /api/restore/download", s.restoreDownload)
+	a("GET /api/restore/writeback", s.writebackInfo)
+	a("POST /api/restore/writeback", s.writeback)
+	a("GET /api/restore/writeback/{id}", s.writebackJob)
 
 	// Shares
 	a("GET /api/shares", s.listShares)

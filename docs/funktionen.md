@@ -61,6 +61,15 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   Bei VMs benennt die Appliance die Partitionen nach ihrem Inhalt („Windows (C:)“, „Linux-System (/)“,
   „EFI-Startpartition“, „Nicht lesbar“ …) und zeigt oben alle Laufwerke mit „Laufwerk C: öffnen“; hat eine VM nur ein
   Laufwerk mit Daten, öffnet es sich gleich.
+- **Datei direkt in den Gast zurückschreiben** (Bediener und Administratoren): eine einzelne Datei bis 100 MiB aus
+  der Sicherung zurück in den laufenden Gast, von dem sie stammt – nie in einen anderen Gast, nicht aus
+  Host-Sicherungen. Das Ziel ist der ursprüngliche Pfad und lässt sich ändern (Linux `/…`, Windows `C:\…`; der Ordner
+  muss vorhanden sein). Gibt es die Datei schon, bleibt sie, und die zurückgeholte kommt als
+  `Name.wiederhergestellt-JJJJMMTT-HHMM.Endung` daneben; ersetzt wird nur mit Haken bei „Vorhandene Datei ersetzen“
+  (Besitzer und Rechte der alten Datei bleiben). VMs über den Gast-Agent (Teile von 45 KiB, dann ein Befehl im Gast:
+  `sh` bzw. PowerShell), Container per SSH auf den Knoten und `pct push` (SSH-Zugang unter Proxmox-VE-Hosts). Die
+  Datei kommt erst an ihren Platz, wenn Größe und SHA-256 im Gast stimmen; Reste werden bei Fehlern entfernt. Jede
+  Rückschreibung steht unter Ereignisse und im Protokoll (wer, welcher Gast, welcher Pfad).
 - **Einzelne Disk zurückholen:** aus einer VM-Sicherung nur eine Platte zurückholen und zusätzlich an eine VM hängen
   (die eigene oder eine andere auf demselben Proxmox VE) – an der VM wird nichts überschrieben, eine laufende VM sieht
   die Disk sofort. Proxmox VE stellt nur ganze VMs wieder her; die Appliance spielt die Sicherung darum unter einer

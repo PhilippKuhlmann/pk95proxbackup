@@ -146,6 +146,7 @@ type Core struct {
 	localPBS       localPBSRuntime
 	hostBackup     hostBackupRuntime
 	diskRestore    diskRestoreRuntime
+	writeback      writebackRuntime
 	rtStorage      rtStorageRuntime
 	space          spaceRuntime
 	jobRuns        jobRunsRuntime

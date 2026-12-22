@@ -85,6 +85,17 @@ func (p *PVE) AgentFileRead(ctx context.Context, node string, vmid int, file str
 	return out.Content, err
 }
 
+// AgentFileWriteMax is the most characters Proxmox VE takes as content of one agent/file-write.
+const AgentFileWriteMax = 61440
+
+// AgentFileWrite writes a file inside a VM through the guest agent. content is base64 already
+// (encode=0, so binary data passes unchanged) and at most AgentFileWriteMax characters long; an
+// existing file is replaced.
+func (p *PVE) AgentFileWrite(ctx context.Context, node string, vmid int, file, content string) error {
+	return p.Do(ctx, http.MethodPost, guestPath(node, "qemu", vmid)+"/agent/file-write",
+		Params{"file": file, "content": content, "encode": false}, nil)
+}
+
 // AgentExec runs a program inside a VM through the guest agent and waits for it (at most until
 // ctx ends). It returns what the program wrote and its exit code.
 func (p *PVE) AgentExec(ctx context.Context, node string, vmid int, command []string) (string, int, error) {

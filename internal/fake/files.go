@@ -179,6 +179,9 @@ func (p *PVE) fileList(w http.ResponseWriter, volume, b64 string) {
 			} else {
 				e := entry(full, name, "f", 0)
 				e["size"], e["mtime"] = fileVersion(strings.TrimPrefix(f, "/"), bt)
+				if b, ok := p.backupFile(full); ok {
+					e["size"] = int64(len(b))
+				}
 				out = append(out, e)
 			}
 		}
@@ -202,7 +205,12 @@ func (p *PVE) fileDownload(w http.ResponseWriter, b64 string) {
 		return
 	}
 	name := path.Base(string(raw))
-	if strings.Contains(name, ".") {
+	if b, ok := p.backupFile(string(raw)); ok {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(b)
+		return
+	}
+	if strings.Contains(name, ".") || isTreeFile(string(raw)) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write([]byte("Demo-Inhalt von " + string(raw) + "\n"))
 		return
@@ -214,4 +222,20 @@ func (p *PVE) fileDownload(w http.ResponseWriter, b64 string) {
 		_, _ = fw.Write([]byte("Demo-Inhalt aus " + string(raw) + "\n"))
 	}
 	_ = zw.Close()
+}
+
+// isTreeFile tells a file of the simulated backups from a folder (files like etc/hosts have no dot).
+func isTreeFile(raw string) bool {
+	trees := [][]string{fileTree, winTree}
+	for _, t := range hostTree {
+		trees = append(trees, t)
+	}
+	for _, t := range trees {
+		for _, f := range t {
+			if strings.HasSuffix(raw, "/"+f) {
+				return true
+			}
+		}
+	}
+	return false
 }

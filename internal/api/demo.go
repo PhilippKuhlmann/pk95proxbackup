@@ -55,6 +55,8 @@ var demoOpen = map[string]bool{
 	"GET /api/pve/{id}/nodes/{node}/storages": true, "GET /api/pve/{id}/nodes/{node}/bridges": true,
 	"GET /api/enckeys": true, "GET /api/guests": true, "GET /api/guests/snapshots": true, "GET /api/guests/backups": true, "GET /api/rto": true,
 	"GET /api/restore/files": true, "GET /api/restore/disk/{id}": true, "GET /api/restore/sources": true, "GET /api/restore/source": true,
+	// writing a file back: the check of the guest and the job state (the write itself stays locked)
+	"GET /api/restore/writeback": true, "GET /api/restore/writeback/{id}": true,
 	"GET /api/restoretests": true, "GET /api/restoretests/screenshot": true, "GET /api/restoretests/report": true,
 	"GET /api/disaster": true, "GET /api/disaster/guests": true, "GET /api/shares": true, "GET /api/passthrough": true,
 	"GET /api/maintenance": true, "GET /api/maintenance/plans": true,

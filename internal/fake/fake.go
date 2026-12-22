@@ -605,12 +605,16 @@ func setup(c *core.Core, w world) (func(), error) {
 		pve.SetVMDisks(id, d)
 	}
 	pve.AddGuest(130, "pbs-buero", "pve2", "qemu", "running")
+	// Guest agents of the running VMs, for writing files from a backup back into them.
+	pve.SetAgent(100, "linux")
+	pve.SetAgent(101, "windows")
+	pve.SetAgent(102, "linux")
 	pve.SetVMDisks(130, map[string]string{"scsi0": "tank:vm-130-disk-0,size=32G", "scsi1": "tank:vm-130-disk-1,size=3500G"})
 	pve.SetNodeLayout("pve2", NodeLayout{LVM: map[string][]string{"pve": {"/dev/sda3"}}, ZFS: map[string][]string{"tank": {"sdb"}}})
 	// Host backups: both nodes write their configuration at 02:30 into "backup".
 	shells := map[string]*NodeShell{}
 	for _, n := range []string{"pve1", "pve2"} {
-		shells[n] = &NodeShell{PBS: local, Store: "backup", Node: n}
+		shells[n] = &NodeShell{PBS: local, Store: "backup", Node: n, Guests: pve}
 		for d := 11; d >= 0; d-- {
 			t := time.Date(now.Year(), now.Month(), now.Day()-d, 2, 30, 4, 0, now.Location())
 			if n == "pve2" {

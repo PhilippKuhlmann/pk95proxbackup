@@ -58,6 +58,13 @@ type PVE struct {
 	ips      []string // addresses in /cluster/status, by node
 	nodeFP   map[string]string
 	down     map[string]bool
+	// writing files back into guests (writeback.go)
+	agentOS     map[int]string // running demo guests with a guest agent: linux, windows
+	gfs         map[int]*guestFS
+	backupFiles map[string][]byte
+	fileWrites  map[int]int
+	execOut     map[int]execResult
+	execPID     int
 }
 
 // Node serves the API as the given node (it is down after SetDown).
