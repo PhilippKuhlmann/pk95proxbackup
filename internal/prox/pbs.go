@@ -400,6 +400,17 @@ func (p *PBS) CreateNamespace(ctx context.Context, store, ns string) error {
 	return p.Do(ctx, http.MethodPost, "/admin/datastore/"+url.PathEscape(store)+"/namespace", Params{"name": name, "parent": EmptyNil(parent)}, nil)
 }
 
+// DeleteNamespace removes a namespace and the namespaces below it, but never a backup:
+// delete-groups is off, so Proxmox Backup Server only removes empty namespaces and fails when
+// one of them still holds a backup group.
+func (p *PBS) DeleteNamespace(ctx context.Context, store, ns string) error {
+	ns = strings.Trim(ns, "/")
+	if ns == "" {
+		return errors.New("die Wurzel eines Datastores lässt sich nicht löschen")
+	}
+	return p.Do(ctx, http.MethodDelete, "/admin/datastore/"+url.PathEscape(store)+"/namespace", Params{"ns": ns, "delete-groups": false}, nil)
+}
+
 // EnsureNamespace makes sure a namespace (and its parents) exists in a datastore.
 func (p *PBS) EnsureNamespace(ctx context.Context, store, ns string) error {
 	ns = strings.Trim(ns, "/")

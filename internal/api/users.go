@@ -221,6 +221,7 @@ var actionNames = map[string]string{
 	"POST /api/pbs/{id}/datastores": "Datastore angelegt", "PUT /api/pbs/{id}/datastores/{store}": "Datastore geändert",
 	"DELETE /api/pbs/{id}/datastores/{store}": "Datastore entfernt", "POST /api/pbs/{id}/datastores/{store}/{action}": "Datastore-Aktion",
 	"DELETE /api/pbs/{id}/datastores/{store}/snapshots": "Sicherung gelöscht", "PUT /api/pbs/{id}/datastores/{store}/protected": "Sicherung geschützt/freigegeben",
+	"POST /api/pbs/{id}/datastores/{store}/namespaces": "Namespace angelegt", "DELETE /api/pbs/{id}/datastores/{store}/namespaces": "Namespace gelöscht",
 	"PUT /api/protect": "Löschschutz geändert", "PUT /api/protect/storages/{cluster}/{storage}": "Löschrecht von Proxmox VE geändert",
 	"POST /api/pbs/{id}/s3": "S3-Ziel eingetragen", "DELETE /api/pbs/{id}/s3/{ep}": "S3-Ziel ausgetragen", "PUT /api/pbs/{id}/s3/{ep}/limit": "S3-Upload begrenzt",
 	"POST /api/pbs/{id}/traffic": "Bandbreite begrenzt", "PUT /api/pbs/{id}/traffic/{name}": "Bandbreite geändert", "DELETE /api/pbs/{id}/traffic/{name}": "Bandbreiten-Grenze entfernt",
