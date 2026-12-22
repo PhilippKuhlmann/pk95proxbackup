@@ -86,6 +86,10 @@ func (p *PVE) guestOp(w http.ResponseWriter, m string, seg []string, f url.Value
 		apiErr(w, 500, "Configuration file '"+seg[2]+"/"+seg[3]+".conf' does not exist")
 		return
 	}
+	if strings.HasPrefix(op, "agent/") && p.agentOS[id] != "" {
+		p.liveAgent(w, m, g, op, f) // the demo guests with a guest agent (writeback.go)
+		return
+	}
 	cfg := p.cfg[id]
 	if cfg == nil {
 		cfg = map[string]string{"name": g.Name}

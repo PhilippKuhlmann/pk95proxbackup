@@ -22,8 +22,22 @@ type NodeShell struct {
 	Store string
 	Node  string
 	Fail  string // message of a failing backup ("" = works)
-	mu    sync.Mutex
-	runs  int
+	// Guests are the containers of the node for pct exec and pct push (writing files back).
+	Guests *PVE
+	mu     sync.Mutex
+	runs   int
+	files  map[string][]byte // written on the node
+}
+
+// Files lists the files written onto the node and not removed (for tests).
+func (n *NodeShell) Files() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := make([]string, 0, len(n.files))
+	for k := range n.files {
+		out = append(out, k)
+	}
+	return out
 }
 
 // Runs counts the backups that were started.
@@ -45,6 +59,31 @@ func (n *NodeShell) Run(ctx context.Context, name string, args ...string) (strin
 	script := ""
 	if name == "bash" && len(args) == 2 && args[0] == "-c" {
 		script = args[1]
+	}
+	// writing a file back into a container: the commands inside it, and pct push
+	if name == "pct" && len(args) > 3 && args[0] == "exec" && args[2] == "--" && n.Guests != nil {
+		if out, code, ok := n.Guests.ContainerCommand(atoi(args[1]), args[3:]); ok {
+			if code != 0 {
+				return out, fmt.Errorf("pct: %sexit code %d", out, code)
+			}
+			return out, nil
+		}
+	}
+	if name == "pct" && len(args) >= 4 && args[0] == "push" && n.Guests != nil {
+		opt := map[string]string{}
+		for i := 4; i+1 < len(args); i += 2 {
+			opt[strings.TrimPrefix(args[i], "--")] = args[i+1]
+		}
+		n.mu.Lock()
+		data, ok := n.files[args[2]]
+		n.mu.Unlock()
+		if !ok {
+			return "", fmt.Errorf("pct: can't open '%s' - No such file or directory", args[2])
+		}
+		if err := n.Guests.PushFile(atoi(args[1]), args[3], data, opt["user"], opt["group"], opt["perms"]); err != nil {
+			return "", fmt.Errorf("pct: %v", err)
+		}
+		return "", nil
 	}
 	// service check of a restore test: the listening ports inside a container
 	if name == "pct" && len(args) > 1 && args[0] == "exec" {
@@ -75,10 +114,23 @@ func (n *NodeShell) Run(ctx context.Context, name string, args ...string) (strin
 }
 
 // WriteFile implements hostexec.Runner.
-func (n *NodeShell) WriteFile(context.Context, string, []byte, os.FileMode) error { return nil }
+func (n *NodeShell) WriteFile(_ context.Context, path string, data []byte, _ os.FileMode) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.files == nil {
+		n.files = map[string][]byte{}
+	}
+	n.files[path] = append([]byte(nil), data...)
+	return nil
+}
 
 // RemoveFile implements hostexec.Runner.
-func (n *NodeShell) RemoveFile(context.Context, string) error { return nil }
+func (n *NodeShell) RemoveFile(_ context.Context, path string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.files, path)
+	return nil
+}
 
 // Describe implements hostexec.Runner.
 func (n *NodeShell) Describe() string { return "root@" + n.Node }

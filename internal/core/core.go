@@ -149,6 +149,7 @@ type Core struct {
 	hostBackup     hostBackupRuntime
 	linux          linuxRuntime
 	diskRestore    diskRestoreRuntime
+	writeback      writebackRuntime
 	rtStorage      rtStorageRuntime
 	space          spaceRuntime
 	jobRuns        jobRunsRuntime
