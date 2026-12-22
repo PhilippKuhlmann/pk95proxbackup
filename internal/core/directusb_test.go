@@ -441,3 +441,63 @@ func TestBackupJobPruneObject(t *testing.T) {
 	}
 	t.Fatal("job missing")
 }
+
+// A run where some guests could not be backed up onto the disk is never reported as a plain
+// success: the disk, the final report and the monthly report all say it is incomplete.
+func TestDirectUSBPartialRun(t *testing.T) {
+	vd := fake.VzdumpDuration
+	fake.VzdumpDuration = time.Second
+	t.Cleanup(func() { fake.VzdumpDuration = vd })
+	c := newCore(t)
+	ctx := context.Background()
+	rot := directSet(t, c)
+	rot.Guests = "100,112" // the backup of 112 fails in the fake
+	if err := c.ApplyRotation(ctx, rot); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.St.Put(core.KindRotation, rot.ID, rot); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RunRotationDisk(ctx, rot, rot.Disks[0]); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	ov := c.BuildOverview(ctx)
+	c.RecordJobRunsForTest(ctx, &ov, time.Now().Add(time.Hour))
+	deadline := time.Now().Add(30 * time.Second)
+	for d := directDisk(t, c, "a"); d.State != "ready"; d = directDisk(t, c, "a") {
+		if time.Now().After(deadline) {
+			t.Fatalf("disk not ready: %+v\n%s", d, eventTitles(t, c))
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if d := directDisk(t, c, "a"); !strings.Contains(d.Partial, "112") || strings.Contains(d.Partial, "100") {
+		t.Fatalf("partial run not shown on the disk: %+v", d)
+	}
+	evs, _ := c.St.Events(ctx, "", 0, 30)
+	final := false
+	for _, e := range evs {
+		det := string(e.Details)
+		if strings.Contains(det, `"usb-done"`) || strings.Contains(e.Body, "Alle Daten wurden erfolgreich") {
+			t.Fatalf("partial run reported as success: %s %s %s", e.Severity, e.Title, e.Body)
+		}
+		if strings.Contains(det, `"usb-partial"`) {
+			final = true
+			if e.Severity != "warning" || !strings.Contains(det, `"status":"warning"`) || !strings.Contains(e.Body, "112") {
+				t.Fatalf("final report of a partial run: %s %s %s %s", e.Severity, e.Title, e.Body, det)
+			}
+		}
+	}
+	if !final {
+		t.Fatalf("no final report:\n%s", eventTitles(t, c))
+	}
+	rep, err := c.BuildMonthlyReport(ctx, time.Now().Format("2006-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range rep.USB {
+		if u.Label == "A" && (u.Status != "warning" || u.Copies != 1 || u.Failed != 1) {
+			t.Fatalf("monthly report of disk A: %+v", u)
+		}
+	}
+}

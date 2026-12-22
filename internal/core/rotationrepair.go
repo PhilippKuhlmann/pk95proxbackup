@@ -137,7 +137,10 @@ func (c *Core) rebuildDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskR
 			uuid = cfg.BackingDevice
 		}
 	}
-	if uuid == "" {
+	c.mu.Lock()
+	pending := rt.Rebuild
+	c.mu.Unlock()
+	if uuid == "" && (pending == nil || storeExists(cfgs, d.Store)) {
 		return fmt.Errorf("%s ist kein Wechsel-Datastore auf dem Backup-Server", d.Store)
 	}
 	disks, err := pbs.Disks(ctx)
@@ -146,42 +149,53 @@ func (c *Core) rebuildDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskR
 	}
 	var disk prox.Disk
 	fs := "ext4"
-	for _, dk := range disks {
-		for _, p := range dk.Partitions {
-			if strings.EqualFold(p.UUID, uuid) {
-				disk = dk
-				if p.Filesystem == "xfs" {
-					fs = "xfs"
+	if uuid == "" {
+		// An earlier rebuild took the datastore out and then failed: only the disk it was
+		// confirmed for is formatted, and only if exactly that disk is plugged in.
+		if disk, err = pending.find(disks, d.Label); err != nil {
+			return err
+		}
+		fs = pending.FS
+	} else {
+		for _, dk := range disks {
+			for _, p := range dk.Partitions {
+				if strings.EqualFold(p.UUID, uuid) {
+					disk = dk
+					if p.Filesystem == "xfs" {
+						fs = "xfs"
+					}
 				}
 			}
 		}
-	}
-	if disk.Name == "" {
-		return fmt.Errorf("Die Festplatte „%s“ ist nicht angeschlossen.", d.Label)
-	}
-	if us, err := pbs.Usage(ctx); err == nil {
-		for _, u := range us {
-			if u.Store == d.Store && u.MountStatus == "mounted" {
-				if err := c.unmountStore(ctx, pbs, d.Store); err != nil {
-					return fmt.Errorf("Aushängen: %w", err)
+		if disk.Name == "" {
+			return fmt.Errorf("Die Festplatte „%s“ ist nicht angeschlossen.", d.Label)
+		}
+		if us, err := pbs.Usage(ctx); err == nil {
+			for _, u := range us {
+				if u.Store == d.Store && u.MountStatus == "mounted" {
+					if err := c.unmountStore(ctx, pbs, d.Store); err != nil {
+						return fmt.Errorf("Aushängen: %w", err)
+					}
 				}
 			}
 		}
-	}
-	c.clearUnmountMode(ctx, pbs, d.Store)
-	if err := pbs.DeleteDatastore(ctx, d.Store, false); err != nil {
-		return fmt.Errorf("Datastore aus der Konfiguration nehmen: %w", err)
+		c.clearUnmountMode(ctx, pbs, d.Store)
+		c.noteRebuildTarget(key, rt, disk, fs)
+		if err := pbs.DeleteDatastore(ctx, d.Store, false); err != nil {
+			return fmt.Errorf("Datastore aus der Konfiguration nehmen: %w", err)
+		}
 	}
 	if err := c.PrepareDisk(ctx, r.ServerID, disk.Name, d.Store, fs, true); err != nil {
 		return err
 	}
+	c.noteRebuildTarget(key, rt, prox.Disk{}, "")
 	if err := c.ApplyRotation(ctx, r); err != nil {
 		return fmt.Errorf("Kopierjob anlegen: %w", err)
 	}
 	c.mu.Lock()
 	rt.Damaged, rt.RepairAt, rt.VerifyNext, rt.VerifyWhy, rt.DoneAt, rt.RepairHeld = "", time.Now().Unix(), true, "rebuild", 0, ""
 	// A new disk: failures of the old one are history.
-	rt.LastFail, rt.LastError = 0, ""
+	rt.LastFail, rt.LastError, rt.Missed = 0, "", ""
 	rt.DamageSeen = rt.SeenUPID // the old failed run is dealt with
 	c.mu.Unlock()
 	c.saveRuntime(key, rt)
@@ -194,6 +208,63 @@ func (c *Core) rebuildDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskR
 		&notify.Details{Status: "ok", Link: "/wechselplatten", Facts: []notify.Fact{diskFact(d),
 			{Label: "Gerät", Value: strings.TrimSpace(disk.Vendor+" "+disk.Model) + " (" + disk.Name + ")"}}})
 	return nil
+}
+
+// rebuildTarget is a disk a rebuild or takeover was confirmed for (see diskRuntime.Rebuild).
+type rebuildTarget struct {
+	Disk   string `json:"disk"` // sde
+	Serial string `json:"serial,omitempty"`
+	WWN    string `json:"wwn,omitempty"`
+	Vendor string `json:"vendor,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Size   int64  `json:"size"`
+	FS     string `json:"fs"`
+}
+
+// noteRebuildTarget remembers the disk before its datastore is taken out (an empty disk
+// forgets it: the new datastore exists).
+func (c *Core) noteRebuildTarget(key string, rt *diskRuntime, disk prox.Disk, fs string) {
+	var t *rebuildTarget
+	if disk.Name != "" {
+		t = &rebuildTarget{Disk: disk.Name, Serial: disk.Serial, WWN: disk.WWN, Vendor: strings.TrimSpace(disk.Vendor),
+			Model: strings.TrimSpace(disk.Model), Size: disk.Size, FS: fs}
+	}
+	c.mu.Lock()
+	rt.Rebuild = t
+	c.mu.Unlock()
+	c.saveRuntime(key, rt)
+}
+
+// find is the plugged-in disk that is the remembered one: by serial number or WWN where
+// the disk has one, otherwise by device name, maker, model and size. Anything else – the
+// disk gone, another disk in its place, two that fit – is refused.
+func (t *rebuildTarget) find(disks []prox.Disk, label string) (prox.Disk, error) {
+	var hits []prox.Disk
+	for _, dk := range disks {
+		same := dk.Size == t.Size && strings.TrimSpace(dk.Vendor) == t.Vendor && strings.TrimSpace(dk.Model) == t.Model
+		switch {
+		case t.Serial != "":
+			same = same && dk.Serial == t.Serial
+		case t.WWN != "":
+			same = same && dk.WWN == t.WWN
+		default:
+			same = same && dk.Name == t.Disk
+		}
+		if same {
+			hits = append(hits, dk)
+		}
+	}
+	what := strings.TrimSpace(t.Vendor + " " + t.Model)
+	if t.Serial != "" {
+		what += ", Seriennummer " + t.Serial
+	}
+	switch len(hits) {
+	case 1:
+		return hits[0], nil
+	case 0:
+		return prox.Disk{}, fmt.Errorf("Die Festplatte „%s“ (%s), für die das Neuaufsetzen bestätigt wurde, ist nicht angeschlossen – es wird keine andere Platte formatiert.", label, what)
+	}
+	return prox.Disk{}, fmt.Errorf("Die Festplatte „%s“ (%s) lässt sich nicht eindeutig erkennen – es wird nichts formatiert.", label, what)
 }
 
 // checkRebuilt reads a freshly filled disk back from the disk itself: unmount, mount (without

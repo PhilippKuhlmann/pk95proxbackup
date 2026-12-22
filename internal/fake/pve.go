@@ -3,6 +3,7 @@ package fake
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -50,7 +51,9 @@ type PVE struct {
 	// OnBackup writes a backup onto a datastore of a Backup Server (nil: backups go nowhere).
 	// It fails when the datastore cannot take it (a USB disk that is not mounted).
 	OnBackup func(datastore, owner, typ, id string, t time.Time, size int64) error
-	failNext map[string]int // path → requests still to fail (a slow or broken answer)
+	failNext map[string]int            // path → requests still to fail (a slow or broken answer)
+	lateNext map[string]int            // "METHOD path" → requests carried out, but answered with an error
+	restored map[int]map[string]string // config of a guest as its restore created it
 	// every node answers on its own address with its own certificate; a node that is down
 	// drops the connection
 	nodeAddr map[string]string
@@ -137,6 +140,30 @@ func (p *PVE) FailNext(path string, n int) {
 	}
 	p.failNext[path] = n
 }
+
+// LateNext lets the next n requests with method to path take effect but answer with an error
+// (500), like a Proxmox VE that did the work but whose answer came too late.
+func (p *PVE) LateNext(method, path string, n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lateNext == nil {
+		p.lateNext = map[string]int{}
+	}
+	p.lateNext[method+" "+path] = n
+}
+
+// RestoredConfig is the config of a guest as its restore created it (before any change).
+func (p *PVE) RestoredConfig(vmid int) map[string]string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(p.restored[vmid])
+}
+
+// discardWriter swallows an answer (see LateNext); the headers are those of the real one.
+type discardWriter struct{ http.ResponseWriter }
+
+func (d discardWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (d discardWriter) WriteHeader(int)             {}
 
 // NodeLayout is what lies on the disks of a node: LVM volume groups and ZFS pools with their
 // devices, directory storages with their device.
@@ -385,6 +412,12 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.failNext[path]--
 		apiErr(w, 500, "got timeout")
 		return
+	}
+	if late := r.Method + " " + path; p.lateNext[late] > 0 {
+		p.lateNext[late]--
+		answer := w
+		w = discardWriter{w}
+		defer apiErr(answer, 500, "got timeout")
 	}
 	if p.NoPrivs {
 		// Like Proxmox VE: lists come back empty, the job list needs Sys.Audit.
@@ -648,12 +681,28 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		node := seg[1]
 		archive := f.Get("archive") + f.Get("ostemplate")
+		// Settings given with the restore are set over the config of the backup.
+		override := map[string]string{}
+		for k := range f {
+			switch k {
+			case "vmid", "archive", "ostemplate", "restore", "storage", "start", "force", "unique", "live-restore", "pool", "bwlimit":
+			default:
+				override[k] = f.Get(k)
+			}
+		}
 		upid := p.tasks.start(node, typ, f.Get("vmid"), RestoreDuration, []string{"restore " + archive}, func() (string, []string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			p.cfg[id] = backupConfig(archive, seg[2], id)
+			maps.Copy(p.cfg[id], override)
+			if p.restored == nil {
+				p.restored = map[int]map[string]string{}
+			}
+			p.restored[id] = maps.Clone(p.cfg[id])
 			if g := p.guest(id); g == nil {
-				p.guests = append(p.guests, prox.Guest{VMID: id, Name: p.cfg[id]["name"] + p.cfg[id]["hostname"], Node: node, Type: seg[2], Status: "stopped"})
+				p.guests = append(p.guests, prox.Guest{VMID: id, Name: p.cfg[id]["name"] + p.cfg[id]["hostname"], Node: node, Type: seg[2], Status: "stopped", Tags: p.cfg[id]["tags"]})
+			} else {
+				g.Name, g.Tags = p.cfg[id]["name"]+p.cfg[id]["hostname"], p.cfg[id]["tags"]
 			}
 			return "OK", []string{"restore done"}
 		})

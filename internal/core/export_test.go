@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"os"
 	"time"
 )
 
@@ -171,4 +172,12 @@ func (c *Core) SealedConfigV1ForTest() ([]byte, ConfigManifest, error) {
 	}
 	b, err := sealConfigV1(s.Key, s.Salt, plain)
 	return b, man, err
+}
+
+// SetRestoreRename replaces the rename of ApplyStagedRestore (nil: the real one).
+func SetRestoreRename(fn func(string, string) error) {
+	if fn == nil {
+		fn = os.Rename
+	}
+	restoreRename = fn
 }

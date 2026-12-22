@@ -1071,38 +1071,141 @@ func (c *Core) applySystemFiles(ctx context.Context, files map[string]archFile) 
 	return nil
 }
 
+// restoreRename moves a file during ApplyStagedRestore (a test interrupts it there).
+var restoreRename = os.Rename
+
 // ApplyStagedRestore runs before the database is opened: a restore prepared by RestoreConfig
 // replaces the database, the SSH key and the certificate. The previous database stays as
 // before-restore.db.
+//
+// An interruption (crash, power loss) at any point never leaves the appliance with an empty
+// or half database: the current files are first set aside in the staging folder (marked
+// done by MOVED), then the restored ones are moved in. A start after an interruption picks
+// up where it stopped; when the restored files cannot be put in place, the set-aside files
+// come back and the restore is dropped.
 func ApplyStagedRestore(dataDir string) error {
 	stage := stagingDir(dataDir)
 	man, err := os.ReadFile(filepath.Join(stage, "READY"))
 	if err != nil {
 		return nil
 	}
-	db := filepath.Join(dataDir, "pk95proxbackup.db")
+	const db = "pk95proxbackup.db"
+	prev := filepath.Join(stage, "previous")
+	moved := filepath.Join(stage, "MOVED")
+	current := append(slices.Clone(dataFiles), db+"-wal", db+"-shm")
+	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+	// 1. Set the current files aside, once.
+	if !exists(moved) {
+		if err := os.MkdirAll(prev, 0o700); err != nil {
+			return err
+		}
+		for _, f := range current {
+			if exists(filepath.Join(dataDir, f)) {
+				if err := restoreRename(filepath.Join(dataDir, f), filepath.Join(prev, f)); err != nil {
+					return rollbackRestore(dataDir, stage, current, err)
+				}
+			}
+		}
+		syncDir(prev)
+		syncDir(dataDir)
+		if err := writeSynced(moved, nil); err != nil {
+			return rollbackRestore(dataDir, stage, current, err)
+		}
+		syncDir(stage)
+	}
+	// 2. Move the restored files in (those still in the staging folder).
+	for _, f := range dataFiles {
+		src := filepath.Join(stage, "data", f)
+		if !exists(src) {
+			continue
+		}
+		if err := restoreRename(src, filepath.Join(dataDir, f)); err != nil {
+			return rollbackRestore(dataDir, stage, current, err)
+		}
+	}
+	syncDir(dataDir)
+	if !exists(filepath.Join(dataDir, db)) {
+		return rollbackRestore(dataDir, stage, current, errors.New("die wiederhergestellte Datenbank fehlt"))
+	}
+	// 3. The previous database becomes before-restore.db (an older one goes).
+	old := filepath.Join(dataDir, "before-restore.db")
+	if exists(filepath.Join(prev, db)) {
+		for _, suf := range []string{"", "-wal", "-shm"} {
+			os.Remove(old + suf)
+		}
+	}
+	// The main file first: once it is moved, the older files are gone and are not removed
+	// again by a repeat (which would take the -wal just moved).
 	for _, suf := range []string{"", "-wal", "-shm"} {
-		old := filepath.Join(dataDir, "before-restore.db"+suf)
-		os.Remove(old)
-		if _, err := os.Stat(db + suf); err == nil {
-			if err := os.Rename(db+suf, old); err != nil {
-				return err
+		if src := filepath.Join(prev, db+suf); exists(src) {
+			os.Remove(old + suf)
+			if err := restoreRename(src, old+suf); err != nil {
+				return err // the restore is in place; the next start tries again
 			}
 		}
 	}
-	for _, f := range dataFiles {
-		src := filepath.Join(stage, "data", f)
-		if _, err := os.Stat(src); err != nil {
-			continue
-		}
-		if err := os.Rename(src, filepath.Join(dataDir, f)); err != nil {
-			return err
-		}
-	}
+	syncDir(dataDir)
 	_ = os.WriteFile(restoreDonePath(dataDir), man, 0o600)
 	// Accounts exist again: the one-time setup code is no longer needed.
 	os.Remove(filepath.Join(dataDir, "setup-code"))
+	// READY first: a stage without it is never applied again.
+	os.Remove(filepath.Join(stage, "READY"))
+	syncDir(stage)
 	return os.RemoveAll(stage)
+}
+
+// rollbackRestore puts the set-aside files back and drops the staged restore: the appliance
+// starts as it was before.
+func rollbackRestore(dataDir, stage string, files []string, cause error) error {
+	prev := filepath.Join(stage, "previous")
+	if _, err := os.Stat(filepath.Join(stage, "MOVED")); err == nil || dirHas(prev) {
+		for _, f := range files {
+			src, dst := filepath.Join(prev, f), filepath.Join(dataDir, f)
+			if _, err := os.Lstat(src); err == nil {
+				if err := os.Rename(src, dst); err != nil {
+					return fmt.Errorf("Wiederherstellung abgebrochen (%v), alter Stand nicht zurückgelegt: %w", cause, err)
+				}
+			} else if _, err := os.Stat(filepath.Join(stage, "MOVED")); err == nil {
+				os.Remove(dst) // there was none before the restore
+			}
+		}
+		syncDir(dataDir)
+	}
+	os.Remove(filepath.Join(stage, "READY"))
+	syncDir(stage)
+	_ = os.RemoveAll(stage)
+	return fmt.Errorf("Wiederherstellung abgebrochen, der vorherige Stand bleibt: %w", cause)
+}
+
+func dirHas(dir string) bool {
+	es, err := os.ReadDir(dir)
+	return err == nil && len(es) > 0
+}
+
+// writeSynced writes a file and flushes it to the disk.
+func writeSynced(p string, data []byte) error {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// syncDir flushes the entries of a directory (renames in it) to the disk.
+func syncDir(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		f.Close()
+	}
 }
 
 // readRegular reads a regular file without following a symlink in its place (the type

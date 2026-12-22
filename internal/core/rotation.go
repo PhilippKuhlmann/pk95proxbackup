@@ -246,8 +246,15 @@ type diskRuntime struct {
 	RepairHeld  string `json:"repair_held,omitempty"`
 	UnpluggedAt int64  `json:"unplugged_at,omitempty"`
 	Saved       string `json:"saved,omitempty"` // direct: what the last backup wrote
+	// Missed: direct, the guests the last backup could not write onto the disk while others
+	// made it ("" = none or the whole run failed).
+	Missed string `json:"missed,omitempty"`
 	// Owner the backup groups on the disk were last handed to (see handOver; "" never).
 	Owner string `json:"owner,omitempty"`
+	// Rebuild is the disk a rebuild or takeover was confirmed for, from just before its
+	// datastore was taken out of the configuration until the new one exists: a repeat after
+	// a failure formats only this disk.
+	Rebuild *rebuildTarget `json:"rebuild,omitempty"`
 }
 
 func rtKey(r Rotation, d RotDisk) string { return r.ID + "/" + d.Key }
@@ -325,6 +332,8 @@ type DiskState struct {
 	Orphan      bool  `json:"orphan,omitempty"`
 	UnpluggedAt int64 `json:"unplugged_at,omitempty"` // last time it was pulled while mounted
 	VerifyNext  bool  `json:"verify_next,omitempty"`  // read back after the next copy
+	// Partial: direct, the last backup wrote only some guests; these are missing.
+	Partial string `json:"partial,omitempty"`
 }
 
 // RotationState is the shown state of a rotation set.
@@ -486,7 +495,7 @@ func (c *Core) RotationStates(ctx context.Context) []RotationState {
 			c.mu.Lock()
 			ds.Phase, ds.LastOK, ds.LastFail, ds.LastError = rt.Phase, rt.LastOK, rt.LastFail, rt.LastError
 			ds.Damaged, ds.RepairFailed, ds.RepairAt = rt.Damaged, rt.RepairFailed, rt.RepairAt
-			ds.UnpluggedAt, ds.VerifyNext = rt.UnpluggedAt, rt.VerifyNext
+			ds.UnpluggedAt, ds.VerifyNext, ds.Partial = rt.UnpluggedAt, rt.VerifyNext, rt.Missed
 			done := rt.DoneAt
 			c.mu.Unlock()
 			switch {
@@ -820,11 +829,30 @@ func (c *Core) aftercare(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDi
 	c.mu.Lock()
 	canPull := !r.UnmountOnDone || rt.DoneAt > 0
 	c.mu.Unlock()
+	missed := ""
+	if r.Direct() {
+		c.mu.Lock()
+		missed = rt.Missed
+		c.mu.Unlock()
+	}
 	title := "USB-Sicherung auf „" + d.Label + "“ fertig"
 	msg := "Alle Daten wurden erfolgreich auf die Festplatte „" + d.Label + "“ gesichert."
+	if missed != "" {
+		// Some guests are not on the disk: never a plain success (see noteDirectRuns).
+		det.Status, det.Kind = "warning", "usb-partial"
+		det.Facts = append(det.Facts, notify.Fact{Label: "Nicht gesichert", Value: missed})
+		title = "USB-Sicherung auf „" + d.Label + "“ unvollständig"
+		msg = "Auf die Festplatte „" + d.Label + "“ wurden nicht alle Server gesichert, es fehlen: " + missed + ". Bitte leiten Sie diese Nachricht an Ihren IT-Betreuer weiter."
+	}
 	if r.UnmountOnDone && canPull {
-		title = "USB-Sicherung fertig – Festplatte „" + d.Label + "“ kann abgezogen werden"
+		if missed == "" {
+			title = "USB-Sicherung fertig – Festplatte „" + d.Label + "“ kann abgezogen werden"
+		}
 		msg += " Sie können die Festplatte jetzt abziehen und an einem sicheren Ort aufbewahren, am besten außer Haus."
+	}
+	if missed != "" && len(problems) == 0 {
+		c.EventDetails("warning", rotationSource, title, msg, det)
+		return
 	}
 	if len(problems) > 0 {
 		det.Status, det.Log = "warning", problems
@@ -832,6 +860,9 @@ func (c *Core) aftercare(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDi
 			title = "USB-Sicherung auf „" + d.Label + "“ fertig – bitte noch nicht abziehen"
 			msg = "Die Daten wurden auf die Festplatte „" + d.Label + "“ gesichert, sie konnte danach aber nicht sicher getrennt werden. " +
 				"Bitte ziehen Sie die Festplatte noch nicht ab und leiten Sie diese Nachricht an Ihren IT-Betreuer weiter."
+			if missed != "" {
+				msg += " Außerdem wurden nicht alle Server gesichert, es fehlen: " + missed + "."
+			}
 		} else {
 			msg += " Beim Aufräumen der Festplatte gab es ein Problem; bitte leiten Sie diese Nachricht an Ihren IT-Betreuer weiter."
 		}

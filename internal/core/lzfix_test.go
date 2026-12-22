@@ -616,3 +616,25 @@ func pveGuest(t *testing.T, c *core.Core, id int) prox.Guest {
 	t.Fatalf("no guest %d", id)
 	return prox.Guest{}
 }
+
+// A test guest is marked and without autostart from the moment its restore creates it: if the
+// appliance dies before it isolates the guest, the guest does not start with its node in the
+// real network (onboot of the original), and the sweep after the restart recognises it.
+func TestRestoreTestGuestMarkedAtRestore(t *testing.T) {
+	fake.RestoreDuration = time.Second
+	t.Cleanup(func() { fake.RestoreDuration = 20 * time.Second })
+	c := newCore(t)
+	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, ns, keyFP, node string) (string, error) {
+		return "pbs-appliance", nil
+	}
+	plan := core.RestoreTestPlan{ID: "pm", Name: "mark", Cluster: "cluster", Node: "pve1", Storage: "local-lvm",
+		PBS: "local", Store: "backup", Select: "include", VMIDs: "100", BootWait: 6, Limit: 5, IDBase: 990000}
+	run := runPlan(t, c, plan)
+	if len(run.Results) != 1 || run.Results[0].TestID == 0 {
+		t.Fatalf("results: %+v", run.Results)
+	}
+	cfg := fake.Current.PVE.RestoredConfig(run.Results[0].TestID)
+	if cfg == nil || cfg["onboot"] != "0" || cfg["tags"] != "pk95-restoretest" || cfg["name"]+cfg["hostname"] != "restoretest-100" {
+		t.Fatalf("config as restored: %v", cfg)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log"
 	"net/http"
 	"sort"
 	"time"
@@ -39,6 +40,7 @@ type keyView struct {
 	Name        string   `json:"name"`
 	Created     int64    `json:"created"`
 	Saved       int64    `json:"saved,omitempty"`
+	Unconfirmed bool     `json:"unconfirmed,omitempty"` // Proxmox VE did not confirm taking it
 	Used        []keyUse `json:"used"`
 }
 
@@ -91,11 +93,16 @@ func (s *Server) listEncKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	keys := []keyView{}
 	for _, k := range s.C.EncKeys() {
-		v := keyView{ID: enckey.ID(k.Fingerprint), Fingerprint: k.Fingerprint, Short: enckey.Short(k.Fingerprint), Name: k.Name, Created: k.Created, Saved: k.Saved, Used: []keyUse{}}
+		v := keyView{ID: enckey.ID(k.Fingerprint), Fingerprint: k.Fingerprint, Short: enckey.Short(k.Fingerprint), Name: k.Name, Created: k.Created, Saved: k.Saved,
+			Unconfirmed: k.Unconfirmed, Used: []keyUse{}}
 		for _, u := range uses {
 			if u.KeyID == v.ID {
 				v.Used = append(v.Used, u)
 			}
+		}
+		// A storage uses it: Proxmox VE has it after all.
+		if v.Unconfirmed && len(v.Used) > 0 && s.C.SetEncKeyUnconfirmed(v.ID, false) == nil {
+			v.Unconfirmed = false
 		}
 		if !withUsage {
 			v.Used = nil // unknown
@@ -315,7 +322,7 @@ func (s *Server) setStorageKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := pve.SetStorageKey(ctx, name, key.Key); err != nil {
 		if created {
-			_ = s.C.DeleteEncKey(key.Fingerprint)
+			err = s.keepUnconfirmedKey(key, cl.Name, name, err)
 		}
 		fail(w, err)
 		return
@@ -332,6 +339,25 @@ func (s *Server) setStorageKey(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
+
+// keepUnconfirmedKey keeps a key made for a storage when Proxmox VE did not confirm taking
+// it: an error or a timeout may come after Proxmox VE stored it, and then backups get
+// encrypted with it. Deleting it could lose the only copy, so it stays, marked as not
+// confirmed; the list of keys confirms it once a storage is seen with it.
+func (s *Server) keepUnconfirmedKey(key core.EncKey, cluster, storage string, err error) error {
+	if uerr := s.C.SetEncKeyUnconfirmed(key.Fingerprint, true); uerr != nil {
+		log.Printf("key %s: %v", key.Fingerprint, uerr)
+	}
+	s.C.Event("warning", cluster, "Schlüssel „"+key.Name+"“ nicht bestätigt",
+		"Proxmox VE hat das Eintragen für "+storage+" nicht bestätigt ("+err.Error()+"). Der Schlüssel bleibt in der Appliance, weil Proxmox VE ihn trotzdem verwenden könnte. "+
+			"Unter Schutz → Verschlüsselung prüfen: verwendet ihn kein Speicher, kann er gelöscht werden.")
+	return fmt.Errorf("%w – der neue Schlüssel „%s“ bleibt als „nicht bestätigt“ unter Schutz → Verschlüsselung gespeichert", err, key.Name)
+}
+
+// keySentError: the request that hands a key to Proxmox VE failed – it may have arrived.
+type keySentError struct{ error }
+
+func (e keySentError) Unwrap() error { return e.error }
 
 // missingKeyError reports an encrypted backup whose key the appliance does not have.
 type missingKeyError struct{ msg string }

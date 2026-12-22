@@ -714,7 +714,11 @@ func (c *Core) testOne(ctx context.Context, plan RestoreTestPlan, pve *prox.PVE,
 	volume := fmt.Sprintf("%s:backup/%s/%s/%s", storage, snap.Type, snap.ID, time.Unix(snap.Time, 0).UTC().Format("2006-01-02T15:04:05Z"))
 	start := time.Now()
 	set(func(r *RestoreTestResult) { r.Started = start.Unix() })
-	upid, err := pve.Restore(ctx, plan.Node, typ, testID, volume, plan.Storage, prox.RestoreOptions{Unique: true})
+	// Marked and without autostart from the first moment it exists: if the appliance dies
+	// while the restore runs, the guest neither starts with the node in the real network
+	// (onboot of the original) nor stays unrecognised by sweepRestoreTests.
+	mark := testGuestMark(typ, snap.ID)
+	upid, err := pve.Restore(ctx, plan.Node, typ, testID, volume, plan.Storage, prox.RestoreOptions{Unique: true, Config: mark})
 	if err != nil {
 		failed = true
 		set(func(r *RestoreTestResult) {
@@ -746,13 +750,7 @@ func (c *Core) testOne(ctx context.Context, plan RestoreTestPlan, pve *prox.PVE,
 	set(func(r *RestoreTestResult) {
 		r.Restore, r.Phase, r.RestoreEnd = int64(time.Since(start).Seconds()), "isoliert Netzwerk und Geräte", time.Now().Unix()
 	})
-	// Mark it first, so a later sweep recognises it even if the rest fails.
-	mark := prox.Params{"tags": rtTag, "onboot": false}
-	if typ == "lxc" {
-		mark["hostname"] = rtPrefix + snap.ID
-	} else {
-		mark["name"] = rtPrefix + snap.ID
-	}
+	// Mark it again (the restore did already), so a later sweep recognises it even if the rest fails.
 	_ = pve.SetGuestConfig(ctx, plan.Node, typ, testID, mark)
 
 	cfg, err := pve.GuestConfig(ctx, plan.Node, typ, testID)
@@ -1227,6 +1225,18 @@ func (c *Core) freeTestID(ctx context.Context, pve *prox.PVE, base int) (int, er
 		}
 	}
 	return 0, errors.New("keine freie Test-ID gefunden")
+}
+
+// testGuestMark is what makes a test guest recognisable (tag and name prefix, see
+// testGuestFilter) and keeps it from starting with its node.
+func testGuestMark(typ, origID string) prox.Params {
+	mark := prox.Params{"tags": rtTag, "onboot": false}
+	if typ == "lxc" {
+		mark["hostname"] = rtPrefix + origID
+	} else {
+		mark["name"] = rtPrefix + origID
+	}
+	return mark
 }
 
 // destroyTestGuest stops and deletes a test guest. owned: this run created it (it may not be

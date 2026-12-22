@@ -487,17 +487,13 @@ func sendHookRaw(ctx context.Context, s Settings, m Message) error {
 		}
 	case "gotify":
 		body, _ := json.Marshal(map[string]any{"title": "PK95 ProxBackup: " + m.Title, "message": hookText(m), "priority": map[string]int{"info": 2, "warning": 5, "critical": 8}[m.Severity]})
-		u := s.HookURL
-		if s.HookToken != "" {
-			sep := "?"
-			if strings.Contains(u, "?") {
-				sep = "&"
-			}
-			u += sep + "token=" + url.QueryEscape(s.HookToken)
-		}
-		req, err = http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, s.HookURL, bytes.NewReader(body))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
+			// In the header, not in the URL: URLs end up in logs of proxies and servers.
+			if s.HookToken != "" {
+				req.Header.Set("X-Gotify-Key", s.HookToken)
+			}
 		}
 	default:
 		body, _ := json.Marshal(map[string]any{"source": "pk95proxbackup", "severity": m.Severity, "status": m.Details.StatusOf(m.Severity),
@@ -513,11 +509,22 @@ func sendHookRaw(ctx context.Context, s Settings, m Message) error {
 	if err != nil {
 		return err
 	}
-	resp, err := outbound.Client(20 * time.Second).Do(req)
+	// A redirect is not followed: it would carry the token (and the message) to wherever the
+	// answer points, another host included.
+	client := outbound.Client(20 * time.Second)
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		to := "eine andere Adresse"
+		if loc, err := resp.Location(); err == nil && loc.Host != "" {
+			to = loc.Scheme + "://" + loc.Host // without path and query: they may carry secrets
+		}
+		return fmt.Errorf("HTTP %d: Weiterleitung auf %s nicht gefolgt – bitte die Adresse des Ziels eintragen", resp.StatusCode, to)
+	}
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
 		return fmt.Errorf("HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(b)))

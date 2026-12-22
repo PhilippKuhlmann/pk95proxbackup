@@ -348,7 +348,11 @@ func (c *Core) LocalPBSRemovalCheck(ctx context.Context) (RemovalCheck, error) {
 	for _, d := range cfgs {
 		chk.Stores = append(chk.Stores, d.Name)
 		// every namespace: backups of a cluster in its own namespace are lost just the same
-		if groups, err := pbs.AllGroups(ctx, d.Name); err == nil {
+		groups, err := pbs.AllGroups(ctx, d.Name)
+		if err != nil && d.BackingDevice == "" { // a removable disk keeps its content
+			chk.Notes = append(chk.Notes, "Inhalt von „"+d.Name+"“ nicht lesbar ("+err.Error()+") – was dort liegt, ist unten nicht mitgezählt.")
+		}
+		if err == nil {
 			for _, g := range groups {
 				// the appliance's own configuration backups (own or root namespace, written by it)
 				if (g.NS == "" || IsSelfBackupNS(g.NS)) && g.Type == selfBackupType && g.ID == selfBackupID && !foreignConfigOwner(g.Owner) {

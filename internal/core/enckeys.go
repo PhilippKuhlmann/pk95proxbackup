@@ -18,6 +18,10 @@ type EncKey struct {
 	Key         string `json:"key"` // JSON key file – secret
 	Created     int64  `json:"created"`
 	Saved       int64  `json:"saved,omitempty"` // when the user confirmed a copy outside
+	// Unconfirmed: made for a storage, but Proxmox VE did not confirm taking it (error or
+	// timeout). It may be in use there all the same, so it is kept until a storage is seen
+	// with it or the user removes it.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 }
 
 const encKeysSetting = "enckeys"
@@ -95,6 +99,19 @@ func (c *Core) SetEncKey(id, name string, saved bool) error {
 				keys[i].Saved = time.Now().Unix()
 			}
 			return keys, nil
+		}
+		return nil, errors.New("Schlüssel nicht gefunden.")
+	})
+}
+
+// SetEncKeyUnconfirmed marks a key as not (yet) confirmed by Proxmox VE, or as confirmed.
+func (c *Core) SetEncKeyUnconfirmed(id string, unconfirmed bool) error {
+	return c.updateEncKeys(func(keys []EncKey) ([]EncKey, error) {
+		for i := range keys {
+			if enckey.ID(keys[i].Fingerprint) == enckey.ID(id) {
+				keys[i].Unconfirmed = unconfirmed
+				return keys, nil
+			}
 		}
 		return nil, errors.New("Schlüssel nicht gefunden.")
 	})

@@ -113,6 +113,28 @@ type PBS struct {
 	zpools   map[string]ZPool
 	// legacySync simulates PBS before 3.3, which knows no sync-direction parameter.
 	legacySync bool
+	failCreate map[string]bool // disks on which the next datastore cannot be created
+	brokenNS   map[string]bool // "<store>/<ns>" whose content cannot be read
+}
+
+// BreakNamespace makes the content of a namespace unreadable (listing it fails) or readable again.
+func (p *PBS) BreakNamespace(store, ns string, broken bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.brokenNS == nil {
+		p.brokenNS = map[string]bool{}
+	}
+	p.brokenNS[store+"/"+ns] = broken
+}
+
+// FailDiskCreate lets the next creation of a datastore on disk fail (after wiping it).
+func (p *PBS) FailDiskCreate(disk string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failCreate == nil {
+		p.failCreate = map[string]bool{}
+	}
+	p.failCreate[disk] = true
 }
 
 // SetLegacySync makes the server behave like PBS before 3.3 (no push sync jobs, so
@@ -686,6 +708,10 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, 404, "no such datastore '"+seg[2]+"'")
 			return
 		}
+		if m == "GET" && (seg[3] == "snapshots" || seg[3] == "groups") && f.Get("ns") != "" && p.brokenNS[seg[2]+"/"+f.Get("ns")] {
+			apiErr(w, 500, "unable to read namespace '"+f.Get("ns")+"': Input/output error")
+			return
+		}
 		switch seg[3] {
 		case "mount":
 			uuidPresent := false
@@ -1158,6 +1184,11 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data(w, p.tasks.start(p.node, "wipedisk", f.Get("disk"), time.Second, nil, nil))
 	case path == "/nodes/localhost/disks/directory" && m == "POST":
 		disk, name := f.Get("disk"), f.Get("name")
+		if p.failCreate[disk] {
+			delete(p.failCreate, disk)
+			apiErr(w, 500, "command 'sgdisk' failed: exit code 2")
+			return
+		}
 		uuid := "a1b2c3d4-0000-4000-8000-" + strconv.FormatInt(time.Now().UnixNano()%1e12, 10)
 		for len(uuid) < 36 {
 			uuid += "0"

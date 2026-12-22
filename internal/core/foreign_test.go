@@ -40,13 +40,13 @@ func TestForeignDisks(t *testing.T) {
 
 	r := st.Rotation
 	a, b := r.Disks[0], r.Disks[1] // A is plugged in, B is away
-	if err := c.CheckAdopt(ctx, r, a, "sde"); err == nil || !strings.Contains(err.Error(), "steckt gerade") {
+	if err := c.CheckAdopt(ctx, r, a, "sde", ""); err == nil || !strings.Contains(err.Error(), "steckt gerade") {
 		t.Fatalf("adopt for a plugged-in disk: %v", err)
 	}
-	if err := c.CheckAdopt(ctx, r, b, "sdb"); err == nil {
+	if err := c.CheckAdopt(ctx, r, b, "sdb", ""); err == nil {
 		t.Fatal("system disk taken over")
 	}
-	if err := c.AdoptDisk(ctx, r, b, "sde"); err != nil {
+	if err := c.AdoptDisk(ctx, r, b, "sde", ""); err != nil {
 		t.Fatal(err)
 	}
 	c.ScanForeignForTest(ctx, time.Now())

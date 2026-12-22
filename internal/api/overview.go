@@ -231,6 +231,9 @@ func (d *ovData) issues(admin bool, now time.Time) []ovIssue {
 	}
 	for _, x := range ov.Rotations {
 		for _, dk := range x.Disks {
+			if dk.Partial != "" && !dk.Running && dk.Phase == "" {
+				add("warning", "/wechselplatten", "USB-Sicherung auf „%s“ unvollständig, nicht gesichert: %s", dk.Label, dk.Partial)
+			}
 			if dk.Orphan {
 				add("warning", "/wechselplatten", "Wechselplatte „%s“ wurde abgezogen, ohne ausgehängt zu werden", dk.Label)
 			}
