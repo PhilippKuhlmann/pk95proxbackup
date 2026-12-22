@@ -74,7 +74,8 @@ func (c *Core) NotifyFailures() []NotifyFailure {
 
 // deliver sends a notification and keeps track of the channels that fail.
 func (c *Core) deliver(ctx context.Context, ns notify.Settings, m notify.Message) error {
-	res := notify.SendEach(ctx, ns, m)
+	// Nobody waits for these messages: a passing network error gets a second try.
+	res := notify.SendEach(notify.WithRetry(ctx), ns, m)
 	c.noteDelivery(res, false)
 	return notify.JoinResults(res)
 }

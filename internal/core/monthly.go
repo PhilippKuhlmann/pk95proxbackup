@@ -520,7 +520,7 @@ func (c *Core) scheduleMonthly(now time.Time) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if err := c.sendMonthly(ctx, month, true); err != nil {
+		if err := c.sendMonthly(notify.WithRetry(ctx), month, true); err != nil {
 			if c.oncePerDay("monthly-failed", now) {
 				c.Event("warning", "Appliance", "Monatsbericht nicht versandt", err.Error()+" – die Appliance versucht es stündlich weiter, bis zum 3. des Monats.")
 			}

@@ -3,10 +3,15 @@ package notify
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/smtp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -177,5 +182,116 @@ func TestMailHonoursContext(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("context ignored: %v", d)
+	}
+}
+
+// fakeDial lets the first n attempts fail with err, then connects for real.
+func fakeDial(t *testing.T, n int, err error) *int {
+	t.Helper()
+	calls := 0
+	orig, wait := mailDial, MailRetryWait
+	MailRetryWait = 10 * time.Millisecond
+	mailDial = func(ctx context.Context, sec, addr string, cfg *tls.Config) (net.Conn, error) {
+		calls++
+		if calls <= n {
+			return nil, err
+		}
+		return orig(ctx, sec, addr, cfg)
+	}
+	t.Cleanup(func() { mailDial, MailRetryWait = orig, wait })
+	return &calls
+}
+
+var dnsTimeout = &net.DNSError{Err: "i/o timeout", Name: "smtp.example.org", Server: "10.0.0.1:53", IsTimeout: true}
+
+func plainStub(t *testing.T) Settings {
+	s := newSMTPStub(t, "").settings("none")
+	s.SMTPUser, s.SMTPPass = "", ""
+	return s
+}
+
+// A DNS server that does not answer once does not cost a background message.
+func TestMailRetriesPassingNetError(t *testing.T) {
+	s := plainStub(t)
+	calls := fakeDial(t, 1, dnsTimeout)
+	if err := sendMail(WithRetry(context.Background()), s, testMsg, []string{"admin@example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	if *calls != 2 {
+		t.Fatalf("%d attempts, want 2", *calls)
+	}
+}
+
+// The second try is the last one, and its error says so.
+func TestMailRetriesOnlyOnce(t *testing.T) {
+	s := plainStub(t)
+	calls := fakeDial(t, 5, syscall.ECONNREFUSED)
+	err := sendMail(WithRetry(context.Background()), s, testMsg, []string{"admin@example.org"})
+	if err == nil || !strings.Contains(err.Error(), "zweiten Versuch") {
+		t.Fatalf("err = %v", err)
+	}
+	if *calls != 2 {
+		t.Fatalf("%d attempts, want 2", *calls)
+	}
+}
+
+// No second try for lasting errors, for sends someone waits for, or without time for it.
+func TestMailNoRetry(t *testing.T) {
+	short, cancel := context.WithTimeout(WithRetry(context.Background()), 5*time.Second)
+	defer cancel()
+	for name, c := range map[string]struct {
+		ctx context.Context
+		err error
+	}{
+		"unknown host":   {WithRetry(context.Background()), &net.DNSError{Err: "no such host", Name: "x.example.org", IsNotFound: true}},
+		"certificate":    {WithRetry(context.Background()), errors.New("tls: failed to verify certificate")},
+		"test message":   {context.Background(), dnsTimeout},
+		"no time for it": {short, dnsTimeout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := plainStub(t)
+			calls := fakeDial(t, 1, c.err)
+			if err := sendMail(c.ctx, s, testMsg, []string{"admin@example.org"}); err == nil {
+				t.Fatal("no error")
+			}
+			if *calls != 1 {
+				t.Fatalf("%d attempts, want 1", *calls)
+			}
+		})
+	}
+}
+
+// A mail server that hangs does not hold back the other channels.
+func TestChannelsGoOutSideBySide(t *testing.T) {
+	hookSeen := make(chan struct{}, 1)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case hookSeen <- struct{}{}:
+		default:
+		}
+	}))
+	defer hook.Close()
+	release := make(chan struct{})
+	orig := mailDial
+	mailDial = func(ctx context.Context, sec, addr string, cfg *tls.Config) (net.Conn, error) {
+		<-release
+		return nil, syscall.ECONNREFUSED
+	}
+	t.Cleanup(func() { mailDial = orig })
+	s := Settings{MailEnabled: true, SMTPHost: "127.0.0.1", SMTPPort: 25, MailFrom: "a@example.org", MailTo: "b@example.org",
+		HookEnabled: true, HookURL: hook.URL}
+	done := make(chan map[string]error)
+	go func() { done <- SendEach(context.Background(), s, testMsg) }()
+	select {
+	case <-hookSeen:
+	case <-time.After(5 * time.Second):
+		close(release)
+		<-done
+		t.Fatal("the hook waited for the mail")
+	}
+	close(release)
+	res := <-done
+	if res[ChannelHook] != nil || res[ChannelMail] == nil {
+		t.Fatalf("res = %v", res)
 	}
 }

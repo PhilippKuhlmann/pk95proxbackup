@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -101,20 +103,37 @@ func Send(ctx context.Context, s Settings, m Message) error {
 
 // SendEach delivers the message to all enabled channels and reports the result per channel
 // it tried (nil = delivered). Channels that do not want the message are left out.
+// The channels go out side by side: a mail server that does not answer (or a mail waiting for
+// its second try) does not use up the time of the other channels.
 func SendEach(ctx context.Context, s Settings, m Message) map[string]error {
-	res := map[string]error{}
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		res = map[string]error{}
+	)
+	send := func(ch string, f func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := f()
+			mu.Lock()
+			res[ch] = err
+			mu.Unlock()
+		}()
+	}
 	if s.MailEnabled {
 		// each address gets the kinds of messages chosen for it
 		if to := s.MailRecipients(m); len(to) > 0 || len(MailAddresses(s.MailTo)) == 0 {
-			res[ChannelMail] = sendMail(ctx, s, m, to)
+			send(ChannelMail, func() error { return sendMail(ctx, s, m, to) })
 		}
 	}
 	if s.HookEnabled && s.ChannelWants(ChannelHook, m) {
-		res[ChannelHook] = sendHook(ctx, s, m)
+		send(ChannelHook, func() error { return sendHook(ctx, s, m) })
 	}
 	if s.TelegramEnabled && s.ChannelWants(ChannelTelegram, m) {
-		res[ChannelTelegram] = sendTelegram(ctx, s, m)
+		send(ChannelTelegram, func() error { return sendTelegram(ctx, s, m) })
 	}
+	wg.Wait()
 	return res
 }
 
@@ -159,13 +178,20 @@ func sendMail(ctx context.Context, s Settings, m Message, to []string) error {
 	addr := net.JoinHostPort(s.SMTPHost, strconv.Itoa(s.SMTPPort))
 	msg := BuildMail(s, m, to)
 
-	var conn net.Conn
-	var err error
 	tlsCfg := &tls.Config{ServerName: s.SMTPHost, MinVersion: tls.VersionTLS12}
-	if s.SMTPSec == "tls" {
-		conn, err = outbound.DialTLS(ctx, 15*time.Second, addr, tlsCfg)
-	} else {
-		conn, err = outbound.Dial(ctx, 15*time.Second, addr)
+	conn, err := mailDial(ctx, s.SMTPSec, addr, tlsCfg)
+	if err != nil && retryWanted(ctx) && passingNetError(err) {
+		// Nothing was sent yet, so a second try cannot deliver the mail twice.
+		t := time.NewTimer(MailRetryWait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return err
+		case <-t.C:
+		}
+		if conn, err = mailDial(ctx, s.SMTPSec, addr, tlsCfg); err != nil {
+			return fmt.Errorf("%w (auch beim zweiten Versuch %s später)", err, MailRetryWait)
+		}
 	}
 	if err != nil {
 		return err
@@ -222,6 +248,54 @@ func sendMail(ctx context.Context, s Settings, m Message, to []string) error {
 	// that, so the mail counts as delivered.
 	_ = c.Quit()
 	return nil
+}
+
+// mailDialTimeout bounds one connection attempt, handshake included.
+const mailDialTimeout = 15 * time.Second
+
+// mailDial connects to the mail server (tests replace it).
+var mailDial = func(ctx context.Context, sec, addr string, cfg *tls.Config) (net.Conn, error) {
+	if sec == "tls" {
+		return outbound.DialTLS(ctx, mailDialTimeout, addr, cfg)
+	}
+	return outbound.Dial(ctx, mailDialTimeout, addr)
+}
+
+// MailRetryWait is the pause before the second connection attempt (tests shorten it).
+var MailRetryWait = 20 * time.Second
+
+type retryKey struct{}
+
+// WithRetry marks ctx as the send of a message nobody is waiting for: should the connection
+// to the mail server fail on a passing network error (DNS without answer, timeout, no route),
+// the mail is tried once more after a short pause. Test messages and invitations go without
+// it – the person who pressed the button sees the error at once.
+func WithRetry(ctx context.Context) context.Context {
+	return context.WithValue(ctx, retryKey{}, true)
+}
+
+// retryWanted tells whether ctx asks for a second try and leaves time for it.
+func retryWanted(ctx context.Context) bool {
+	if on, _ := ctx.Value(retryKey{}).(bool); !on {
+		return false
+	}
+	d, ok := ctx.Deadline()
+	return !ok || time.Until(d) >= MailRetryWait+mailDialTimeout
+}
+
+// passingNetError tells network errors that may be gone a moment later from lasting ones
+// (unknown host name, refused certificate, wrong settings).
+func passingNetError(err error) bool {
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return dns.IsTimeout || dns.IsTemporary
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // mailAuth picks PLAIN or LOGIN from what the server offers. Over an encrypted
