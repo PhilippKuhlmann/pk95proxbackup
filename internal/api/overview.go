@@ -124,7 +124,7 @@ func (s *Server) overviewData(ctx context.Context, fresh, admin bool) ovData {
 	d.Anomalies = anomalyViews(s.C.OpenAnomalies())
 	// Damaged backups found by verifications of the last week.
 	d.Damaged = s.C.RecentDamage(7 * 24 * time.Hour)
-	d.HostIssues = s.C.HostBackupIssues()
+	d.HostIssues = append(s.C.HostBackupIssues(), s.C.LinuxBackupIssues()...)
 	// Notification channels that failed with their last message.
 	d.NotifyFailures = s.C.NotifyFailures()
 	d.Handbook = s.C.HandbookStatusInfo()
@@ -328,6 +328,15 @@ func (d *ovData) issues(admin bool, now time.Time) []ovIssue {
 		add("warning", "/notfallhandbuch", "Notfallhandbuch seit über einem halben Jahr nicht neu ausgedruckt")
 	}
 	for _, h := range d.HostIssues {
+		if h.Linux != "" {
+			href := "/linux-server?id=" + url.QueryEscape(h.Linux)
+			if h.Error != "" {
+				add("warning", href, "Sicherung von Linux-Server %s fehlgeschlagen: %s", h.Node, h.Error)
+			} else {
+				add("warning", href, "Sicherung von Linux-Server %s zuletzt %s", h.Node, agoText(h.LastOK, now))
+			}
+			continue
+		}
 		href := "/hosts?cluster=" + url.QueryEscape(h.Cluster) + "&node=" + url.QueryEscape(h.Node)
 		if h.Error != "" {
 			add("warning", href, "Host-Sicherung von %s fehlgeschlagen: %s", h.Node, h.Error)

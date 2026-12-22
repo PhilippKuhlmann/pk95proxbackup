@@ -152,7 +152,11 @@ func (p *PVE) fileList(w http.ResponseWriter, volume, b64 string) {
 	case dir == "/drive-scsi0.img.fidx/part/1":
 		out = append(out, entry(dir+"/EFI", "EFI", "d", 0))
 	case dir == "" && isHost:
-		for _, a := range []string{"etc", "info", "root"} {
+		archives := []string{"etc", "info", "root"}
+		if id, _, _ := strings.Cut(volume[strings.Index(volume, ":backup/host/")+len(":backup/host/"):], "/"); !strings.HasPrefix(id, "pve") {
+			archives = []string{"etc", "home", "info", "opt", "root", "var-www"} // a Linux server
+		}
+		for _, a := range archives {
 			out = append(out, entry("/"+a+".pxar.didx", a+".pxar.didx", "v", 0))
 		}
 	case dir == "" && !isVM:

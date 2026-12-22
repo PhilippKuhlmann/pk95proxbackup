@@ -329,6 +329,7 @@ func (c *Core) Run(ctx context.Context) {
 		if !hold {
 			c.scheduleSelfBackup(time.Now())
 			c.scheduleHostBackups(time.Now())
+			c.scheduleLinuxBackups(time.Now())
 		}
 		c.scheduleHandbook(time.Now())
 		if !hold {

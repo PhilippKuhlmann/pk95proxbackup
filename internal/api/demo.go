@@ -59,6 +59,7 @@ var demoOpen = map[string]bool{
 	"GET /api/disaster": true, "GET /api/disaster/guests": true, "GET /api/shares": true, "GET /api/passthrough": true,
 	"GET /api/maintenance": true, "GET /api/maintenance/plans": true,
 	"GET /api/rotations": true, "GET /api/rotations/{id}/space": true, "GET /api/archives": true,
+	"GET /api/linuxservers": true, "GET /api/linuxservers/preset/{pbs}": true,
 }
 
 // demoAllows is the one lock in front of all routes of the public demo.

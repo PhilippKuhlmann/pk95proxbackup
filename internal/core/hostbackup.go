@@ -873,6 +873,7 @@ type HostIssue struct {
 	Node        string `json:"node"`
 	Error       string `json:"error,omitempty"`
 	LastOK      int64  `json:"last_ok"`
+	Linux       string `json:"linux,omitempty"` // a Linux server (ID; Node is its name), not a node
 }
 
 // HostBackupIssues lists the problems of the host backups from the stored state (no requests).

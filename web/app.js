@@ -638,6 +638,7 @@ const NAV = [
   { path: "/sicherungen", label: "VMs & Container", icon: "archive" },
   { path: "/zeitplan", label: "Zeitplan", icon: "chart" },
   { path: "/hosts", label: "Proxmox-VE-Hosts", icon: "server" },
+  { path: "/linux-server", label: "Linux-Server", icon: "terminal" },
   { head: "Speicher" },
   { path: "/datastores", label: "Datastores", icon: "database" },
   { path: "/wechselplatten", label: "Wechselplatten", icon: "disk" },
@@ -3981,12 +3982,12 @@ function restoreStart(el, token, srcs, sel, lost = "") {
 }
 
 // restoreOthers lists the backups that are no guest: the Proxmox VE hosts (files and the
-// commands for rebuilding a node) and the configuration of this appliance. Administrators
+// commands for rebuilding a node), the Linux servers and the configuration of this appliance. Administrators
 // only – host backups hold the passwords of Proxmox VE, the configuration replaces everything.
 async function restoreOthers(box) {
   const token = pageToken;
   box.innerHTML = `<div class="panel flex"><span class="spinner"></span> Lade Host- und Appliance-Sicherungen …</div>`;
-  const [hb, sb] = await Promise.all([GET("/api/hostbackup").catch(() => null), GET("/api/selfbackup/found").catch(() => null)]);
+  const [hb, sb, lx] = await Promise.all([GET("/api/hostbackup").catch(() => null), GET("/api/selfbackup/found").catch(() => null), GET("/api/linuxservers").catch(() => null)]);
   if (token !== pageToken) return;
   const hosts = [];
   for (const v of hb?.clusters || []) {
@@ -4001,12 +4002,19 @@ async function restoreOthers(box) {
       <td data-l="Stände" class="small">${n.snapshots.length}</td>
       <td data-l="Gesichert auf" class="small">${esc(v.target?.datastore || "")}</td>
       <td class="act"><a class="btn sm" href="/hosts?cluster=${enc(v.cluster)}&node=${enc(n.node)}" data-go>${icon("restore")} Auswählen</a></td></tr>`);
+  for (const v of (lx?.servers || []).filter((x) => x.snapshots.length)) {
+    rows.push(`<tr><td data-l="Sicherung"><div class="t-main"><span class="tag mono">${v.pbs ? "PBS" : "Linux"}</span> ${esc(v.name)}</div><div class="t-sub">${v.pbs ? "Konfiguration des Backup-Servers" : esc(v.paths.join(", "))} · Systeminfo</div></td>
+      <td data-l="Letzte Sicherung">${fmtTime(v.snapshots[0].time, true)}<div class="t-sub">${fmtAgo(v.snapshots[0].time)}</div></td>
+      <td data-l="Stände" class="small">${v.snapshots.length}</td>
+      <td data-l="Gesichert auf" class="small">${esc(v.store)}${v.ns ? " / " + esc(v.ns) : ""}</td>
+      <td class="act"><a class="btn sm" href="/linux-server?id=${enc(v.id)}" data-go>${icon("restore")} Auswählen</a></td></tr>`);
+  }
   rows.push(`<tr><td data-l="Sicherung"><div class="t-main"><span class="tag mono">PK95</span> Diese Appliance</div><div class="t-sub">Einstellungen, Verbindungen, Pläne, Konten</div></td>
       <td data-l="Letzte Sicherung">${cfg.length ? `${fmtTime(cfg[0].time, true)}<div class="t-sub">${fmtAgo(cfg[0].time)}</div>` : '<span class="muted">keine im Datastore – aus Datei möglich</span>'}</td>
       <td data-l="Stände" class="small">${cfg.length || "—"}</td>
       <td data-l="Gesichert auf" class="small">${where(cfg)}</td>
       <td class="act"><button class="btn sm" type="button" data-cfgrestore>${icon("restore")} Wiederherstellen</button></td></tr>`);
-  box.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Proxmox-Hosts und diese Appliance</div></div>
+  box.innerHTML = `<div class="panel flush"><div class="panel-head"><div class="panel-title">Hosts, Linux-Server und diese Appliance</div></div>
     <div class="table-wrap"><table class="resp"><thead><tr><th>Sicherung</th><th>Letzte Sicherung</th><th>Stände</th><th>Gesichert auf</th><th></th></tr></thead><tbody>${rows.join("")}</tbody></table></div>
     ${hosts.length ? "" : `<p class="hint" style="padding:0 16px 12px">Noch keine Host-Sicherung – einrichten unter <a href="/hosts" data-go>Hosts</a>.</p>`}</div>`;
   qs("[data-cfgrestore]", box).onclick = () => restoreConfigDialog();
@@ -5928,6 +5936,225 @@ async function hostDetail(el, token, clusterID, node) {
     // A wanted folder keeps the page from scrolling down to the browser.
     if (sel && t && t.server_id && can("admin")) browse = fileBrowser(qs("[data-browser]", right), queryAt(sel), null, "host", browse || { stack: [{ name: "Host", path: "" }] }, sel, ver, "Dateien");
     else qs("[data-browser]", right).innerHTML = can("admin") ? "" : `<div class="panel">${callout("", "Nur für Administratoren", "Host-Sicherungen enthalten Kennwörter von Proxmox VE.")}</div>`;
+  };
+  drawRight();
+}
+
+// ---------- Linux-Server ----------
+// Other Linux machines (and the configuration of connected Backup Servers) are backed up like
+// the nodes of Proxmox VE: over SSH with proxmox-backup-client, but with a token of their own
+// that may only back up (see core/linuxserver.go).
+const linuxArchive = (p) => p.replace(/^\/+|\/+$/g, "").replace(/\//g, "-").replace(/[^A-Za-z0-9._-]/g, "_") || "rootfs";
+const linuxTarget = (v) => `${esc(v.server_name || v.server)} / ${esc(v.store)}${v.ns ? " / " + esc(v.ns) : ""}`;
+
+function linuxStatePill(v) {
+  if (v.running) return pill("läuft …", "blue", true, true);
+  if (v.state.last_error) return pill("Fehler", "rose", true);
+  if (!v.enabled) return pill("aus");
+  if (!v.state.last_ok) return pill("noch nie", "amber");
+  if (Date.now() / 1000 - v.state.last_ok > 2 * 86400) return pill("veraltet", "amber", true);
+  return pill("OK", "green", true);
+}
+
+PAGES["/linux-server"] = async (el, token) => {
+  await loadConn();
+  const p = new URLSearchParams(location.search);
+  if (p.get("id")) return linuxDetail(el, token, p.get("id"));
+  const admin = can("admin"), op = can("operator");
+  const head = pageHead("Linux-Server", "Physische Server, Root-Server und NAS mit Debian oder Ubuntu – und die Konfiguration verbundener Backup-Server. Die Appliance meldet sich jede Nacht per SSH als root an und sichert die gewählten Ordner samt Systeminfo. Jeder Server bekommt einen eigenen Zugang zum Backup-Server, der nur sichern darf und nichts anderes lesen kann.",
+    admin ? `<button class="btn gray" type="button" data-lxpreset>${icon("box")} Backup-Server sichern</button><button class="btn" type="button" data-lxadd>${icon("plus")} Linux-Server</button>` : "");
+  el.innerHTML = head + `<div class="panel"><div class="row flex"><span class="spinner"></span> Lade …</div></div>`;
+  let data = null;
+  const draw = async () => {
+    const r = await GET("/api/linuxservers");
+    if (token !== pageToken) return;
+    data = r;
+    el.innerHTML = head + linuxPanel(r);
+    bindCopy(el);
+    const find = (id) => data.servers.find((v) => v.id === id);
+    const add = qs("[data-lxadd]", el), preset = qs("[data-lxpreset]", el);
+    if (add) add.onclick = () => linuxForm(null, data, draw);
+    if (preset) preset.onclick = () => linuxPresetDialog(data, draw);
+    qsa("[data-lxedit]", el).forEach((b) => b.onclick = () => linuxForm(find(b.dataset.lxedit), data, draw));
+    qsa("[data-lxcheck]", el).forEach((b) => b.onclick = () => run(b, () => linuxCheckDialog(find(b.dataset.lxcheck), draw)));
+    qsa("[data-lxrun]", el).forEach((b) => b.onclick = () => run(b, async () => { await POST(`/api/linuxservers/${enc(b.dataset.lxrun)}/run`, {}); await draw(); }, "Gestartet."));
+    qsa("[data-lxdel]", el).forEach((b) => b.onclick = async () => {
+      const v = find(b.dataset.lxdel);
+      if (!await confirmDialog({ title: `${v.name} entfernen?`, text: `Die Appliance sichert den Server nicht mehr und widerruft seinen Zugang auf ${esc(v.server_name)}. Die vorhandenen Sicherungen bleiben im Datastore ${esc(v.store)}.`, button: "Entfernen" })) return;
+      await run(b, async () => { await DEL(`/api/linuxservers/${enc(v.id)}`); await draw(); }, "Entfernt.");
+    });
+    qsa("[data-lxopen]", el).forEach((row) => row.onclick = (e) => {
+      if (e.target.closest("button, a")) return;
+      go(`/linux-server?id=${enc(row.dataset.lxopen)}`);
+    });
+  };
+  try { await draw(); } catch (e) { if (token === pageToken) el.innerHTML = head + callout("red", "Nicht geladen", esc(e.message)); return; }
+  every(4000, token, async () => { if (data && data.servers.some((v) => v.running)) await draw(); });
+};
+
+function linuxPanel(r) {
+  const admin = can("admin"), op = can("operator");
+  if (!r.servers.length) {
+    return `<div class="panel">${empty("Noch kein Linux-Server", "Für jeden Server: den SSH-Schlüssel der Appliance bei root eintragen, Ziel wählen, fertig. Fehlt proxmox-backup-client, bietet „Verbindung prüfen“ die Installation an (Debian, Ubuntu).",
+      admin ? `<div class="flex" style="justify-content:center"><button class="btn" type="button" data-lxadd>Linux-Server eintragen</button><button class="btn gray" type="button" data-lxpreset>Backup-Server sichern</button></div>` : "", "server")}</div>`;
+  }
+  const notes = [];
+  const sshFail = r.servers.filter((v) => !v.pbs && /SSH|Hostschlüssel|authenticate/i.test(v.state.last_error || ""));
+  if (sshFail.length) notes.push(callout("red", `SSH-Zugang zu ${sshFail.map((v) => v.name).join(", ")} fehlt`, `Auf ${sshFail.length === 1 ? "dem Server" : "jedem dieser Server"} als root ausführen, danach „Verbindung prüfen“:${codeBlock(sshAddCmd(r.ssh_key))}`));
+  const noClient = r.servers.filter((v) => /nicht installiert/.test(v.state.last_error || ""));
+  if (noClient.length) notes.push(callout("yellow", `proxmox-backup-client fehlt auf ${noClient.map((v) => v.name).join(", ")}`, "„Verbindung prüfen“ zeigt, ob die Appliance ihn installieren kann (Debian, Ubuntu)."));
+  const self = r.servers.filter((v) => v.same_server);
+  if (self.length) notes.push(callout("yellow", "Sicherung auf sich selbst", `${self.map((v) => esc(v.name)).join(", ")} ${self.length === 1 ? "sichert" : "sichern"} die Konfiguration auf denselben Backup-Server – fällt er aus, ist sie mit weg. Besser einen anderen Backup-Server als Ziel wählen.`));
+  const rows = r.servers.map((v) => {
+    const last = v.snapshots[0];
+    return `<tr style="cursor:pointer" data-lxopen="${esc(v.id)}">
+      <td data-l="Server"><div class="t-main">${icon(v.pbs ? "box" : "server", "sm")} ${esc(v.name)}</div><div class="t-sub mono">${v.pbs ? `SSH von ${esc(v.ssh_from)}` : esc(v.addr)}${v.port && v.port !== 22 ? ":" + v.port : ""} · host/${esc(v.id)}</div></td>
+      <td data-l="Ziel" class="small">${linuxTarget(v)}<div class="t-sub">${v.enabled ? `täglich ${esc(v.time)}` : "ausgeschaltet"} · ${v.keep} Stände</div></td>
+      <td data-l="Letzte Sicherung">${v.state.last_ok ? `<div>${esc(fmtAgo(v.state.last_ok))}</div><div class="t-sub">${fmtTime(v.state.last_ok, true)}${v.state.duration ? " · " + v.state.duration + " s" : ""}</div>` : '<span class="muted">—</span>'}
+        ${v.state.last_error ? `<div class="t-sub bad">${esc(v.state.last_error)}</div>` : ""}${v.error ? `<div class="t-sub bad">${esc(v.error)}</div>` : ""}</td>
+      <td data-l="Stände" class="small">${v.snapshots.length ? `${v.snapshots.length} ${v.snapshots.length === 1 ? "Stand" : "Stände"}<div class="t-sub">neuester ${fmtBytes(last.size)}</div>` : '<span class="muted">keine</span>'}</td>
+      <td data-l="Status">${linuxStatePill(v)}</td>
+      <td class="act"><div class="row-actions">
+        ${admin ? `<button class="btn gray sm" type="button" data-lxcheck="${esc(v.id)}" title="Anmeldung per SSH und den Backup-Client prüfen">${icon("terminal")} Verbindung prüfen</button>` : ""}
+        ${op && !v.running ? `<button class="btn gray sm" type="button" data-lxrun="${esc(v.id)}">${icon("play")} Jetzt</button>` : ""}
+        ${admin ? `<button class="ib" type="button" title="Einstellungen" aria-label="Einstellungen von ${esc(v.name)}" data-lxedit="${esc(v.id)}">${icon("pencil")}</button><button class="ib red" type="button" title="Entfernen" aria-label="${esc(v.name)} entfernen" data-lxdel="${esc(v.id)}">${icon("trash")}</button>` : ""}
+        <a class="ib" href="/linux-server?id=${enc(v.id)}" data-go title="Stände und Dateien" aria-label="Stände und Dateien von ${esc(v.name)}">${icon("arrow-right")}</a></div></td></tr>`;
+  }).join("");
+  return `<div class="panel flush"><div class="panel-head"><div class="panel-title">Gesicherte Server</div></div>${notes.length ? `<div style="padding:0 16px 12px;display:grid;gap:10px">${notes.join("")}</div>` : ""}
+    <div class="table-wrap"><table class="resp"><thead><tr><th>Server</th><th>Ziel</th><th>Letzte Sicherung</th><th>Stände</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
+// linuxForm adds (v = null or a preset without id) or changes a Linux server.
+function linuxForm(v, data, done, warn = "") {
+  const edit = !!(v && v.id);
+  const s = v || { name: "", host: "", port: 22, server: (state.servers.find((x) => x.local) || state.servers[0] || {}).id || "", store: "", ns: "", paths: data.default_paths, excludes: [], time: "01:30", keep: 30, enabled: true };
+  const viaPBS = !!s.pbs;
+  formDialog({
+    title: edit ? `${s.name} bearbeiten` : viaPBS ? "Backup-Server sichern" : "Linux-Server eintragen", ic: viaPBS ? "box" : "server", grid: "cols-3",
+    text: viaPBS ? `Die Appliance nutzt den SSH-Zugang von ${esc(serverName(s.pbs))} und sichert seine Konfiguration (Datastores, Benutzer, Jobs, Netzwerk, Einhängepunkte) samt Systeminfo.`
+      : "Jede Nacht meldet sich die Appliance per SSH als root an und ruft proxmox-backup-client auf – mit einem eigenen Token, das nur in das gewählte Ziel sichern darf.",
+    fields: [
+      ...(warn ? [{ type: "html", name: "warn", wide: true, html: callout("yellow", "Ziel ist der Server selbst", esc(warn)) }] : []),
+      { name: "name", label: "Name", value: s.name, wide: !edit, required: true, hint: edit ? `Sicherungsgruppe host/${s.id} – bleibt beim Umbenennen.` : "Daraus wird die Sicherungsgruppe host/<name>." },
+      ...(viaPBS ? [{ type: "html", name: "pbs", wide: true, html: `<div class="hint">SSH-Zugang: ${esc(serverName(s.pbs))} (Backup-Server → Bearbeiten)</div>` }]
+        : [{ name: "host", label: "Adresse", value: s.host, mono: true, required: true, placeholder: "192.168.10.30 oder server.example" },
+          { name: "port", label: "SSH-Port", type: "number", min: 1, value: s.port || 22 }]),
+      { name: "server", label: "Ziel: Backup-Server", type: "select", value: s.server, options: state.servers.map((x) => [x.id, x.name]) },
+      { name: "store", label: "Datastore", type: "select", value: s.store, options: s.store ? [[s.store, s.store]] : [] },
+      { name: "ns", label: "Namespace", value: s.ns || "", mono: true, placeholder: "leer = oberster", hint: "Wird angelegt, wenn es ihn nicht gibt." },
+      { name: "paths", label: "Ordner", type: "textarea", rows: 6, mono: true, wide: true, value: (s.paths || []).join("\n"), hint: "Einer je Zeile. Ordner, die es auf dem Server nicht gibt, werden übersprungen. Eingehängte Laufwerke darunter gehören nicht dazu – bei Bedarf eigens eintragen." },
+      { name: "excludes", label: "Ausnahmen", type: "textarea", rows: 3, mono: true, wide: true, value: (s.excludes || []).join("\n"), placeholder: "*.log\n/home/*/.cache", hint: "Muster je Zeile, wie --exclude von proxmox-backup-client." },
+      { name: "time", label: "Täglich um", value: s.time, mono: true, placeholder: "01:30" },
+      { name: "keep", label: "Stände", type: "number", min: 1, value: s.keep || 30, hint: "Ältere löscht die Appliance." },
+      { name: "enabled", label: "Sicherung eingeschaltet", type: "checkbox", value: s.enabled },
+      ...(viaPBS ? [] : [{ type: "html", name: "sshsep", wide: true, html: `<div class="section-title" style="margin-top:6px">SSH-Zugang</div>
+        <div class="hint">Auf dem Server einmal als root ausführen. Der Hostschlüssel wird beim ersten Kontakt gemerkt.</div>${codeBlock(sshAddCmd(data.ssh_key))}` }]),
+    ],
+    onMount: (d) => {
+      bindCopy(d);
+      const srv = qs('[name="server"]', d), st = qs('[name="store"]', d);
+      const fill = () => fillStores(st, srv.value, { value: st.value || s.store, fixedOnly: true, emptyText: "kein fester Datastore" });
+      srv.onchange = () => { st.value = ""; fill(); };
+      if (srv.value) fill();
+    },
+    submit: async (vals) => {
+      const lines = (t) => String(t || "").split("\n").map((x) => x.trim()).filter(Boolean);
+      const body = { name: vals.name, host: vals.host || "", port: Number(vals.port) || 22, pbs: s.pbs || "", server: vals.server, store: vals.store, ns: vals.ns,
+        paths: lines(vals.paths), excludes: lines(vals.excludes), time: vals.time, keep: Number(vals.keep) || 0, enabled: !!vals.enabled };
+      if (edit) await PUT(`/api/linuxservers/${enc(s.id)}`, body); else await POST("/api/linuxservers", body);
+      toast(edit ? "Gespeichert." : "Eingetragen – jetzt „Verbindung prüfen“.");
+      done();
+    },
+  });
+}
+
+// linuxPresetDialog picks a connected Backup Server whose configuration is to be backed up.
+function linuxPresetDialog(data, done) {
+  const others = state.servers.filter((x) => !x.local);
+  if (!others.length) { toast("Außer dieser Appliance ist kein Backup-Server verbunden – sie sichert ihre Konfiguration selbst.", "error"); return; }
+  formDialog({
+    title: "Backup-Server sichern", ic: "box", button: "Weiter",
+    text: "Die Konfiguration eines verbundenen Backup-Servers (/etc/proxmox-backup, Netzwerk, Einhängepunkte) über seinen SSH-Zugang sichern – am besten auf einen anderen Backup-Server.",
+    fields: [{ name: "pbs", label: "Backup-Server", type: "select", value: (others.find((x) => x.ssh_enabled) || others[0]).id,
+      options: others.map((x) => [x.id, x.name + (x.ssh_enabled ? "" : " (kein SSH-Zugang)"), !x.ssh_enabled]),
+      hint: "Ohne SSH-Zugang: zuerst unter Backup-Server → Bearbeiten einrichten." }],
+    submit: async (vals) => {
+      const r = await GET(`/api/linuxservers/preset/${enc(vals.pbs)}`);
+      setTimeout(() => linuxForm(r.server, data, done, r.warning), 0);
+    },
+  });
+}
+
+// linuxCheckDialog logs in to a server and shows what it found; a missing client can be
+// installed from there (only on this explicit click).
+async function linuxCheckDialog(v, done) {
+  let r;
+  try { r = await POST(`/api/linuxservers/${enc(v.id)}/check`, {}); }
+  catch (e) { await done(); throw e; }
+  await done();
+  const d = openDialog(`${dlgHead({ ic: "terminal", title: `Verbindung zu ${esc(v.name)}`, text: esc(r.os || "Betriebssystem unbekannt") })}
+    <div class="dlg-body">${r.problems.length ? callout(r.client ? "red" : "yellow", "Noch nicht bereit", r.problems.map(esc).join("<br>")) : callout("green", "Bereit", `SSH funktioniert, proxmox-backup-client ${esc(r.client)}.`)}
+      ${!r.client ? (r.installable ? `<p class="small">Die Appliance kann proxmox-backup-client mit <span class="mono">apt-get install proxmox-backup-client</span> installieren.</p>` : `<p class="small">Bitte proxmox-backup-client von Hand installieren (Paketquelle von Proxmox für den Client).</p>`) : ""}
+      <pre class="log" data-out hidden></pre></div>
+    <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Schließen</button>${r.installable ? `<button class="btn" type="button" data-install>${icon("download")} Client installieren</button>` : ""}</div>`, "wide");
+  const btn = qs("[data-install]", d);
+  if (btn) btn.onclick = () => run(btn, async () => {
+    const out = qs("[data-out]", d);
+    out.hidden = false; out.textContent = "Installiere … (das kann einige Minuten dauern)";
+    const res = await POST(`/api/linuxservers/${enc(v.id)}/install`, {});
+    out.textContent = res.output || "(keine Ausgabe)";
+    out.scrollTop = out.scrollHeight;
+    await done();
+    if (!res.ok) throw new Error(res.error);
+    btn.remove();
+    qs(".callout", d).outerHTML = callout("green", "Bereit", "proxmox-backup-client ist installiert. Die erste Sicherung läuft zur eingestellten Zeit – oder gleich mit „Jetzt“.");
+    toast("proxmox-backup-client installiert.");
+  });
+}
+
+async function linuxDetail(el, token, id) {
+  const back = ["/linux-server", "Alle Linux-Server"];
+  el.innerHTML = pageHead("Linux-Server", "Lade …", "", back);
+  const r = await GET("/api/linuxservers");
+  if (token !== pageToken) return;
+  const v = r.servers.find((x) => x.id === id);
+  if (!v) { el.innerHTML = pageHead("Linux-Server", "", "", back) + empty("Server nicht gefunden", "", "", "server"); return; }
+  const cl = state.clusters[0];
+  let sel = v.snapshots[0]?.time || null, browse = null;
+  const queryAt = (tm) => `cluster=${enc(cl ? cl.id : "")}&pbs=${enc(v.server)}&store=${enc(v.store)}&ns=${enc(v.ns || "")}&type=host&bid=${enc(v.id)}&time=${tm}`;
+  const ver = { times: () => v.snapshots.map((s) => s.time), queryAt,
+    pick: (tm) => { const x = qs(`[name="snap"][value="${tm}"]`, el); if (x) { x.checked = true; sel = tm; drawRight(); } } };
+  el.innerHTML = pageHead(esc(v.name), `${v.pbs ? "SSH von " + esc(v.ssh_from) : esc(v.addr)} · ${linuxTarget(v)} · host/${esc(v.id)}`,
+    can("operator") ? `<button class="btn gray" type="button" data-lxrun>${icon("play")} Jetzt sichern</button>` : "", back) +
+    (v.state.last_error ? callout("red", "Letzte Sicherung fehlgeschlagen", esc(v.state.last_error)) : "") +
+    (v.state.skipped?.length ? callout("", "Nicht vorhanden, übersprungen", v.state.skipped.map(esc).join(", ")) : "") +
+    `<div class="grid grid-restore">
+      <div class="panel flush"><div class="panel-head"><div class="panel-title">Stände</div></div>
+        <div class="rows" style="max-height:62vh;overflow:auto">${v.snapshots.map((s, i) => `
+          <label class="row snap-row"><input type="radio" name="snap" value="${s.time}" ${i === 0 ? "checked" : ""} style="accent-color:var(--c600)">
+            <div class="grow"><div class="title"><b>${fmtTime(s.time, true)}</b>${i === 0 ? pill("neueste", "blue") : ""}${s.protected ? pill("geschützt", "blue") : ""}</div>
+              <div class="t-sub">${fmtAgo(s.time)} · ${fmtBytes(s.size)}</div></div></label>`).join("") || `<div class="row muted">Noch keine Sicherung.</div>`}</div></div>
+      <div data-right></div></div>`;
+  const runBtn = qs("[data-lxrun]", el);
+  if (runBtn) runBtn.onclick = () => run(runBtn, async () => { await POST(`/api/linuxservers/${enc(v.id)}/run`, {}); go("/linux-server"); }, "Gestartet.");
+  qsa('[name="snap"]', el).forEach((x) => x.onchange = () => { sel = +x.value; drawRight(); });
+  const drawRight = () => {
+    const right = qs("[data-right]", el);
+    const stamp = sel ? new Date(sel * 1000).toISOString().replace(/\.\d+Z$/, "Z") : "<zeit>";
+    const srv = state.servers.find((x) => x.id === v.server);
+    const addr = srv ? sourceAddress(srv) : "<server>";
+    const opts = v.ns ? ` --ns ${shq(v.ns)}` : "";
+    const cmds = [`export PBS_REPOSITORY=${shq(`root@pam@${addr}:${v.store}`)}`,
+      ...[...v.paths.map(linuxArchive), "info"].map((a) => `proxmox-backup-client restore ${shq(`host/${v.id}/${stamp}`)} ${a}.pxar ${shq(`/root/wiederherstellung/${a}`)}${opts}`)].join("\n");
+    right.innerHTML = `<div data-browser></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Auf der Kommandozeile zurückholen</div></div>
+        <div class="hint" style="margin-bottom:6px">Auf dem Server (oder einem Ersatz) mit proxmox-backup-client, angemeldet als root@pam des Backup-Servers (fragt nach dem Kennwort). Der Zugang des Servers selbst darf nur sichern.</div>${codeBlock(cmds)}
+        <p class="muted small">Neu aufbauen: dasselbe System installieren (Systeminfo → os-release.txt), Platten nach lsblk.txt und fstab.txt einrichten, Pakete aus packages.txt nachinstallieren, dann die Ordner zurückholen.</p></div>`;
+    bindCopy(right);
+    const box = qs("[data-browser]", right);
+    if (!can("admin")) box.innerHTML = `<div class="panel">${callout("", "Nur für Administratoren", "Sicherungen von Servern enthalten Kennwörter und Schlüssel.")}</div>`;
+    else if (!cl) box.innerHTML = `<div class="panel">${callout("", "Dateien ansehen braucht Proxmox VE", "Proxmox VE öffnet die Sicherung zum Durchsehen. Ohne Verbindung bleibt die Kommandozeile.")}</div>`;
+    else if (sel) browse = fileBrowser(box, queryAt(sel), null, "host", browse || { stack: [{ name: v.name, path: "" }] }, sel, ver, "Dateien");
   };
   drawRight();
 }

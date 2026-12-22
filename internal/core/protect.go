@@ -551,10 +551,11 @@ func (c *Core) ClearStaleGrants(ctx context.Context, srv PBSServer, store string
 }
 
 // applianceLogin reports whether an auth id is one the appliance created on Backup Servers for
-// others: the Proxmox VE storage user and the copy user, and their tokens.
+// others: the Proxmox VE storage user, the copy user and the user of the Linux servers, and
+// their tokens.
 func applianceLogin(id string) bool {
 	user, _, _ := strings.Cut(id, "!")
-	return user == ApplianceStorageUser || user == syncUser
+	return user == ApplianceStorageUser || user == syncUser || user == LinuxHostsUser
 }
 
 // clearDatastoreGrants removes the rights of the appliance's storage and copy logins on a
@@ -594,6 +595,9 @@ func (c *Core) clearDatastoreGrants(ctx context.Context, srv PBSServer, store st
 	}
 	c.forgetStorageGrants(func(g StorageGrant) bool { return g.Server == srv.ID && g.Store == store })
 	if err := c.forgetSyncStore(ctx, pbs, srv.ID, store); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if err := c.forgetLinuxTokens(ctx, pbs, srv.ID, store); err != nil {
 		errs = append(errs, err.Error())
 	}
 	if len(errs) > 0 {

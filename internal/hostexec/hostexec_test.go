@@ -103,3 +103,13 @@ func TestOutputTail(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// A secret reaches the command on its standard input, not in its arguments.
+func TestLocalRunInput(t *testing.T) {
+	var r InputRunner = Local{}
+	out, err := r.RunInput(t.Context(), []byte("geheim\n"), "sh", "-c", `IFS= read -r x; echo "got:$x"`)
+	if err != nil || strings.TrimSpace(out) != "got:geheim" {
+		t.Fatalf("%q %v", out, err)
+	}
+	var _ InputRunner = &SSH{}
+}

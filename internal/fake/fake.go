@@ -228,6 +228,7 @@ type Servers struct {
 	Local, Offsite *PBS
 	PVE            *PVE
 	GitHub         *GitHub
+	Linux          *LinuxHosts
 }
 
 // Current holds the servers of the last Setup.
@@ -637,6 +638,11 @@ func setup(c *core.Core, w world) (func(), error) {
 			"pve1": {HostKey: "ssh-ed25519 AAAAdemo1", LastRun: last, LastOK: last, Duration: 4},
 			"pve2": {HostKey: "ssh-ed25519 AAAAdemo2", LastRun: last + 38, LastOK: last + 38, Duration: 4}}})
 		_ = c.St.SetSetting("hostbackup-sched", map[string]int64{"cluster": now.Unix()})
+	}
+	// Linux servers: their backups go to the appliance or the office server.
+	Current.Linux = setupLinux(c, map[string]*PBS{w.applianceIP: local, w.officeIP: offsite})
+	if SeedHistory {
+		seedLinux(c, Current.Linux, local, now)
 	}
 	{
 		var hb core.HandbookSettings

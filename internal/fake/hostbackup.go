@@ -110,4 +110,8 @@ var hostTree = map[string][]string{
 	"root": {".bashrc", ".profile", ".ssh/authorized_keys", "scripts/smart-report.sh"},
 	"info": {"LIESMICH.txt", "pveversion.txt", "hostname.txt", "ip-addr.txt", "ip-route.txt", "lsblk.txt", "blkid.txt", "df.txt",
 		"zpool-status.txt", "zpool-list.txt", "zfs-list.txt", "lvm.txt", "cluster.txt", "guests.txt", "packages.txt", "boot.txt", "crontabs.txt", "config.db"},
+	// further folders of a Linux server
+	"home":    {"anna/.bashrc", "anna/Dokumente/Angebot.odt", "deploy/.ssh/authorized_keys"},
+	"var-www": {"shop/index.php", "shop/config/settings.php", "shop/.htaccess"},
+	"opt":     {"monitoring/agent.conf"},
 }

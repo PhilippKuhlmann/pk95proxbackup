@@ -347,6 +347,21 @@ func (s *Server) renderMonthlyPDF(rep core.MonthlyReport) []byte {
 		}
 		l.table([]pcol{{"Server", .25, false}, {"Status", .17, false}, {"Gesichert", .11, true}, {"Fehler", .09, true}, {"Zuletzt gesichert", .17, false}, {"Hinweis", .21, false}}, rows)
 	}
+	if len(rep.Linux) > 0 {
+		l.heading("Linux-Server (Stand " + reportDay(rep.Built) + ")")
+		var rows [][]pcell
+		for _, x := range rep.Linux {
+			last, note := "noch nie", x.LastError
+			if x.LastOK > 0 {
+				last = reportDayTime(x.LastOK)
+			}
+			if note == "" && !x.Enabled {
+				note = "ausgeschaltet"
+			}
+			rows = append(rows, []pcell{{text: x.Name, bold: true}, {text: x.Target}, {status: x.Status}, {text: last}, {text: note, red: x.LastError != ""}})
+		}
+		l.table([]pcol{{"Server", .22, false}, {"Gesichert auf", .22, false}, {"Status", .15, false}, {"Zuletzt gesichert", .17, false}, {"Hinweis", .24, false}}, rows)
+	}
 	if len(rep.USB) > 0 {
 		l.heading("USB-Wechselplatten")
 		var rows [][]pcell

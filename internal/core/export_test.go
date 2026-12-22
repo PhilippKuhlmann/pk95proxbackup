@@ -49,6 +49,9 @@ func (c *Core) SetUpgradingForTest(id string, on bool) {
 // ScheduleHostBackupsForTest exposes scheduleHostBackups.
 func (c *Core) ScheduleHostBackupsForTest(now time.Time) { c.scheduleHostBackups(now) }
 
+// ScheduleLinuxBackupsForTest exposes scheduleLinuxBackups.
+func (c *Core) ScheduleLinuxBackupsForTest(now time.Time) { c.scheduleLinuxBackups(now) }
+
 // HostBackupScriptForTest exposes hostBackupScript.
 var HostBackupScriptForTest = hostBackupScript
 

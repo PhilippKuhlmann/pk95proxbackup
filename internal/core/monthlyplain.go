@@ -115,6 +115,11 @@ func (r MonthlyReport) Plain(who string) PlainSummary {
 			break
 		}
 	}
+	for _, x := range r.Linux {
+		if x.Status == "error" {
+			s.Todo = append(s.Todo, "Der Server „"+x.Name+"“ wurde zuletzt nicht gesichert – "+who+" prüft das.")
+		}
+	}
 	for _, a := range r.Archives {
 		if a.Stale {
 			s.Todo = append(s.Todo, "Bitte schließen Sie die Archiv-Festplatte „"+a.Name+"“ einmal an, damit sie geprüft werden kann.")

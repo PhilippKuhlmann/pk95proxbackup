@@ -40,6 +40,7 @@ type MonthlyReport struct {
 	Problems                 []ProblemLine
 	ConfigBackup             int64 // last backup of the appliance's configuration
 	ConfigBackupOn           bool
+	Linux                    []LinuxMonth // Linux servers and Backup Servers backed up over SSH
 }
 
 // GuestMonth is one VM or container over the month.
@@ -293,6 +294,7 @@ func (c *Core) BuildMonthlyReport(ctx context.Context, month string) (MonthlyRep
 	}
 	sb := c.SelfBackup()
 	rep.ConfigBackup, rep.ConfigBackupOn = sb.LastOK, sb.Enabled
+	rep.Linux = c.linuxMonth()
 
 	rep.Status, rep.Headline = rep.verdict()
 	return rep, nil

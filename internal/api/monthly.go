@@ -114,6 +114,12 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 <td class="num">{{.OK}}</td><td class="num">{{if .Failed}}<span class="err">{{.Failed}}</span>{{else}}0{{end}}</td><td class="nowrap num">{{dayTime .LastOK}}</td><td class="{{if .LastError}}err{{end}}">{{.LastError}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">In diesem Monat wurde keine Sicherung aufgezeichnet.</p>{{end}}</section>
 
+{{if .R.Linux}}<section><h2>Linux-Server (Stand {{day .R.Built}})</h2><div style="overflow-x:auto"><table>
+<thead><tr><th>Server</th><th>Gesichert auf</th><th>Status</th><th>Zuletzt gesichert</th><th>Hinweis</th></tr></thead><tbody>
+{{range .R.Linux}}<tr><td><b>{{.Name}}</b></td><td>{{.Target}}</td><td><span class="pill c-{{.Status}}">{{word .Status}}</span></td><td class="nowrap num">{{if .LastOK}}{{dayTime .LastOK}}{{else}}noch nie{{end}}</td>
+<td class="{{if .LastError}}err{{end}}">{{if .LastError}}{{.LastError}}{{else if not .Enabled}}<span class="sub">ausgeschaltet</span>{{end}}</td></tr>{{end}}
+</tbody></table></div></section>{{end}}
+
 {{if .R.USB}}<section><h2>USB-Wechselplatten</h2><div style="overflow-x:auto"><table>
 <thead><tr><th>Platte</th><th>Satz</th><th>Status</th><th class="num">Kopien</th><th class="num">Fehlgeschlagen</th><th>Zuletzt</th><th>Zustand der Platte</th></tr></thead><tbody>
 {{range .R.USB}}<tr><td><b>{{.Label}}</b></td><td>{{.Set}}</td><td><span class="pill c-{{.Status}}">{{word .Status}}</span></td><td class="num">{{.Copies}}</td><td class="num">{{.Failed}}</td><td class="nowrap num">{{dayTime .LastOK}}</td>

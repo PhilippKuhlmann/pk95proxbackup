@@ -115,6 +115,8 @@ type Core struct {
 	NetDial func(ctx context.Context, addr string) error
 	// NodeRunner replaces the SSH connection to a Proxmox VE node (demo, tests; nil = SSH).
 	NodeRunner func(cl PVECluster, node string) hostexec.Runner
+	// LinuxRunner replaces the SSH connection to a Linux server (demo, tests; nil = SSH).
+	LinuxRunner func(s LinuxServer) hostexec.Runner
 
 	mu      sync.Mutex
 	rotBusy map[string]bool
@@ -145,6 +147,7 @@ type Core struct {
 	selfBackup     selfBackupRuntime
 	localPBS       localPBSRuntime
 	hostBackup     hostBackupRuntime
+	linux          linuxRuntime
 	diskRestore    diskRestoreRuntime
 	rtStorage      rtStorageRuntime
 	space          spaceRuntime

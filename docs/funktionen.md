@@ -44,6 +44,22 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   und eine Anleitung zum Neuaufbau. Schlägt eine Sicherung fehl, versucht es die Appliance stündlich bis zu dreimal
   und meldet sich dann. Ohne Host-Sicherung lässt sich dort auch nur der SSH-Zugang einrichten: Er reicht, damit
   Restore-Tests die Dienste in Containern prüfen.
+- **Linux-Server und externe Backup-Server sichern:** Unter Sichern → Linux-Server trägt der Administrator weitere
+  Server ein (physische Server, Root-Server, NAS mit Debian oder Ubuntu): Adresse, SSH-Port, Ziel (Backup-Server,
+  Datastore, Namespace), Ordner (Vorgabe `/etc /root /home /var/www /srv /opt`, fehlende werden übersprungen),
+  Ausnahmen, Uhrzeit, Stände. Die Appliance meldet sich jede Nacht mit ihrem SSH-Schlüssel als root an (Hostschlüssel
+  beim ersten Kontakt gemerkt) und ruft `proxmox-backup-client` auf; „Verbindung prüfen“ zeigt System und Client-Version
+  und bietet bei fehlendem Client „Client installieren“ an (`apt-get install proxmox-backup-client`, nur auf Klick, mit
+  Ausgabe). Jeder Server bekommt einen eigenen Token `pk95-hosts@pbs!lx-<name>` mit `DatastoreBackup` nur auf seinem
+  Datastore bzw. Namespace – er kann nichts anderes lesen. Das Geheimnis bleibt in der Appliance und erreicht den
+  Server nur über die Standardeingabe der SSH-Sitzung, nie in einer Befehlszeile oder Datei; Entfernen widerruft Token
+  und Rechte. Gesichert wird je Ordner ein Archiv plus „Systeminfo“ (System, Netzwerk, Platten, RAID/LVM/ZFS, Dienste,
+  Pakete, Crontabs) als `host/<name>`; Fehlschläge wiederholt die Appliance stündlich bis zu dreimal und meldet sich
+  dann (Ereignis, Hinweis in der Übersicht). Stände, Dateien (nur Administratoren, über Proxmox VE) und Befehle zum
+  Zurückholen gibt es auf der Seite des Servers, die Liste mit letzter Sicherung und Fehler auch im Monatsbericht.
+  „Backup-Server sichern“ legt für einen verbundenen Backup-Server mit SSH-Zugang einen Eintrag an, der seine
+  Konfiguration (`/etc/proxmox-backup`, `/etc/network`, `/etc/systemd/system`) über diesen Zugang sichert – auf einen
+  anderen Backup-Server, wenn es einen gibt, sonst mit Warnung auf ihn selbst.
 - **Sicherung der Appliance selbst:** Datenbank, SSH-Schlüssel, Zertifikat und die Konfiguration des lokalen PBS
   (`/etc/proxmox-backup`, Mount-Units) werden täglich mit einem Wiederherstellungs-Passwort verschlüsselt (AES-256-GCM,
   scrypt) als Gruppe `host/pk95proxbackup` im Namespace `pk95-appliance` in die Datastores geschrieben (dort hat kein

@@ -36,6 +36,12 @@ type Runner interface {
 	Describe() string
 }
 
+// InputRunner runs a command with data on its standard input: the way to hand a secret to a
+// command without putting it into the command line (visible in the process list) or a file.
+type InputRunner interface {
+	RunInput(ctx context.Context, stdin []byte, name string, args ...string) (string, error)
+}
+
 // Local runs on this machine.
 type Local struct {
 	Timeout time.Duration // per command; 0 = two minutes
@@ -43,6 +49,11 @@ type Local struct {
 
 // Run implements Runner.
 func (l Local) Run(ctx context.Context, name string, args ...string) (string, error) {
+	return l.RunInput(ctx, nil, name, args...)
+}
+
+// RunInput implements InputRunner.
+func (l Local) RunInput(ctx context.Context, stdin []byte, name string, args ...string) (string, error) {
 	limit := l.Timeout
 	if limit <= 0 {
 		limit = 2 * time.Minute
@@ -54,6 +65,9 @@ func (l Local) Run(ctx context.Context, name string, args ...string) (string, er
 		return "", err
 	}
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("%s: %s", name, outputTail(out, err))
@@ -284,11 +298,16 @@ func (s *SSH) exec(ctx context.Context, command string, stdin []byte) (string, e
 
 // Run implements Runner.
 func (s *SSH) Run(ctx context.Context, name string, args ...string) (string, error) {
+	return s.RunInput(ctx, nil, name, args...)
+}
+
+// RunInput implements InputRunner: stdin goes through the encrypted session only.
+func (s *SSH) RunInput(ctx context.Context, stdin []byte, name string, args ...string) (string, error) {
 	parts := []string{ShellQuote(name)}
 	for _, a := range args {
 		parts = append(parts, ShellQuote(a))
 	}
-	return s.exec(ctx, strings.Join(parts, " "), nil)
+	return s.exec(ctx, strings.Join(parts, " "), stdin)
 }
 
 // WriteFile implements Runner.

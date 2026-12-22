@@ -1166,8 +1166,10 @@ func (s *Server) resolveVolume(w http.ResponseWriter, r *http.Request) (*backupV
 		}
 	}
 	var storage string
-	if typ == "host" {
-		// A host backup is read through the storage that wrote it (its namespace and key).
+	if typ == "host" && q.Get("storage") != "" {
+		// A host backup of a node is read through the storage that wrote it (its namespace and
+		// key). A Linux server writes with a token of its own: its backups are read like a
+		// guest's, through a storage for their datastore and namespace.
 		storage, err = s.hostStorage(r.Context(), pve, srv, q.Get("store"), q.Get("storage"))
 	} else {
 		ns := q.Get("ns")
