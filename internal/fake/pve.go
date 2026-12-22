@@ -3,6 +3,7 @@ package fake
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -50,8 +51,9 @@ type PVE struct {
 	// OnBackup writes a backup onto a datastore of a Backup Server (nil: backups go nowhere).
 	// It fails when the datastore cannot take it (a USB disk that is not mounted).
 	OnBackup func(datastore, owner, typ, id string, t time.Time, size int64) error
-	failNext map[string]int // path → requests still to fail (a slow or broken answer)
-	lateNext map[string]int // "METHOD path" → requests carried out, but answered with an error
+	failNext map[string]int            // path → requests still to fail (a slow or broken answer)
+	lateNext map[string]int            // "METHOD path" → requests carried out, but answered with an error
+	restored map[int]map[string]string // config of a guest as its restore created it
 	// every node answers on its own address with its own certificate; a node that is down
 	// drops the connection
 	nodeAddr map[string]string
@@ -148,6 +150,13 @@ func (p *PVE) LateNext(method, path string, n int) {
 		p.lateNext = map[string]int{}
 	}
 	p.lateNext[method+" "+path] = n
+}
+
+// RestoredConfig is the config of a guest as its restore created it (before any change).
+func (p *PVE) RestoredConfig(vmid int) map[string]string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(p.restored[vmid])
 }
 
 // discardWriter swallows an answer (see LateNext).
@@ -678,12 +687,28 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		node := seg[1]
 		archive := f.Get("archive") + f.Get("ostemplate")
+		// Settings given with the restore are set over the config of the backup.
+		override := map[string]string{}
+		for k := range f {
+			switch k {
+			case "vmid", "archive", "ostemplate", "restore", "storage", "start", "force", "unique", "live-restore", "pool", "bwlimit":
+			default:
+				override[k] = f.Get(k)
+			}
+		}
 		upid := p.tasks.start(node, typ, f.Get("vmid"), RestoreDuration, []string{"restore " + archive}, func() (string, []string) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			p.cfg[id] = backupConfig(archive, seg[2], id)
+			maps.Copy(p.cfg[id], override)
+			if p.restored == nil {
+				p.restored = map[int]map[string]string{}
+			}
+			p.restored[id] = maps.Clone(p.cfg[id])
 			if g := p.guest(id); g == nil {
-				p.guests = append(p.guests, prox.Guest{VMID: id, Name: p.cfg[id]["name"] + p.cfg[id]["hostname"], Node: node, Type: seg[2], Status: "stopped"})
+				p.guests = append(p.guests, prox.Guest{VMID: id, Name: p.cfg[id]["name"] + p.cfg[id]["hostname"], Node: node, Type: seg[2], Status: "stopped", Tags: p.cfg[id]["tags"]})
+			} else {
+				g.Name, g.Tags = p.cfg[id]["name"]+p.cfg[id]["hostname"], p.cfg[id]["tags"]
 			}
 			return "OK", []string{"restore done"}
 		})

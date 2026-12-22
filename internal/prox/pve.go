@@ -319,6 +319,9 @@ type RestoreOptions struct {
 	// KeepMAC: a VM keeps the MAC addresses of its backup (it comes back in place of the
 	// original, not as a copy next to it).
 	KeepMAC bool
+	// Config is set over the config of the backup as the guest is created (name, tags,
+	// onboot …), so it holds from the first moment the guest exists.
+	Config Params
 }
 
 // Restore restores a backup volume (storage:backup/vm/100/<time>) as a guest.
@@ -331,15 +334,25 @@ func (p *PVE) Restore(ctx context.Context, node, typ string, vmid int, archive, 
 		if o.Unique {
 			params["unique"] = true
 		}
-		err = p.Do(ctx, http.MethodPost, "/nodes/"+url.PathEscape(node)+"/lxc", params, &upid)
+		err = p.Do(ctx, http.MethodPost, "/nodes/"+url.PathEscape(node)+"/lxc", o.withConfig(params), &upid)
 	} else {
 		params := Params{"vmid": vmid, "archive": archive, "storage": storage, "start": boolNil(o.Start || o.Live), "force": boolNil(o.Force), "live-restore": boolNil(o.Live)}
 		if !o.Force && !o.KeepMAC {
 			params["unique"] = true // new MAC addresses for a copy next to the original
 		}
-		err = p.Do(ctx, http.MethodPost, "/nodes/"+url.PathEscape(node)+"/qemu", params, &upid)
+		err = p.Do(ctx, http.MethodPost, "/nodes/"+url.PathEscape(node)+"/qemu", o.withConfig(params), &upid)
 	}
 	return upid, err
+}
+
+// withConfig adds the config settings of a restore to its parameters.
+func (o RestoreOptions) withConfig(params Params) Params {
+	for k, v := range o.Config {
+		if _, set := params[k]; !set {
+			params[k] = v
+		}
+	}
+	return params
 }
 
 // FileEntry is an entry of a file-restore listing. Filepath is base64 encoded.
