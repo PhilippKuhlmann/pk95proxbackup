@@ -159,17 +159,11 @@ func (p *PVE) RestoredConfig(vmid int) map[string]string {
 	return maps.Clone(p.restored[vmid])
 }
 
-// discardWriter swallows an answer (see LateNext).
-type discardWriter struct{ h http.Header }
+// discardWriter swallows an answer (see LateNext); the headers are those of the real one.
+type discardWriter struct{ http.ResponseWriter }
 
-func (d *discardWriter) Header() http.Header {
-	if d.h == nil {
-		d.h = http.Header{}
-	}
-	return d.h
-}
-func (d *discardWriter) Write(b []byte) (int, error) { return len(b), nil }
-func (d *discardWriter) WriteHeader(int)             {}
+func (d discardWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (d discardWriter) WriteHeader(int)             {}
 
 // NodeLayout is what lies on the disks of a node: LVM volume groups and ZFS pools with their
 // devices, directory storages with their device.
@@ -422,7 +416,7 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if late := r.Method + " " + path; p.lateNext[late] > 0 {
 		p.lateNext[late]--
 		answer := w
-		w = &discardWriter{}
+		w = discardWriter{w}
 		defer apiErr(answer, 500, "got timeout")
 	}
 	if p.NoPrivs {
