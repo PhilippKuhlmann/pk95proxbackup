@@ -380,12 +380,13 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 			if sts, err := pve.Storages(ctx); err == nil {
 				written = c.storageNamespaces(sts)
 			}
+			isTest := c.testGuestFilter(cl)
 			mu.Lock()
 			owners.add(cl.ID, written, list)
 			jobsOf[cl.ID] = jobs
 			nbKnown[cl.ID] = nbErr == nil
 			for _, g := range list {
-				if g.Template == 0 && !isTestGuest(g.Tags) {
+				if g.Template == 0 && !isTest(g) {
 					gc := GuestCoverage{Guest: g, Cluster: cl.ID, ClusterName: cl.Name, InJob: !nb[g.VMID]}
 					if !gc.InJob {
 						gc.NoBackup = noBackupOf(marks, cl.ID, g)

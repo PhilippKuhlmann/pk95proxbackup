@@ -3,10 +3,12 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"strings"
+	"sync"
 
 	"pk95proxbackup/internal/outbound"
 	"pk95proxbackup/internal/prox"
@@ -28,8 +30,14 @@ func (c *Core) HasPBS() bool {
 	return HasLocalPBS()
 }
 
+// ensureLocalMu keeps two registrations (monitor and the end of an installation) apart: each
+// deletes and generates the token, so the second would make the first one's secret invalid.
+var ensureLocalMu sync.Mutex
+
 // EnsureLocalServer registers the PBS of this appliance with its own API token once.
 func (c *Core) EnsureLocalServer(ctx context.Context) error {
+	ensureLocalMu.Lock()
+	defer ensureLocalMu.Unlock()
 	servers, err := c.Servers()
 	if err != nil {
 		return err
@@ -51,18 +59,22 @@ func (c *Core) EnsureLocalServer(ctx context.Context) error {
 	// Prints "Result: { "tokenid": …, "value": … }" (the command has no --output-format).
 	out, err := r.Run(ctx, "proxmox-backup-manager", "user", "generate-token", "root@pam", localTokenName)
 	if err != nil {
+		if strings.Contains(out, "value") {
+			return errors.New("Token anlegen fehlgeschlagen") // the output may hold the secret
+		}
 		return err
 	}
 	var tok struct {
 		TokenID string `json:"tokenid"`
 		Value   string `json:"value"`
 	}
+	// The output holds the secret: it never goes into an error (shown to viewers).
 	i, j := strings.Index(out, "{"), strings.LastIndex(out, "}")
 	if i < 0 || j < i {
-		return fmt.Errorf("Token-Antwort nicht lesbar: %q", out)
+		return errors.New("Token-Antwort nicht lesbar")
 	}
 	if err := json.Unmarshal([]byte(out[i:j+1]), &tok); err != nil || tok.TokenID == "" || tok.Value == "" {
-		return fmt.Errorf("Token-Antwort nicht lesbar: %q", out)
+		return errors.New("Token-Antwort nicht lesbar")
 	}
 	if _, err := r.Run(ctx, "proxmox-backup-manager", "acl", "update", "/", "Admin", "--auth-id", tok.TokenID); err != nil {
 		return err

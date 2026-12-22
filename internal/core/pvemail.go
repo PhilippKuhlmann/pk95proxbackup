@@ -93,6 +93,12 @@ func (c *Core) SetPVEMail(ctx context.Context, clusterID string, on bool) (PVEMa
 	}
 	prev := map[string]jobMailPrev{}
 	_ = c.St.GetSetting("pvemail-prev:"+clusterID, &prev)
+	// On a failure half-way the jobs changed so far keep their record, so that switching
+	// back later restores what they had.
+	keep := func(err error) (PVEMail, error) {
+		_ = c.St.SetSetting("pvemail-prev:"+clusterID, prev)
+		return PVEMail{}, err
+	}
 	for _, j := range jobs {
 		if on {
 			if !jobSendsMail(j) {
@@ -100,7 +106,7 @@ func (c *Core) SetPVEMail(ctx context.Context, clusterID string, on bool) (PVEMa
 			}
 			prev[j.ID] = jobMailPrev{Mode: j.NotificationMode, MailTo: j.MailTo}
 			if err := quietJob(ctx, pve, j.ID); err != nil {
-				return PVEMail{}, err
+				return keep(err)
 			}
 			continue
 		}
@@ -122,7 +128,7 @@ func (c *Core) SetPVEMail(ctx context.Context, clusterID string, on bool) (PVEMa
 			params["delete"] = del[0]
 		}
 		if err := pve.UpdateBackupJob(ctx, j.ID, params); err != nil {
-			return PVEMail{}, err
+			return keep(err)
 		}
 		delete(prev, j.ID)
 	}

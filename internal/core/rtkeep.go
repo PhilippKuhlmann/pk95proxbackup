@@ -93,8 +93,9 @@ func (c *Core) KeptGuests() map[string][]KeptGuest {
 	return out
 }
 
-// removeKept deletes a kept copy – only while it still carries the tag (the ID may belong to
-// another guest by now) – and forgets it. A copy that is gone already is just forgotten.
+// removeKept deletes a kept copy – only while it still carries the tag and the name it got
+// (the ID may belong to another guest by now) – and forgets it. A copy that is gone already is
+// just forgotten.
 func (c *Core) removeKept(ctx context.Context, plan, key string, k KeptGuest) error {
 	forget := func() { c.updateKept(plan, func(m map[string]KeptGuest) { delete(m, key) }) }
 	pve, _, err := c.PVE(k.Cluster)
@@ -112,6 +113,10 @@ func (c *Core) removeKept(ctx context.Context, plan, key string, k KeptGuest) er
 	if !hasTag(fmt.Sprint(cfg["tags"]), rtKeptTag) {
 		forget()
 		return fmt.Errorf("Gast %d trägt die Markierung %s nicht mehr – nicht gelöscht", k.VMID, rtKeptTag)
+	}
+	if name := guestCfgName(cfg, k.Type); k.Name == "" || name != k.Name {
+		forget()
+		return fmt.Errorf("Gast %d heißt nicht mehr „%s“ – nicht gelöscht", k.VMID, k.Name)
 	}
 	if err := c.stopAndDestroy(ctx, pve, k.Node, k.Type, k.VMID); err != nil {
 		return err
@@ -171,6 +176,18 @@ func (c *Core) DeleteKept(plan, by string) error {
 		c.Event("info", "Wiederherstellungstest", "Behaltene Test-Gäste gelöscht", strings.Join(done, ", ")+" (von "+by+")")
 	}()
 	return nil
+}
+
+// guestCfgName is the name of a guest in its configuration (host name of a container).
+func guestCfgName(cfg map[string]any, typ string) string {
+	key := "name"
+	if typ == "lxc" {
+		key = "hostname"
+	}
+	if v, ok := cfg[key]; ok && v != nil {
+		return fmt.Sprint(v)
+	}
+	return ""
 }
 
 var nameBadRe = regexp.MustCompile(`[^A-Za-z0-9-]+`)
@@ -280,25 +297,21 @@ func idList(s string) []string {
 func (c *Core) SyncTestExcludes(ctx context.Context) {
 	excludeMu.Lock()
 	defer excludeMu.Unlock()
-	want := map[string][]string{} // cluster → IDs, sorted
+	keptOf := map[string][]KeptGuest{} // cluster → kept copies
 	for _, list := range c.KeptGuests() {
 		for _, k := range list {
-			want[k.Cluster] = append(want[k.Cluster], strconv.Itoa(k.VMID))
+			keptOf[k.Cluster] = append(keptOf[k.Cluster], k)
 		}
 	}
 	rec := c.testExcludes()
 	clusters := map[string]bool{}
-	for cl := range want {
+	for cl := range keptOf {
 		clusters[cl] = true
-		sort.Slice(want[cl], func(i, j int) bool {
-			a, _ := strconv.Atoi(want[cl][i])
-			b, _ := strconv.Atoi(want[cl][j])
-			return a < b
-		})
 	}
 	for cl := range rec {
 		clusters[cl] = true
 	}
+	want := map[string][]string{} // cluster → IDs, sorted
 	changed := false
 	for cl := range clusters {
 		pve, _, err := c.PVE(cl)
@@ -308,6 +321,27 @@ func (c *Core) SyncTestExcludes(ctx context.Context) {
 		jobs, err := pve.BackupJobs(ctx)
 		if err != nil {
 			continue // try again later; the record stays
+		}
+		// Only IDs that still are the kept copy (tag and name): an ID the copy left may
+		// belong to a server by now, which must not drop out of the backups.
+		if len(keptOf[cl]) > 0 {
+			guests, err := pve.Guests(ctx)
+			if err != nil {
+				continue
+			}
+			for _, k := range keptOf[cl] {
+				for _, g := range guests {
+					if g.VMID == k.VMID && k.Name != "" && g.Name == k.Name && hasTag(g.Tags, rtKeptTag) {
+						want[cl] = append(want[cl], strconv.Itoa(k.VMID))
+						break
+					}
+				}
+			}
+			sort.Slice(want[cl], func(i, j int) bool {
+				a, _ := strconv.Atoi(want[cl][i])
+				b, _ := strconv.Atoi(want[cl][j])
+				return a < b
+			})
 		}
 		next := map[string][]string{}
 		for _, j := range jobs {

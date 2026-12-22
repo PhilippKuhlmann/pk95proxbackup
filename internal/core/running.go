@@ -25,11 +25,6 @@ type RunningTask struct {
 	Progress  prox.Progress `json:"progress"`
 }
 
-var phaseLabel = map[string]string{
-	"pruning": "räumt alte Sicherungen auf", "gc": "gibt Speicher frei",
-	"unmounting": "wird ausgehängt", "mounting": "wird eingehängt",
-}
-
 // RunningTasks collects the running tasks of all servers and the appliance's own work
 // (aftercare of rotation disks). Each log is read from its tail to find the progress.
 func (c *Core) RunningTasks(ctx context.Context) []RunningTask {
@@ -137,8 +132,13 @@ func (c *Core) RunningTasks(ctx context.Context) []RunningTask {
 			if rt == nil || rt.Phase == "" {
 				continue
 			}
+			// the same words as in BusyWork (one map for all phases of a disk)
+			step := phaseWords[rt.Phase]
+			if step == "" {
+				step = rt.Phase
+			}
 			out = append(out, RunningTask{Source: "app", Server: "Appliance", Type: "rotation", Label: "Wechselplatte " + d.Label,
-				ID: r.Name, StartTime: rt.PhaseSince, Progress: prox.Progress{Percent: -1, Step: phaseLabel[rt.Phase]}})
+				ID: r.Name, StartTime: rt.PhaseSince, Progress: prox.Progress{Percent: -1, Step: step}})
 		}
 	}
 	c.mu.Unlock()
