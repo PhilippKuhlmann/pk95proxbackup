@@ -1664,7 +1664,7 @@ const connPage = (kind) => async (el, token) => {
     }));
     qsa("[data-del-pbs]", el).forEach((b) => b.onclick = async () => {
       const s = state.servers.find((x) => x.id === b.dataset.delPbs);
-      if (await confirmDialog({ title: `${s.name} entfernen?`, text: "Nur die Verbindung wird gelöscht. Sicherungen und Einstellungen auf dem Server bleiben unverändert.", button: "Entfernen" }))
+      if (await confirmDialog({ title: `${s.name} entfernen?`, text: "Die Verbindung wird gelöscht. Sicherungen und Einstellungen auf dem Server bleiben unverändert. Kopierjobs dieses Servers von anderen Backup-Servern funktionieren danach nicht mehr: ihre Lesezugänge dort nimmt die Appliance zurück.", button: "Entfernen" }))
         run(null, async () => { await DEL(`/api/pbs/${s.id}`); await draw(); }, "Verbindung entfernt.");
     });
     qsa("[data-del-pve]", el).forEach((b) => b.onclick = async () => {
@@ -1909,7 +1909,7 @@ PAGES["/datastores"] = async (el, token) => {
     qsa("[data-edit]", box).forEach((b) => b.onclick = () => datastoreSettings(srv, list.find((d) => d.name === b.dataset.edit), draw));
     qsa("[data-grow]", box).forEach((b) => b.onclick = () => growDialog(srv, b.dataset.grow, draw, b));
     qsa("[data-space]", box).forEach((b) => b.onclick = () => spaceDialog(srv, b.dataset.space));
-    qsa("[data-del]", box).forEach((b) => b.onclick = () => datastoreDelete(srv, b.dataset.del, draw));
+    qsa("[data-del]", box).forEach((b) => b.onclick = () => datastoreDelete(srv, b.dataset.del, draw, linksOf(srv, { name: b.dataset.del })));
     qsa("[data-connect]", box).forEach((b) => b.onclick = () => connectStoreDialog(srv, b.dataset.connect, linksOf(srv, { name: b.dataset.connect }), draw));
   };
   const draw = async () => {
@@ -2238,6 +2238,11 @@ const withoutPVE = (v) => Object.fromEntries(Object.entries(v).filter(([k]) => !
 const nodesText = (nodes) => nodes && nodes.length ? ` (nur ${nodes.join(", ")})` : "";
 const storedText = (list) => list.map((x) => (state.clusters.length > 1 ? `${x.name} in ${x.cluster_name}` : x.name) + nodesText(x.nodes)).join(", ");
 
+// clusterNS is the namespace of a Proxmox VE on a datastore several of them use (the same as
+// clusterNamespace in internal/api/pve.go).
+const clusterNS = (id) => ("pve-" + id.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^[-.]+|[-.]+$/g, "")).slice(0, 31).replace(/[-.]+$/, "");
+const SHARED_NS_HINT = "Nutzen mehrere Proxmox VE einen Datastore, bekommt jeder einen eigenen Namespace (pve-…): So kann keiner die Sicherungen der anderen lesen.";
+
 // connectStoreDialog enters a datastore in one or more Proxmox VE as backup storage: name, token
 // and rights come from the appliance, only the Proxmox VE and the encryption are asked.
 async function connectStoreDialog(srv, store, links, done) {
@@ -2252,9 +2257,9 @@ async function connectStoreDialog(srv, store, links, done) {
       { type: "html", wide: true, html: `<span class="fl">Eintragen in</span><div class="hint">Je Proxmox VE: ganzer Cluster, nur ein Knoten (ein einzelner Host) oder gar nicht.</div>` },
       ...pveTargets(free),
       { name: "key", label: "Verschlüsselung", type: "select", value: keys[0]?.id || "new", options: keyOptions(keys), wide: true, hint: KEY_HINT + (free.length > 1 ? " Ein Schlüssel für alle gewählten Proxmox VE." : "") },
-      { name: "own", label: "Name und Namespace selbst festlegen", type: "checkbox", wide: true, hint: `Sonst heißt der Speicher in Proxmox VE „pk95-${store}“.` },
+      { name: "own", label: "Name und Namespace selbst festlegen", type: "checkbox", wide: true, hint: `Sonst heißt der Speicher in Proxmox VE „pk95-${store}“. ${SHARED_NS_HINT}` },
       { name: "name", label: "Name in Proxmox VE", placeholder: `pk95-${store}`, mono: true },
-      { name: "namespace", label: "Namespace (optional)", placeholder: "leer = Wurzel", mono: true },
+      { name: "namespace", label: "Namespace (optional)", placeholder: "leer = Wurzel", mono: true, hint: "Ein eigener Namespace je Proxmox VE hält die Sicherungen getrennt; in der Wurzel liest ein Speicher alles, was dort liegt." },
     ],
     onMount: (d) => {
       const own = qs('[name="own"]', d);
@@ -2265,13 +2270,16 @@ async function connectStoreDialog(srv, store, links, done) {
     submit: async (v) => {
       const targets = pickedPVE(v);
       if (!targets.length) throw new Error("Mindestens ein Proxmox VE wählen.");
+      // shared with another Proxmox VE: each one in a namespace of its own
+      const shared = links.length > 0 || targets.length > 1;
       // one after the other: a new key is made with the first and used for the others
       let key = v.key, newKey = "";
       const okList = [], problems = [];
       for (const t of targets) {
         const cl = state.clusters.find((c) => c.id === t.cluster) || { name: t.cluster };
         try {
-          const r = await POST(`/api/pve/${t.cluster}/storages`, { pbs: srv.id, store, key, nodes: t.nodes || [], name: v.own ? v.name : "", namespace: v.own ? v.namespace : "" });
+          const ns = v.own ? v.namespace : shared ? clusterNS(t.cluster) : "";
+          const r = await POST(`/api/pve/${t.cluster}/storages`, { pbs: srv.id, store, key, nodes: t.nodes || [], name: v.own ? v.name : "", namespace: ns });
           okList.push({ name: r.name, cluster_name: cl.name, nodes: t.nodes });
           if (r.new_key) key = newKey = r.new_key;
         } catch (e) { problems.push(`${cl.name}: ${e.message}`); }
@@ -2303,7 +2311,7 @@ function datastoreCreate(srv, done) {
       { name: "verify_schedule", label: "Prüfen um", value: "sat 04:00", mono: true, hint: "Leer = nicht automatisch prüfen" },
       ...retentionFields({ "keep-last": 3, "keep-daily": 14, "keep-weekly": 8, "keep-monthly": 12 }),
       ...(state.clusters.length && can("admin") ? [
-        { type: "html", wide: true, html: `<div class="section-title">Gleich in Proxmox VE eintragen</div><div class="hint">Danach steht der Datastore dort bei den Sicherungsjobs als Ziel zur Auswahl.</div>` },
+        { type: "html", wide: true, html: `<div class="section-title">Gleich in Proxmox VE eintragen</div><div class="hint">Danach steht der Datastore dort bei den Sicherungsjobs als Ziel zur Auswahl.${state.clusters.length > 1 ? " " + SHARED_NS_HINT : ""}</div>` },
         ...pveTargets(state.clusters),
         { name: "key", label: "Verschlüsselung", type: "select", options: [["new", "Neuer Schlüssel"], ["", "Nicht verschlüsseln"]], hint: KEY_HINT + (state.clusters.length > 1 ? " Ein Schlüssel für alle gewählten Proxmox VE." : ""), wide: true },
       ] : []),
@@ -2468,8 +2476,11 @@ function prunePreview(dlg, srv, store) {
   });
 }
 
-async function datastoreDelete(srv, name, done) {
-  const d = openDialog(`<form method="dialog">${dlgHead({ ic: "trash", tone: "red", title: `Datastore ${esc(name)} entfernen?`, text: "Standard: Der Backup-Server vergisst den Datastore, die Dateien bleiben liegen und lassen sich später wieder einbinden." })}
+async function datastoreDelete(srv, name, done, links = []) {
+  const pveText = links.length
+    ? ` Proxmox VE verliert den Zugang: ${links.length > 1 ? "die Speicher" : "der Speicher"} ${links.map((x) => x.storage + (state.clusters.length > 1 ? ` (${x.cluster_name})` : "")).join(", ")} ${links.length > 1 ? "werden" : "wird"} dort ausgetragen.`
+    : " Zugänge von Proxmox VE auf diesen Datastore nimmt die Appliance zurück.";
+  const d = openDialog(`<form method="dialog">${dlgHead({ ic: "trash", tone: "red", title: `Datastore ${esc(name)} entfernen?`, text: esc("Standard: Der Backup-Server vergisst den Datastore, die Dateien bleiben liegen und lassen sich später wieder einbinden." + pveText) })}
     <div class="dlg-body"><label class="check"><input type="checkbox" name="destroy"><span class="ct"><span><b>Auch alle Sicherungen darin löschen</b></span><small>Kann nicht rückgängig gemacht werden.</small></span></label>
     <div class="field" data-field="confirm" hidden><label class="fl" for="ds-confirm">Zur Bestätigung den Namen eintippen</label><input type="text" id="ds-confirm" name="confirm" class="mono" autocomplete="off"></div>
     <div class="field" data-field="pw" hidden><label class="fl" for="ds-pw">Und dein Passwort</label><input type="password" id="ds-pw" name="pw" autocomplete="current-password"><span class="err" data-err hidden></span></div></div>
@@ -2489,7 +2500,11 @@ async function datastoreDelete(srv, name, done) {
       catch (e2) { ok.disabled = false; err.hidden = false; err.textContent = e2.message; qs('[name="pw"]', d).select(); return; }
     }
     d.close();
-    await run(null, async () => { await DEL(`/api/pbs/${srv.id}/datastores/${enc(name)}${cb.checked ? "?destroy=1" : ""}`, hdr); done(); }, "Datastore entfernt.");
+    await run(null, async () => {
+      const r = await DEL(`/api/pbs/${srv.id}/datastores/${enc(name)}${cb.checked ? "?destroy=1" : ""}`, hdr);
+      if (r && r.problems && r.problems.length) toastErr(new Error(`Datastore entfernt, aber nicht alles erledigt: ${r.problems.join("; ")}`));
+      done();
+    }, "Datastore entfernt.");
   };
 }
 
@@ -3366,7 +3381,7 @@ function bindArchives(el, list, draw) {
       title: `Archiv „${a.name}“ aus der Liste entfernen?`, ic: "trash", tone: "red", button: "Entfernen", cls: "",
       text: "Die Sicherungen auf der Platte bleiben erhalten. Nur der Eintrag hier verschwindet.",
       fields: [{ name: "store", type: "checkbox", wide: true, label: `Auch den Wechsel-Datastore ${a.store} vom Backup-Server entfernen`,
-        hint: "Dann erkennt der Backup-Server die Platte beim Anstecken nicht mehr von selbst. Nur wählen, wenn die Platte nicht mehr gebraucht wird." }],
+        hint: "Dann erkennt der Backup-Server die Platte beim Anstecken nicht mehr von selbst, und Zugänge von Proxmox VE darauf werden mit entfernt. Nur wählen, wenn die Platte nicht mehr gebraucht wird." }],
       submit: async (v) => { await DEL(`/api/archives/${a.id}${v.store ? "?store=1" : ""}`); toast("Entfernt."); draw(); },
     });
   });
@@ -7762,7 +7777,7 @@ async function selfBackupPanel(box) {
           <tr><td>Status</td><td>${sb.enabled ? pill("Täglich", "green", true) : pill("Ausgeschaltet", "amber", true)}${sb.running ? " " + pill("Läuft", "blue", true, true) : ""}</td></tr>
           <tr><td>Letzte Sicherung</td><td>${sb.last_ok ? `${esc(fmtTime(sb.last_ok, true))} <span class="muted">(${esc(fmtAgo(sb.last_ok))})</span>` : '<span class="muted">noch keine</span>'}${sb.last_error ? `<div class="t-sub bad">${esc(sb.last_error)}</div>` : ""}</td></tr>
           <tr><td>Ziel</td><td>${(sb.dest_names || []).length ? sb.dest_names.map(esc).join("<br>") : '<span class="muted">Automatisch</span>'}${can("admin") ? ` <button class="link-btn" type="button" data-sbdest>Ändern</button>` : ""}</td></tr>
-          ${(sb.targets || []).length ? `<tr><td>Abgelegt in</td><td>${sb.targets.map(esc).join("<br>")}<div class="t-sub">Gruppe host/pk95proxbackup, die letzten 14 Stände${sb.last_size ? " · " + esc(fmtBytes(sb.last_size)) : ""}</div></td></tr>` : ""}</table>
+          ${(sb.targets || []).length ? `<tr><td>Abgelegt in</td><td>${sb.targets.map(esc).join("<br>")}<div class="t-sub">Namespace pk95-appliance, Gruppe host/pk95proxbackup, die letzten 14 Stände${sb.last_size ? " · " + esc(fmtBytes(sb.last_size)) : ""}</div></td></tr>` : ""}</table>
         <label class="check mt"><input type="checkbox" data-sbon ${sb.enabled ? "checked" : ""}><span class="ct"><span>Täglich sichern</span><small>Die Wechselplatten-Sätze kopieren die Sicherung automatisch mit.</small></span></label>
         <div class="flex mt">
           <button class="btn gray" type="button" data-sbrun ${sb.running ? "disabled" : ""}>${icon("play")} Jetzt sichern</button>

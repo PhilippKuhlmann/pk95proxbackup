@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"pk95proxbackup/internal/prox"
 )
@@ -263,6 +264,66 @@ func (c *Core) RetireSyncGrants(ctx context.Context, target *prox.PBS, targetSrv
 		}
 		tok.Stores = keep
 		_ = c.St.SetSetting(key, tok)
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// forgetSyncStore drops a removed datastore of a source server from the records of its copy
+// tokens (their rights on it are gone with clearDatastoreGrants). A token left without any
+// datastore is deleted.
+func (c *Core) forgetSyncStore(ctx context.Context, pbs *prox.PBS, srcID, store string) error {
+	servers, err := c.Servers()
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for _, target := range servers {
+		key := syncTokenKey(srcID, target.ID)
+		var tok syncToken
+		if target.ID == srcID || c.St.GetSetting(key, &tok) != nil || tok.TokenID == "" || !slices.Contains(tok.Stores, store) {
+			continue
+		}
+		tok.Stores = slices.DeleteFunc(tok.Stores, func(s string) bool { return s == store })
+		if len(tok.Stores) == 0 {
+			if err := removeToken(ctx, pbs, tok.TokenID); err != nil {
+				errs = append(errs, tok.TokenID+": "+err.Error())
+			}
+			_ = c.St.DeleteSetting(key)
+			continue
+		}
+		_ = c.St.SetSetting(key, tok)
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// RevokeSyncTo takes back the read tokens other Backup Servers hold for copies to a server
+// that is removed from the appliance: its copy jobs from them stop working.
+func (c *Core) RevokeSyncTo(ctx context.Context, targetID string) error {
+	servers, err := c.Servers()
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for _, src := range servers {
+		key := syncTokenKey(src.ID, targetID)
+		var tok syncToken
+		if src.ID == targetID || c.St.GetSetting(key, &tok) != nil || tok.TokenID == "" {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := removeToken(cctx, c.PBSClient(src), tok.TokenID)
+		cancel()
+		if err != nil {
+			errs = append(errs, src.Name+": "+err.Error())
+			continue
+		}
+		_ = c.St.DeleteSetting(key)
 	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))

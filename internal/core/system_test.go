@@ -371,16 +371,26 @@ func TestSelfBackupRoundTrip(t *testing.T) {
 	if err := c.SetSelfBackup(true, pw); err != nil {
 		t.Fatal(err)
 	}
-	// Older backups beyond the 14 kept ones are removed.
+	// Older backups beyond the 14 kept ones are removed; those of versions up to 1.81 in the
+	// root namespace go once the backup is in its own namespace, unless someone else wrote them.
 	for i := 1; i <= 15; i++ {
-		fake.Current.Local.AddBlob("backup", "host", "pk95proxbackup", time.Now().Add(-time.Duration(i)*24*time.Hour).Unix(), "pk95proxbackup.conf.blob", []byte("alt"))
+		at := time.Now().Add(-time.Duration(i) * 24 * time.Hour).Unix()
+		fake.Current.Local.AddBlobNS("backup", core.SelfBackupNS, "host", "pk95proxbackup", at, "pk95proxbackup.conf.blob", []byte("alt"))
+		fake.Current.Local.AddBlob("backup", "host", "pk95proxbackup", at, "pk95proxbackup.conf.blob", []byte("alt"))
+		fake.Current.Local.AddBlob("nas-backup", "host", "pk95proxbackup", at, "pk95proxbackup.conf.blob", []byte("alt"))
 	}
+	fake.Current.Local.SetOwner("nas-backup", "", "host", "pk95proxbackup", "root@pam!pve-hostbackup")
 	_ = c.St.SetSetting("marker", "vorher")
 	// a session that exists when the backup is made and is ended afterwards
 	uid, _ := c.St.CreateUser("alt", "x")
 	_ = c.St.CreateSession("alte-sitzung", uid, time.Hour)
+	c.WatchDeletions(ctx) // the moving of the old backups raises no deletion alarm
 	if err := c.RunSelfBackup(ctx); err != nil {
 		t.Fatal(err)
+	}
+	c.WatchDeletions(ctx)
+	if evs, _ := c.St.Events(ctx, "critical", 0, 50); len(evs) != 0 {
+		t.Fatalf("alarm: %s", evs[0].Title)
 	}
 	info := c.SelfBackup()
 	if info.LastOK == 0 || len(info.Targets) != 2 || info.LastError != "" {
@@ -396,14 +406,30 @@ func TestSelfBackupRoundTrip(t *testing.T) {
 	if inBackup != 14 {
 		t.Fatalf("kept %d backups in datastore backup, want 14", inBackup)
 	}
+	pbs, _, _ := c.PBS("local")
+	for store, want := range map[string]int{"backup": 0, "nas-backup": 15} {
+		snaps, _ := pbs.Snapshots(ctx, store, "")
+		n := 0
+		for _, sn := range snaps {
+			if sn.Type == "host" && sn.ID == "pk95proxbackup" {
+				n++
+			}
+		}
+		if n != want {
+			t.Fatalf("%s: %d backups left in the root namespace, want %d", store, n, want)
+		}
+	}
 	newest := found[0]
+	if newest.NS != core.SelfBackupNS {
+		t.Fatalf("newest backup not in its namespace: %+v", newest)
+	}
 	_ = c.St.SetSetting("marker", "nachher")
 
 	data, err := c.LoadConfigBackup(ctx, newest.ServerID, newest.Store, newest.Time)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(data, []byte("PK95CFG1")) || bytes.Contains(data, []byte("vorher")) {
+	if !bytes.HasPrefix(data, []byte("PK95CFG2")) || bytes.Contains(data, []byte("vorher")) {
 		t.Fatal("backup must be encrypted")
 	}
 	if _, err := c.RestoreConfig(ctx, data, "falsches-passwort-123"); err == nil || !strings.Contains(err.Error(), "Passwort") {
@@ -541,5 +567,64 @@ func TestPlantedConfigBackupIgnored(t *testing.T) {
 	}
 	if _, err := c.LoadConfigBackup(ctx, "local", "nas-backup", at); err == nil {
 		t.Fatal("planted backup loaded")
+	}
+}
+
+// An archive is bound to the snapshot it was stored as: put under another time it is not
+// loaded; an old-format archive whose content is far older than its snapshot is not restored.
+func TestConfigBackupBoundToSnapshot(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	core.SystemRoot = t.TempDir()
+	defer func() { core.SystemRoot = "/" }()
+	const pw = "Pferd-Batterie-Heftklammer"
+	if err := c.SetSelfBackup(true, pw); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetSelfBackupDest(ctx, []string{"local/backup"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RunSelfBackup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	found := c.FindConfigBackups(ctx)
+	if len(found) == 0 || found[0].NS != core.SelfBackupNS {
+		t.Fatalf("found %+v", found)
+	}
+	data, err := c.LoadConfigBackup(ctx, "local", "backup", found[0].Time)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the same archive again as a newer snapshot
+	later := time.Now().Add(400 * 24 * time.Hour).Unix()
+	fake.Current.Local.AddBlobNS("backup", core.SelfBackupNS, "host", "pk95proxbackup", later, "pk95proxbackup.conf.blob", data)
+	if _, err := c.LoadConfigBackup(ctx, "local", "backup", later); err == nil || !strings.Contains(err.Error(), "gehört nicht zu diesem Stand") {
+		t.Fatalf("archive under another time: %v", err)
+	}
+	// an archive of the old format put into the root namespace with a time far from its content
+	old, _, err := c.SealedConfigV1ForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.Current.Local.AddBlob("nas-backup", "host", "pk95proxbackup", later, "pk95proxbackup.conf.blob", old)
+	loaded, err := c.LoadConfigBackup(ctx, "local", "nas-backup", later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RestoreConfig(ctx, loaded, pw); err == nil || !strings.Contains(err.Error(), "passt nicht zu ihrem Zeitpunkt") {
+		t.Fatalf("old content under a new time restored: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(c.DataDir, "restore-staging")); err == nil {
+		t.Fatal("something was staged")
+	}
+	// the old format at its own time still restores
+	now := time.Now().Unix()
+	fake.Current.Local.AddBlob("nas-backup", "host", "pk95proxbackup", now, "pk95proxbackup.conf.blob", old)
+	loaded, err = c.LoadConfigBackup(ctx, "local", "nas-backup", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RestoreConfig(ctx, loaded, pw); err != nil {
+		t.Fatalf("old format: %v", err)
 	}
 }

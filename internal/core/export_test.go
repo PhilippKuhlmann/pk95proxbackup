@@ -157,3 +157,15 @@ func WaitContentScanForTest()                            { contentMu.Lock(); con
 
 // ContentScanEvery is the interval of the datastore scan.
 const ContentScanEvery = contentScanEvery
+
+// SealedConfigV1ForTest builds the configuration archive of c and seals it in the format of
+// versions up to 1.81 (only the magic authenticated), with the manifest it carries.
+func (c *Core) SealedConfigV1ForTest() ([]byte, ConfigManifest, error) {
+	s := c.selfBackupSettings()
+	plain, man, err := c.buildConfigArchive()
+	if err != nil {
+		return nil, man, err
+	}
+	b, err := sealConfigV1(s.Key, s.Salt, plain)
+	return b, man, err
+}

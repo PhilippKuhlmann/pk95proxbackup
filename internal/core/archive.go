@@ -602,12 +602,20 @@ func (c *Core) ForgetArchive(ctx context.Context, id string, forgetStore bool) e
 		return errors.New("Für diese Platte läuft gerade etwas.")
 	}
 	if forgetStore && a.Store != "" && a.Disk == "" {
-		pbs, _, err := c.PBS(a.ServerID)
+		pbs, srv, err := c.PBS(a.ServerID)
 		if err != nil {
 			return err
 		}
 		if err := pbs.DeleteDatastore(ctx, a.Store, false); err != nil && !prox.IsStatus(err, 404) && !strings.Contains(err.Error(), "no such datastore") {
 			return fmt.Errorf("Datastore aus der Konfiguration nehmen: %w", err)
+		}
+		// rights and Proxmox VE storages on the name must not carry over to a later datastore
+		removed, err := c.RetireDatastore(ctx, srv, a.Store)
+		if len(removed) > 0 {
+			c.Event("info", srv.Name, "Speicher für "+a.Store+" in Proxmox VE ausgetragen", strings.Join(removed, ", "))
+		}
+		if err != nil {
+			c.Event("warning", srv.Name, "Zugänge zu "+a.Store+" nicht ganz entfernt", err.Error())
 		}
 	}
 	return c.St.Delete(KindArchive, id)

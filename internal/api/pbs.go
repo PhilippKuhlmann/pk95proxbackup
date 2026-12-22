@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"sort"
@@ -176,9 +177,23 @@ func (s *Server) deletePBS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	srv, err := s.C.Server(id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	// Copies to this server read from the others with tokens of the appliance: they go along,
+	// the server's copy jobs from them stop working.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Minute)
+	defer cancel()
+	revokeErr := s.C.RevokeSyncTo(ctx, id)
 	if err := s.C.St.Delete(core.KindPBS, id); err != nil {
 		fail(w, err)
 		return
+	}
+	if revokeErr != nil {
+		s.C.Event("warning", srv.Name, "Lesezugänge für Kopien zu "+srv.Name+" nicht ganz entfernt",
+			"Bitte auf den Quell-Servern die Tokens pk95-sync@pbs!to-… von Hand entfernen: "+revokeErr.Error())
 	}
 	s.C.RequestRefresh()
 	ok(w)
@@ -531,6 +546,12 @@ func (s *Server) createDatastore(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Minute)
 	defer cancel()
+	// Rights the appliance's logins still hold on the name of a removed datastore must not
+	// apply to the new one.
+	if err := s.C.ClearStaleGrants(ctx, srv, req.Name); err != nil {
+		fail(w, fmt.Errorf("Alte Rechte auf %s entfernen: %w", req.Name, err))
+		return
+	}
 	if req.Kind == "share" {
 		run, err := s.C.Runner(srv)
 		if err != nil {
@@ -566,7 +587,10 @@ func (s *Server) createDatastore(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Kind == "share" {
 		share.Store = req.Name
-		_ = s.C.St.Put(core.KindShare, share.ID, share)
+		if err := s.C.St.Put(core.KindShare, share.ID, share); err != nil {
+			fail(w, fmt.Errorf("Datastore angelegt, aber die Freigabe nicht vermerkt: %w", err))
+			return
+		}
 	}
 	if err := s.applyRetention(ctx, pbs, req.Name, req.retention); err != nil {
 		writeErr(w, http.StatusBadGateway, "Datastore angelegt, aber Aufbewahrung nicht gespeichert: "+err.Error())
@@ -635,33 +659,54 @@ func (s *Server) deleteDatastore(w http.ResponseWriter, r *http.Request) {
 	if destroy && !s.takeConfirm(w, r) {
 		return
 	}
-	ctx := context.WithoutCancel(r.Context())
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
+	defer cancel()
+	if err := pbs.DeleteDatastore(ctx, name, destroy); err != nil {
+		fail(w, err)
+		return
+	}
+	// Only now: a datastore that could not be removed keeps its retention and its checks.
+	var problems []string
 	for _, kind := range []string{"prune", "verify"} {
 		id := pruneJobID(name)
 		if kind == "verify" {
 			id = verifyJobID(name)
 		}
-		_ = pbs.DeleteJob(ctx, kind, id)
-	}
-	if err := pbs.DeleteDatastore(ctx, name, destroy); err != nil {
-		fail(w, err)
-		return
+		if err := pbs.DeleteJob(ctx, kind, id); err != nil && !prox.IsStatus(err, 404) && !strings.Contains(err.Error(), "does not exist") {
+			problems = append(problems, "Job "+id+": "+err.Error())
+		}
 	}
 	if sh, err := s.C.Shares(); err == nil {
 		for _, x := range sh {
 			if x.ServerID == srv.ID && x.Store == name {
 				x.Store = ""
-				_ = s.C.St.Put(core.KindShare, x.ID, x)
+				if err := s.C.St.Put(core.KindShare, x.ID, x); err != nil {
+					problems = append(problems, "Freigabe "+x.Name+": "+err.Error())
+				}
 			}
 		}
+	} else {
+		problems = append(problems, "Freigaben: "+err.Error())
+	}
+	// Proxmox VE storages and the appliance's logins on the name go too: a datastore created
+	// later under the same name must not be open to them.
+	removed, err := s.C.RetireDatastore(ctx, srv, name)
+	if err != nil {
+		problems = append(problems, "Zugänge: "+err.Error())
 	}
 	msg := "Konfiguration entfernt, Daten bleiben erhalten."
 	if destroy {
 		msg = "Inklusive aller Sicherungen gelöscht."
 	}
+	if len(removed) > 0 {
+		msg += " In Proxmox VE ausgetragen: " + strings.Join(removed, ", ") + "."
+	}
+	if len(problems) > 0 {
+		msg += " Nicht erledigt: " + strings.Join(problems, "; ")
+	}
 	s.C.Event("warning", srv.Name, "Datastore "+name+" entfernt", msg)
 	s.C.RequestRefresh()
-	ok(w)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "storages": removed, "problems": problems})
 }
 
 func (s *Server) datastoreAction(w http.ResponseWriter, r *http.Request) {
@@ -741,7 +786,7 @@ func (s *Server) deleteSnapshot(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	s.C.ForgetSnapshot(srv.ID, r.PathValue("store"), q.Get("type"), q.Get("bid"))
+	s.C.ForgetSnapshot(srv.ID, r.PathValue("store"), q.Get("ns"), q.Get("type"), q.Get("bid"))
 	s.C.Event("info", srv.Name, "Sicherung gelöscht", q.Get("type")+"/"+q.Get("bid")+" vom "+time.Unix(t, 0).Format("02.01.2006 15:04")+" (von "+currentUser(r).Username+")")
 	ok(w)
 }

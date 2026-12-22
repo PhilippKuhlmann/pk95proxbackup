@@ -33,6 +33,8 @@ type store struct {
 	mountedOnce  bool
 	// growth is how many bytes a day the store grew over the last year (usage history).
 	growth int64
+	// namespaces created through the API (others exist because snapshots lie in them)
+	namespaces []string
 }
 
 type job struct {
@@ -834,7 +836,7 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			data(w, withFiles(inNS(s.snaps, f.Get("ns"))))
 		case "download-decoded":
-			if b, ok := p.blob(seg[2], f.Get("backup-type"), f.Get("backup-id"), f.Get("backup-time"), f.Get("file-name")); ok {
+			if b, ok := p.blob(seg[2], f.Get("ns"), f.Get("backup-type"), f.Get("backup-id"), f.Get("backup-time"), f.Get("file-name")); ok {
 				w.Header().Set("Content-Type", "application/octet-stream")
 				_, _ = w.Write(b)
 				return
@@ -910,18 +912,27 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				apiErr(w, 400, "datastore '"+seg[2]+"' is not mounted")
 				return
 			}
-			// like PBS: the root namespace and every other one, parents before children
-			seen := map[string]bool{"": true}
-			out := []map[string]string{{"ns": ""}}
-			for _, sn := range s.snaps {
-				parts := strings.Split(sn.NS, "/")
-				for i := range parts {
-					ns := strings.Join(parts[:i+1], "/")
-					if sn.NS != "" && !seen[ns] {
-						seen[ns] = true
-						out = append(out, map[string]string{"ns": ns})
-					}
+			if m == "POST" {
+				ns := f.Get("name")
+				if f.Get("parent") != "" {
+					ns = f.Get("parent") + "/" + ns
 				}
+				if slices.Contains(storeNamespaces(s), ns) {
+					apiErr(w, 400, "namespace '"+ns+"' already exists")
+					return
+				}
+				if p := f.Get("parent"); p != "" && !slices.Contains(storeNamespaces(s), p) {
+					apiErr(w, 400, "parent namespace '"+p+"' does not exist")
+					return
+				}
+				s.namespaces = append(s.namespaces, ns)
+				data(w, nil)
+				return
+			}
+			// like PBS: the root namespace and every other one, parents before children
+			out := []map[string]string{}
+			for _, ns := range storeNamespaces(s) {
+				out = append(out, map[string]string{"ns": ns})
 			}
 			data(w, out)
 		default:
@@ -1320,6 +1331,33 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		apiErr(w, 404, "Path '"+path+"' not found (demo)")
 	}
+}
+
+// storeNamespaces lists the namespaces of a datastore: the root namespace, those created
+// through the API and those that hold snapshots, parents before children.
+func storeNamespaces(s *store) []string {
+	seen := map[string]bool{"": true}
+	out := []string{""}
+	add := func(full string) {
+		if full == "" {
+			return
+		}
+		parts := strings.Split(full, "/")
+		for i := range parts {
+			ns := strings.Join(parts[:i+1], "/")
+			if !seen[ns] {
+				seen[ns] = true
+				out = append(out, ns)
+			}
+		}
+	}
+	for _, ns := range s.namespaces {
+		add(ns)
+	}
+	for _, sn := range s.snaps {
+		add(sn.NS)
+	}
+	return out
 }
 
 // withFiles adds the archives Proxmox VE writes: VMs one image per disk (VM 101 has a data
