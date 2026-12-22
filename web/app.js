@@ -6045,9 +6045,9 @@ PAGES["/linux-server"] = async (el, token) => {
     el.innerHTML = head + linuxPanel(r);
     bindCopy(el);
     const find = (id) => data.servers.find((v) => v.id === id);
-    const add = qs("[data-lxadd]", el), preset = qs("[data-lxpreset]", el);
-    if (add) add.onclick = () => linuxForm(null, data, draw);
-    if (preset) preset.onclick = () => linuxPresetDialog(data, draw);
+    // the head and the empty list both have these buttons
+    qsa("[data-lxadd]", el).forEach((b) => b.onclick = () => linuxForm(null, data, draw));
+    qsa("[data-lxpreset]", el).forEach((b) => b.onclick = () => linuxPresetDialog(data, draw));
     qsa("[data-lxedit]", el).forEach((b) => b.onclick = () => linuxForm(find(b.dataset.lxedit), data, draw));
     qsa("[data-lxcheck]", el).forEach((b) => b.onclick = () => run(b, () => linuxCheckDialog(find(b.dataset.lxcheck), draw)));
     qsa("[data-lxrun]", el).forEach((b) => b.onclick = () => run(b, async () => { await POST(`/api/linuxservers/${enc(b.dataset.lxrun)}/run`, {}); await draw(); }, "Gestartet."));
