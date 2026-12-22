@@ -71,12 +71,9 @@ func (s *Server) clientIP(r *http.Request) string {
 	return host
 }
 
-// limitKey is what the sign-in limit counts for an address. On the internet (public demo,
-// PK95_TRUSTED_PROXIES) an IPv6 caller counts by /64: they can pick any address in it.
+// limitKey is what the sign-in limit counts for an address. An IPv6 caller counts by /64:
+// they can usually pick any address in it, on the LAN (SLAAC) as well as on the internet.
 func (s *Server) limitKey(ip string) string {
-	if !s.Demo && len(s.Proxies) == 0 {
-		return ip
-	}
 	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() && !a.Is4In6() {
 		if p, err := a.WithZone("").Prefix(64); err == nil {
 			return p.String()

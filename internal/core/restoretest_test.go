@@ -157,3 +157,47 @@ func TestRestoreTestMissingKey(t *testing.T) {
 		}
 	}
 }
+
+// The sweep for left-over test guests deletes only guests a run recorded as its test guest:
+// tag and name alone can be set by anyone who may edit a guest in Proxmox VE.
+func TestSweepKeepsForeignTaggedGuest(t *testing.T) {
+	fake.RestoreDuration = time.Second
+	t.Cleanup(func() { fake.RestoreDuration = 20 * time.Second })
+	c := newCore(t)
+	c.EnsureStorage = func(ctx context.Context, pve *prox.PVE, cl core.PVECluster, srv core.PBSServer, store, ns, keyFP, node string) (string, error) {
+		return "pbs-appliance", nil
+	}
+	pve, _, _ := c.PVE("cluster")
+	ctx := context.Background()
+	node := ""
+	guests, _ := pve.Guests(ctx)
+	for _, g := range guests {
+		if g.VMID == 101 {
+			node = g.Node
+		}
+	}
+	if err := pve.SetGuestConfig(ctx, node, "qemu", 101, prox.Params{"tags": "pk95-restoretest", "name": "restoretest-db"}); err != nil {
+		t.Fatal(err)
+	}
+	plan := core.RestoreTestPlan{ID: "p1", Name: "Test", Cluster: "cluster", Node: "pve1", Storage: "local-lvm",
+		PBS: "local", Store: "backup", Select: "include", VMIDs: "100", BootWait: 6, Limit: 5, IDBase: 990000, MaxCores: 2, MaxMem: 4096}
+	if err := c.St.Put(core.KindRTPlan, plan.ID, plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.StartRestoreTest(plan.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(90 * time.Second); c.ActiveRestoreTest() != nil; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("run did not finish")
+		}
+	}
+	guests, _ = pve.Guests(ctx)
+	found := false
+	for _, g := range guests {
+		found = found || g.VMID == 101
+	}
+	if !found {
+		t.Fatal("the sweep deleted a guest no run created")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -317,9 +318,12 @@ func (r MonthlyReport) verdict() (string, string) {
 		warn = append(warn, fmt.Sprintf("%d von %d Sicherungsläufen enthielten Fehler", r.BackupRuns-r.BackupRunsOK, r.BackupRuns))
 	}
 	for _, t := range r.RestoreTests {
-		if t.Status == "error" {
+		switch t.Status {
+		case "ok":
+		case "error":
 			bad = append(bad, "ein Wiederherstellungstest ist fehlgeschlagen")
-			break
+		default: // warning, cancelled …: not "passed"
+			warn = append(warn, "ein Wiederherstellungstest lief nicht vollständig durch")
 		}
 	}
 	for _, u := range r.USB {
@@ -516,7 +520,7 @@ func (c *Core) scheduleMonthly(now time.Time) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if err := c.SendMonthlyReport(ctx, month); err != nil {
+		if err := c.sendMonthly(ctx, month, true); err != nil {
 			if c.oncePerDay("monthly-failed", now) {
 				c.Event("warning", "Appliance", "Monatsbericht nicht versandt", err.Error()+" – die Appliance versucht es stündlich weiter, bis zum 3. des Monats.")
 			}
@@ -534,6 +538,23 @@ func (c *Core) scheduleMonthly(now time.Time) {
 // report as PDF, to everyone who gets the report under "Was wohin". Each mail address gets a mail
 // of its own (customers do not see the other addresses), and none links to the appliance.
 func (c *Core) SendMonthlyReport(ctx context.Context, month string) error {
+	return c.sendMonthly(ctx, month, false)
+}
+
+// sendMonthly sends the report. retry (the hourly retries after a failure): recipients that
+// got it already are left out, so one broken address does not send everyone the report again
+// every hour.
+func (c *Core) sendMonthly(ctx context.Context, month string, retry bool) error {
+	sentKey := "monthly-sent:" + month
+	var sent []string
+	if retry {
+		_ = c.St.GetSetting(sentKey, &sent)
+	}
+	done := func(k string) bool { return slices.Contains(sent, k) }
+	mark := func(k string) {
+		sent = append(sent, k)
+		_ = c.St.SetSetting(sentKey, sent)
+	}
 	rep, msg, _, err := c.monthlyMessage(ctx, month)
 	if err != nil {
 		return err
@@ -551,22 +572,30 @@ func (c *Core) SendMonthlyReport(ctx context.Context, month string) error {
 		one := ns
 		one.HookEnabled, one.TelegramEnabled, one.Channels = false, false, nil
 		for _, a := range ns.MailRecipients(msg) {
+			if done("mail:" + a) {
+				continue
+			}
 			one.MailTo = a
 			if err := notify.Send(ctx, one, msg); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", a, err))
+				continue
 			}
+			mark("mail:" + a)
 		}
 	}
-	if ns.TelegramEnabled || ns.HookEnabled {
+	if (ns.TelegramEnabled || ns.HookEnabled) && !done("channels") {
 		other := ns
 		other.MailEnabled = false
 		if err := notify.Send(ctx, other, msg); err != nil {
 			errs = append(errs, err)
+		} else {
+			mark("channels")
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
+	_ = c.St.DeleteSetting(sentKey)
 	d.Facts = append(d.Facts, notify.Fact{Label: "Verschickt an", Value: strings.Join(who, ", ")})
 	if b, err := json.Marshal(d); err == nil {
 		_, _ = c.St.AddEvent(store.Event{Severity: "info", Source: "Monatsbericht", Title: "Monatsbericht " + rep.Title + " versandt", Body: rep.Headline, Details: b})

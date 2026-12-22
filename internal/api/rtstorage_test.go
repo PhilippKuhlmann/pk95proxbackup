@@ -211,3 +211,27 @@ func TestTestStorageWaitsForRestore(t *testing.T) {
 		t.Fatalf("left: %v, %d rights, %+v", e.names(), e.grants(), e.c.TestStorages())
 	}
 }
+
+// Removing a storage in the appliance also takes back its login on the Backup Server: the
+// token and its rights must not outlive the storage.
+func TestRemovingStorageRevokesToken(t *testing.T) {
+	e := newTestStorageEnv(t)
+	if code, out := e.cl.do("POST", "/api/pve/cluster/storages", map[string]string{"pbs": "buero", "store": "offsite", "name": "pk95-offsite"}, true); code != 200 {
+		t.Fatalf("add: %d %v", code, out)
+	}
+	if e.grants() == 0 {
+		t.Fatal("no rights after adding")
+	}
+	if code, out := e.cl.do("DELETE", "/api/pve/cluster/storages/pk95-offsite", nil, true); code != 200 {
+		t.Fatalf("remove: %d %v", code, out)
+	}
+	if e.has("pk95-offsite") {
+		t.Fatal("storage still there")
+	}
+	if n := e.grants(); n != 0 {
+		t.Errorf("%d rights of the token are left", n)
+	}
+	if err := e.pbs.Do(t.Context(), "DELETE", "/access/users/pk95-pve@pbs/token/pves-cluster-pk95-offsite", nil, nil); err == nil {
+		t.Error("the token is left")
+	}
+}

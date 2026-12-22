@@ -60,19 +60,51 @@ func (l Local) Run(ctx context.Context, name string, args ...string) (string, er
 	return string(out), nil
 }
 
-// WriteFile implements Runner.
+// WriteFile implements Runner. The file is written to a new temporary file next to it and
+// renamed into place: nothing on the way follows a link someone else planted (a fixed
+// "<path>.tmp" could be a symlink to any file when the directory belongs to another user,
+// e.g. /etc/proxmox-backup to the PBS user "backup").
 func (Local) WriteFile(_ context.Context, path string, data []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
+	if fi, err := os.Lstat(dir); err != nil {
+		return err
+	} else if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s ist ein symbolischer Link, nicht geschrieben", dir)
+	}
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*") // O_EXCL: never an existing file or link
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp, mode); err != nil {
+	tmp := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
 		return err
 	}
-	return os.Rename(tmp, path)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	ok = true
+	return nil
 }
 
 // RemoveFile implements Runner.

@@ -1072,7 +1072,11 @@ async function render() {
   if (moved) history.replaceState({}, "", moved + location.search);
   const sub = Object.keys(PAGES).find((k) => k !== "/" && location.pathname.startsWith(k + "/"));
   const page = PAGES[location.pathname] || PAGES[sub] || PAGES["/"];
-  const el = qs("#page");
+  // A fresh container per page: a page that is still loading when the next one is opened
+  // then writes into the old, detached one and cannot overwrite the new page.
+  const old = qs("#page");
+  const el = old.cloneNode(false);
+  old.replaceWith(el);
   const token = pageToken;
   try { await page(el, token); }
   catch (e) { if (token === pageToken) el.innerHTML = pageHead("Fehler") + callout("red", "Die Seite konnte nicht geladen werden", esc(e.message)); }
@@ -6080,6 +6084,7 @@ PAGES["/aufgaben"] = async (el, token) => {
     draw();
   };
   const change = (x) => {
+    if (token !== pageToken) return; // the search box timer fired after leaving the page
     Object.assign(f, { page: 1 }, x);
     address(); controls();
     qs("[data-list]", el).classList.add("loading");

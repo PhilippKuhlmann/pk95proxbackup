@@ -444,12 +444,25 @@ func (c *Core) chainOf(g *GuestCoverage, refs map[string][]BackupRef, rots []Rot
 	sort.Slice(usb, func(a, b int) bool { return usb[a].Last > usb[b].Last })
 	ch := &g.Chain
 
+	// A set backing the guest up directly onto USB disks makes those disks its backup.
+	directOnly := false
+	if len(fixed) == 0 && len(usb) > 0 {
+		for _, r := range rots {
+			if r.Direct() && r.coversGuest(g.Cluster, vmid) {
+				directOnly = true
+				break
+			}
+		}
+	}
 	// 1. backup; a new guest in a job waits for the job's next run
-	waiting := len(fixed) == 0 && g.InJob && g.seen.Due > now.Unix()
+	waiting := len(fixed) == 0 && !directOnly && g.InJob && g.seen.Due > now.Unix()
 	switch {
 	case len(fixed) > 0:
 		g.LastBackup = fixed[0].Last
 		ch.Backup = Link{State: age(fixed[0].Last, now, 2, 8), Last: fixed[0].Last, Where: fixed[0].ServerName + " / " + fixed[0].Store}
+	case directOnly:
+		g.LastBackup = usb[0].Last
+		ch.Backup = Link{State: age(usb[0].Last, now, 3, 10), Last: usb[0].Last, Where: usb[0].Label}
 	case waiting && g.seen.Next > 0:
 		ch.Backup = Link{State: "warn", Note: "neu – erste Sicherung im Lauf am " + time.Unix(g.seen.Next, 0).Format("02.01. um 15:04")}
 	case waiting:
@@ -494,9 +507,16 @@ func (c *Core) chainOf(g *GuestCoverage, refs map[string][]BackupRef, rots []Rot
 		}
 	}
 
-	// 3. USB disk: expected when the guest is in the source of a rotation set
+	// 3. USB disk: expected when the guest is in the source of a rotation set, or a set backs
+	// it up directly onto its disks
 	var sets []Rotation
 	for _, r := range rots {
+		if r.Direct() {
+			if r.coversGuest(g.Cluster, vmid) {
+				sets = append(sets, r)
+			}
+			continue
+		}
 		for _, f := range fixed {
 			if f.Server == r.SourceServer && f.Store == r.SourceStore {
 				sets = append(sets, r)
@@ -622,4 +642,20 @@ func (c *Core) CoverageSummaryInfo() CoverageSummary {
 	var s CoverageSummary
 	_ = c.St.GetSetting("coverage-summary", &s)
 	return s
+}
+
+// coversGuest reports whether a direct set backs up guest vmid of cluster ("" guests: all).
+func (r Rotation) coversGuest(cluster, vmid string) bool {
+	if !r.Direct() || r.Cluster != cluster {
+		return false
+	}
+	if strings.TrimSpace(r.Guests) == "" {
+		return true
+	}
+	for _, id := range strings.FieldsFunc(r.Guests, func(c rune) bool { return c == ',' || c == ' ' || c == ';' }) {
+		if id == vmid {
+			return true
+		}
+	}
+	return false
 }

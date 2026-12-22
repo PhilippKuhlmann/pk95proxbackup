@@ -520,3 +520,26 @@ func TestSelfBackupChosenTarget(t *testing.T) {
 		t.Fatalf("automatic: %+v (auto %d)", info, len(auto))
 	}
 }
+
+// A "host/pk95proxbackup" snapshot written by a token the appliance handed to Proxmox VE is
+// not offered for restore and cannot be loaded: such tokens may write into the datastore.
+func TestPlantedConfigBackupIgnored(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	at := time.Now().Add(365 * 24 * time.Hour).Unix()
+	if !fake.Current.Local.AddBlob("nas-backup", "host", "pk95proxbackup", at, "pk95proxbackup.conf.blob", []byte("fremd")) {
+		t.Skip("datastore nas-backup not mounted in the simulation")
+	}
+	pbs, _, _ := c.PBS("local")
+	if err := pbs.ChangeOwner(ctx, "nas-backup", "host", "pk95proxbackup", "pk95-pve@pbs!pves-cluster-x"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range c.FindConfigBackups(ctx) {
+		if f.Time == at {
+			t.Fatalf("planted backup offered: %+v", f)
+		}
+	}
+	if _, err := c.LoadConfigBackup(ctx, "local", "nas-backup", at); err == nil {
+		t.Fatal("planted backup loaded")
+	}
+}

@@ -950,6 +950,10 @@ func (s *Server) deleteSync(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	// The source no longer needs to let this server read what only this job copied.
+	if err := s.C.RetireSyncGrants(r.Context(), pbs, srv); err != nil {
+		s.C.Event("warning", srv.Name, "Leserechte der Kopie nicht zurückgenommen", "Der Kopierjob ist gelöscht, aber auf dem Quell-Server ließen sich die Leserechte nicht entfernen: "+err.Error())
+	}
 	ok(w)
 }
 

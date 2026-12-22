@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -234,4 +235,18 @@ func removeToken(ctx context.Context, pbs *prox.PBS, token string) error {
 		}
 	}
 	return pbs.DeleteToken(ctx, token)
+}
+
+// RevokeStorageToken deletes the per-storage PBS token the appliance made for a PVE storage
+// (pk95-pve@pbs!pves-…), with its rights, after the storage was removed. Tokens of other
+// logins and the shared per-datastore tokens of older versions are left alone.
+func (c *Core) RevokeStorageToken(ctx context.Context, st prox.Storage) error {
+	if st.Type != "pbs" || !strings.HasPrefix(st.Username, ApplianceStorageUser+"!pves-") {
+		return nil
+	}
+	srv, ok := c.MatchServer(st)
+	if !ok {
+		return nil
+	}
+	return removeToken(ctx, c.PBSClient(srv), st.Username)
 }

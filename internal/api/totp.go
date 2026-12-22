@@ -45,10 +45,19 @@ var totpMu sync.Mutex
 // TOTPKey is the setting key of a user's TOTP state.
 func TOTPKey(userID int64) string { return "totp:" + strconv.FormatInt(userID, 10) }
 
+// loadTOTP reads a user's TOTP state for display; a read error shows as switched off.
+// Sign-in uses readTOTP instead, which fails closed.
 func loadTOTP(st *store.Store, userID int64) TOTPState {
-	var t TOTPState
-	_ = st.GetSetting(TOTPKey(userID), &t)
+	t, _ := readTOTP(st, userID)
 	return t
+}
+
+// readTOTP reads a user's TOTP state. A missing state is "off"; a read error is returned, so
+// sign-in can refuse instead of treating an unreadable state as "no second factor".
+func readTOTP(st *store.Store, userID int64) (TOTPState, error) {
+	var t TOTPState
+	err := st.GetSetting(TOTPKey(userID), &t)
+	return t, err
 }
 
 // DisableTOTP switches two-factor sign-in off for a user (console rescue: pk95proxbackup -totp-off).
@@ -118,7 +127,12 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	totpMu.Lock()
-	st := loadTOTP(s.C.St, u.ID)
+	st, err := readTOTP(s.C.St, u.ID)
+	if err != nil {
+		totpMu.Unlock()
+		fail(w, err)
+		return
+	}
 	usedRecovery, okCode := false, false
 	if st.Enabled {
 		if step, ok := totp.Verify(st.Secret, req.Code, time.Now(), st.LastStep); ok {
@@ -126,8 +140,13 @@ func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 		} else if rest, ok := totp.UseRecovery(st.Recovery, req.Code); ok {
 			st.Recovery, okCode, usedRecovery = rest, true, true
 		}
+		// The used step or recovery code must be stored, or it could be used again.
 		if okCode {
-			_ = s.C.St.SetSetting(TOTPKey(u.ID), st)
+			if err := s.C.St.SetSetting(TOTPKey(u.ID), st); err != nil {
+				totpMu.Unlock()
+				fail(w, err)
+				return
+			}
 		}
 	} else {
 		okCode = true // switched off in the meantime (console rescue): the password was enough
@@ -242,13 +261,24 @@ func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"recovery": codes})
 }
 
-// checkPassword verifies the current password for sensitive account changes.
-func checkPassword(w http.ResponseWriter, u store.User, pw string) bool {
-	if bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(pw)) != nil {
-		time.Sleep(400 * time.Millisecond)
-		fieldErrs(w, map[string]string{"password": "Passwort stimmt nicht."})
+// checkPassword verifies the current password for sensitive account changes. It counts
+// against the sign-in limit like /api/account/confirm, so a session alone cannot be used to
+// guess the password. field names the form field for the error.
+func (s *Server) checkPassword(w http.ResponseWriter, r *http.Request, u store.User, pw, field string) bool {
+	ip := s.clientIP(r)
+	done, allowed := s.attempt(ip)
+	if !allowed {
+		writeErr(w, http.StatusTooManyRequests, "Zu viele Fehlversuche. Bitte 15 Minuten warten.")
 		return false
 	}
+	if bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(pw)) != nil {
+		done(false)
+		s.addAudit(store.AuditEntry{TS: time.Now().Unix(), User: u.Username, IP: ip, Action: "Passwortprüfung fehlgeschlagen", Status: http.StatusUnprocessableEntity})
+		time.Sleep(400 * time.Millisecond)
+		fieldErrs(w, map[string]string{field: "Passwort stimmt nicht."})
+		return false
+	}
+	done(true)
 	return true
 }
 
@@ -258,7 +288,7 @@ func (s *Server) disableTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
-	if !checkPassword(w, u, req.Password) {
+	if !s.checkPassword(w, r, u, req.Password, "password") {
 		return
 	}
 	totpMu.Lock()
@@ -278,7 +308,7 @@ func (s *Server) newRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
-	if !checkPassword(w, u, req.Password) {
+	if !s.checkPassword(w, r, u, req.Password, "password") {
 		return
 	}
 	totpMu.Lock()

@@ -639,11 +639,25 @@ func (s *Server) deletePVEStorage(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	var gone prox.Storage
+	if list, err := pve.Storages(r.Context()); err == nil {
+		for _, st := range list {
+			if st.Storage == r.PathValue("storage") {
+				gone = st
+			}
+		}
+	}
 	if err := pve.DeleteStorage(r.Context(), r.PathValue("storage")); err != nil {
 		fail(w, err)
 		return
 	}
-	s.C.Event("warning", cl.Name, "Backup-Speicher "+r.PathValue("storage")+" ausgetragen", "Die Sicherungen auf dem Backup-Server bleiben erhalten.")
+	s.C.ForgetTestStorage(cl.ID, r.PathValue("storage"))
+	body := "Die Sicherungen auf dem Backup-Server bleiben erhalten. Sein Zugang für diesen Speicher ist zurückgenommen."
+	// Its login on the Backup Server must not outlive the storage.
+	if err := s.C.RevokeStorageToken(r.Context(), gone); err != nil {
+		body = "Die Sicherungen auf dem Backup-Server bleiben erhalten. Den Zugang " + gone.Username + " dort bitte von Hand entfernen: " + err.Error()
+	}
+	s.C.Event("warning", cl.Name, "Backup-Speicher "+r.PathValue("storage")+" ausgetragen", body)
 	ok(w)
 }
 
@@ -1040,6 +1054,14 @@ func (s *Server) resolveVolume(w http.ResponseWriter, r *http.Request) (*backupV
 	if (typ != "vm" && typ != "ct" && typ != "host") || id == "" || t == 0 {
 		writeErr(w, http.StatusBadRequest, "Sicherung nicht angegeben.")
 		return nil, false
+	}
+	// The backup of the appliance VM holds the appliance's database (all access tokens) and
+	// its SSH key: like host backups, it is for administrators only.
+	if typ == "vm" && currentUser(r).Role != "admin" {
+		if vmid, err := strconv.Atoi(id); err == nil && s.C.IsSelfVM(r.Context(), vmid) {
+			writeErr(w, http.StatusForbidden, "Diese Sicherung ist die der Appliance selbst und enthält ihre Zugangsdaten – nur für Administratoren.")
+			return nil, false
+		}
 	}
 	node := q.Get("node")
 	if node == "" {

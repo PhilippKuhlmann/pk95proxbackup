@@ -60,6 +60,16 @@ func (c *Core) noteDamage(r Rotation, d RotDisk, rt *diskRuntime, info string) s
 		return msg + "Schon nach dem letzten Neuaufsetzen war die Platte fehlerhaft: Bitte USB-Gehäuse, Kabel oder Platte tauschen."
 	case r.AutoRepair && r.SingleCopy() && !recent:
 		go func() {
+			// The work that found the damage still holds the disk: wait until it lets go.
+			for i := 0; i < 1800; i++ {
+				c.mu.Lock()
+				busy := c.rotBusy[key]
+				c.mu.Unlock()
+				if !busy {
+					break
+				}
+				time.Sleep(time.Second)
+			}
 			if err := c.RebuildDisk(context.Background(), r, d, true); err != nil {
 				c.EventDetails("critical", rotationSource, "Festplatte „"+d.Label+"“ konnte nicht neu aufgesetzt werden", err.Error(),
 					&notify.Details{Status: "error", Link: "/wechselplatten"})
@@ -170,8 +180,10 @@ func (c *Core) rebuildDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskR
 }
 
 // checkRebuilt reads a freshly filled disk back from the disk itself: unmount, mount (without
-// starting the copy job again), verify everything. Returns "" or the problem.
-func (c *Core) checkRebuilt(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDisk, rt *diskRuntime) string {
+// starting the copy job again), verify everything. bad is what the check found wrong; err
+// means the check could not be done (busy mount, unreachable server …): that says nothing
+// about the disk and must not count as damage.
+func (c *Core) checkRebuilt(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDisk, rt *diskRuntime) (bad string, err error) {
 	key := rtKey(r, d)
 	c.setPhase(key, rt, "verifying")
 	c.mu.Lock()
@@ -184,21 +196,21 @@ func (c *Core) checkRebuilt(ctx context.Context, pbs *prox.PBS, r Rotation, d Ro
 	job := r.SyncJobID(d)
 	if r.RunOnMount {
 		_ = pbs.UpdateJob(ctx, "sync", job, prox.Params{"run-on-mount": false})
-		defer func() { _ = c.ApplyRotation(context.WithoutCancel(ctx), r) }()
+		defer func() { _ = c.ApplyRotation(context.WithoutCancel(ctx), c.currentRotation(r)) }()
 	}
 	if err := c.unmountStore(ctx, pbs, d.Store); err != nil {
-		return "Aushängen vor dem Zurücklesen: " + err.Error()
+		return "", fmt.Errorf("Aushängen vor dem Zurücklesen: %w", err)
 	}
 	mupid, err := pbs.Mount(ctx, d.Store)
 	if err != nil {
-		return "Wieder einhängen: " + err.Error()
+		return "", fmt.Errorf("Wieder einhängen: %w", err)
 	}
 	if _, err := pbs.WaitTask(ctx, mupid, 5*time.Minute); err != nil {
-		return "Wieder einhängen: " + err.Error()
+		return "", fmt.Errorf("Wieder einhängen: %w", err)
 	}
 	upid, err = pbs.VerifyAll(ctx, d.Store)
 	if err != nil {
-		return "Prüfung starten: " + err.Error()
+		return "", fmt.Errorf("Prüfung starten: %w", err)
 	}
 	c.mu.Lock()
 	rt.VerifyUPID = upid
@@ -207,21 +219,40 @@ func (c *Core) checkRebuilt(ctx context.Context, pbs *prox.PBS, r Rotation, d Ro
 	return verifyResult(ctx, pbs, upid)
 }
 
-// verifyResult waits for a verification and returns "" or what went wrong.
-func verifyResult(ctx context.Context, pbs *prox.PBS, upid string) string {
+// verifyResult waits for a verification. bad is what it found wrong; err means its result
+// could not be read (server unreachable, still running at the time limit).
+func verifyResult(ctx context.Context, pbs *prox.PBS, upid string) (bad string, err error) {
 	st, err := pbs.WaitTask(ctx, upid, 24*time.Hour)
 	if err == nil {
-		return ""
+		return "", nil
+	}
+	if st.Status != "stopped" {
+		return "", err // no result yet
 	}
 	if lines, lerr := pbs.TaskLog(ctx, upid); lerr == nil {
 		if info := damageOf(lines); info != "" {
-			return info
+			return info, nil
 		}
 	}
-	if err != nil {
-		return err.Error()
+	if st.ExitStatus != "" {
+		return st.ExitStatus, nil
 	}
-	return st.ExitStatus
+	return err.Error(), nil
+}
+
+// currentRotation returns the stored version of a set (it may have changed while a long
+// check ran), or r when it is gone.
+func (c *Core) currentRotation(r Rotation) Rotation {
+	rots, err := c.Rotations()
+	if err != nil {
+		return r
+	}
+	for _, x := range rots {
+		if x.ID == r.ID {
+			return x
+		}
+	}
+	return r
 }
 
 // resumeRotations runs once after the start: work on a rotation disk that a restart of the

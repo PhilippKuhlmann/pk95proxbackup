@@ -52,6 +52,7 @@ type StoreSpace struct {
 	ServerName string       `json:"server_name"`
 	Store      string       `json:"store"`
 	Measured   int64        `json:"measured"`
+	Failed     int64        `json:"failed,omitempty"` // when the last attempt failed (Error)
 	Duration   int64        `json:"duration"`
 	Chunks     int64        `json:"chunks"` // all referenced chunks
 	Total      int64        `json:"total"`  // their size on disk
@@ -163,7 +164,7 @@ func (c *Core) scheduleSpace(ctx context.Context, now time.Time) {
 				if now.Sub(time.Unix(last.Measured, 0)) < spaceEvery && last.Error == "" {
 					continue
 				}
-				if last.Error != "" && now.Sub(time.Unix(last.Measured, 0)) < 6*time.Hour {
+				if last.Error != "" && now.Sub(time.Unix(max(last.Failed, last.Measured), 0)) < 6*time.Hour {
 					continue // a failed measurement is tried again after six hours
 				}
 				mctx, cancel := context.WithTimeout(context.Background(), spaceTimeout)
@@ -204,7 +205,7 @@ func (c *Core) MeasureSpace(ctx context.Context, serverID, store string) error {
 	res.ServerID, res.Store, res.Measured, res.Duration = serverID, store, start.Unix(), int64(time.Since(start).Seconds())
 	if err != nil {
 		prev := c.spaceAll()[key]
-		prev.ServerID, prev.Store, prev.Error = serverID, store, err.Error()
+		prev.ServerID, prev.Store, prev.Error, prev.Failed = serverID, store, err.Error(), start.Unix()
 		if prev.Measured == 0 {
 			prev.Measured = start.Unix()
 		}

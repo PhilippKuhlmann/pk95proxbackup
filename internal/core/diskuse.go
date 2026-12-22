@@ -84,6 +84,42 @@ func (c *Core) FindSelfVM(ctx context.Context) (*SelfVM, error) {
 	return nil, fmt.Errorf("mehrere VMs tragen die SMBIOS-UUID dieser Maschine: %s – die Appliance kann sich nicht eindeutig zuordnen. Bitte bei der Kopie unter Optionen → SMBIOS eine neue UUID erzeugen", strings.Join(names, ", "))
 }
 
+// IsSelfVM reports whether VM vmid in any connected cluster carries this machine's SMBIOS UUID,
+// i.e. whether a backup "vm/<vmid>" may be a backup of the appliance itself (its database and
+// SSH key). Only the guest with that ID is read in each cluster, so this is cheap. Clusters
+// that do not answer are skipped.
+func (c *Core) IsSelfVM(ctx context.Context, vmid int) bool {
+	uuid := ""
+	if c.SelfUUID != nil {
+		uuid = c.SelfUUID()
+	}
+	if uuid == "" {
+		return false
+	}
+	clusters, _ := c.Clusters()
+	for _, cl := range clusters {
+		pve := c.PVEClient(cl)
+		guests, err := pve.Guests(ctx)
+		if err != nil {
+			continue
+		}
+		for _, g := range guests {
+			if g.Type != "qemu" || g.VMID != vmid {
+				continue
+			}
+			cfg, err := pve.GuestConfig(ctx, g.Node, "qemu", g.VMID)
+			if err != nil {
+				continue
+			}
+			sm, _ := cfg["smbios1"].(string)
+			if m := smbiosUUIDRe.FindStringSubmatch(sm); m != nil && strings.EqualFold(m[1], uuid) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var netMACRe = regexp.MustCompile(`(?i)(?:^|[=,])((?:[0-9a-f]{2}:){5}[0-9a-f]{2})(?:,|$)`)
 
 // narrowSelf keeps the running VMs, then those with a network card of this machine.

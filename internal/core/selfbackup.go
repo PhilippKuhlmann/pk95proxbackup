@@ -266,14 +266,14 @@ func (c *Core) buildConfigArchive() ([]byte, ConfigManifest, error) {
 				if err != nil || d.IsDir() || !d.Type().IsRegular() {
 					return nil
 				}
-				if strings.HasSuffix(p, ".lck") || strings.HasSuffix(p, ".lock") || strings.HasSuffix(p, ".tmp") {
+				if strings.HasSuffix(p, ".lck") || strings.HasSuffix(p, ".lock") || strings.HasSuffix(p, ".tmp") || strings.Contains(filepath.Base(p), ".tmp-") {
 					return nil
 				}
 				info, err := d.Info()
 				if err != nil || info.Size() > 16<<20 {
 					return nil
 				}
-				b, err := os.ReadFile(p)
+				b, err := readRegular(p, 16<<20)
 				if err != nil {
 					return nil
 				}
@@ -621,7 +621,7 @@ func (c *Core) FindConfigBackups(ctx context.Context) []FoundConfig {
 				continue
 			}
 			for _, sn := range snaps {
-				if sn.Type == selfBackupType && sn.ID == selfBackupID {
+				if sn.Type == selfBackupType && sn.ID == selfBackupID && !foreignConfigOwner(sn.Owner) {
 					out = append(out, FoundConfig{ServerID: s.ID, ServerName: s.Name, Store: u.Store, Time: sn.Time, Size: sn.Size})
 				}
 			}
@@ -637,7 +637,27 @@ func (c *Core) LoadConfigBackup(ctx context.Context, serverID, st string, t int6
 	if err != nil {
 		return nil, err
 	}
+	snaps, err := pbs.Snapshots(ctx, st, "")
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(snaps, func(sn prox.Snapshot) bool {
+		return sn.Type == selfBackupType && sn.ID == selfBackupID && sn.Time == t
+	})
+	if i < 0 {
+		return nil, errors.New("diese Konfigurationssicherung gibt es nicht mehr")
+	}
+	if foreignConfigOwner(snaps[i].Owner) {
+		return nil, fmt.Errorf("diese Konfigurationssicherung hat nicht die Appliance geschrieben (Besitzer %s)", snaps[i].Owner)
+	}
 	return pbs.SnapshotFileMax(ctx, st, "", selfBackupType, selfBackupID, t, selfBackupFile, selfBackupMax)
+}
+
+// foreignConfigOwner reports whether a "host/pk95proxbackup" snapshot was written by a login
+// the appliance hands to Proxmox VE: those tokens may write backups into the datastore, so
+// they could plant a snapshot of that name (with any time) to be restored instead.
+func foreignConfigOwner(owner string) bool {
+	return owner == ApplianceStorageUser || strings.HasPrefix(owner, ApplianceStorageUser+"!")
 }
 
 func stagingDir(dataDir string) string      { return filepath.Join(dataDir, "restore-staging") }
@@ -800,7 +820,8 @@ func (c *Core) applySystemFiles(ctx context.Context, files map[string]archFile) 
 			return fmt.Errorf("%s zurückschreiben: %w", rel, err)
 		}
 		if f := files[n]; f.uid >= 0 && f.gid >= 0 {
-			if _, err := r.Run(ctx, "chown", strconv.Itoa(f.uid)+":"+strconv.Itoa(f.gid), dst); err != nil {
+			// -h: never the target of a link put in place of the file meanwhile
+			if _, err := r.Run(ctx, "chown", "-h", strconv.Itoa(f.uid)+":"+strconv.Itoa(f.gid), "--", dst); err != nil {
 				log.Printf("restore: chown %s: %v", rel, err)
 			}
 		}
@@ -856,4 +877,22 @@ func ApplyStagedRestore(dataDir string) error {
 	// Accounts exist again: the one-time setup code is no longer needed.
 	os.Remove(filepath.Join(dataDir, "setup-code"))
 	return os.RemoveAll(stage)
+}
+
+// readRegular reads a regular file without following a symlink in its place (the type
+// checked while listing the directory may have changed since).
+func readRegular(p string, limit int64) ([]byte, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > limit {
+		return nil, fmt.Errorf("%s: keine normale Datei", p)
+	}
+	return io.ReadAll(io.LimitReader(f, limit))
 }

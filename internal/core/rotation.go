@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strconv"
 	"strings"
@@ -204,12 +205,15 @@ func (c *Core) RemoveRotationDisk(ctx context.Context, r Rotation, d RotDisk) er
 	if r.Direct() {
 		return c.removeDirectDisk(ctx, r, d)
 	}
-	pbs, _, err := c.PBS(r.ServerID)
+	pbs, srv, err := c.PBS(r.ServerID)
 	if err != nil {
 		return err
 	}
 	if err := pbs.DeleteJob(ctx, "sync", r.SyncJobID(d)); err != nil && !prox.IsStatus(err, 404) && !strings.Contains(err.Error(), "does not exist") {
 		return err
+	}
+	if err := c.RetireSyncGrants(ctx, pbs, srv); err != nil {
+		log.Printf("rotation %s: Leserechte der Kopie nicht zurückgenommen: %v", r.Name, err)
 	}
 	return nil
 }
@@ -695,23 +699,34 @@ func (c *Core) aftercare(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDi
 		c.mu.Unlock()
 		c.saveRuntime(key, rt)
 	}
+	// A check that cannot be done (busy mount, unreachable server …) says nothing about the
+	// disk: it is no damage; VerifyNext stays set, the next run of the disk checks again.
+	const notChecked = "Zurücklesen nicht möglich, wird beim nächsten Mal wiederholt: "
 	if verify && why == "unplugged" {
-		bad := c.checkRebuilt(ctx, pbs, r, d, rt)
-		doneCheck()
-		if bad != "" {
+		bad, err := c.checkRebuilt(ctx, pbs, r, d, rt)
+		switch {
+		case err != nil:
+			problems = append(problems, notChecked+err.Error())
+		case bad != "":
+			doneCheck()
 			msg := c.noteDamage(r, d, rt, bad)
 			c.EventDetails("critical", rotationSource, "Festplatte „"+d.Label+"“ nach dem Abziehen beschädigt",
 				"Die Platte war im eingehängten Zustand abgezogen worden. Beim Zurücklesen nach der Kopie waren Daten nicht mehr lesbar. "+msg,
 				&notify.Details{Status: "error", Link: "/wechselplatten", Facts: []notify.Fact{diskFact(d), {Label: "Befund", Value: bad}}})
 			return
+		default:
+			doneCheck()
+			checked = "nach dem Abziehen ohne Aushängen vollständig zurückgelesen: alles in Ordnung"
 		}
-		checked = "nach dem Abziehen ohne Aushängen vollständig zurückgelesen: alles in Ordnung"
 		verify = false
 	}
 	if verify {
-		bad := c.checkRebuilt(ctx, pbs, r, d, rt)
-		doneCheck()
-		if bad != "" {
+		bad, err := c.checkRebuilt(ctx, pbs, r, d, rt)
+		switch {
+		case err != nil:
+			problems = append(problems, notChecked+err.Error())
+		case bad != "":
+			doneCheck()
 			c.mu.Lock()
 			rt.RepairFailed, rt.Damaged = true, bad
 			c.mu.Unlock()
@@ -721,11 +736,13 @@ func (c *Core) aftercare(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDi
 					"Das liegt meist am USB-Gehäuse oder Kabel, seltener an der Platte selbst. Bitte Gehäuse bzw. Platte tauschen und die Platte danach erneut neu aufsetzen.",
 				&notify.Details{Status: "error", Link: "/wechselplatten", Facts: []notify.Fact{diskFact(d), {Label: "Befund", Value: bad}}})
 			return
+		default:
+			doneCheck()
+			c.mu.Lock()
+			rt.RepairFailed = false
+			c.mu.Unlock()
+			checked = "alles von der Platte zurückgelesen und in Ordnung"
 		}
-		c.mu.Lock()
-		rt.RepairFailed = false
-		c.mu.Unlock()
-		checked = "alles von der Platte zurückgelesen und in Ordnung"
 	}
 	// What is on the disk now (read before it is unmounted).
 	rows := c.diskContents(ctx, pbs, d.Store)

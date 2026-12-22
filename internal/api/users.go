@@ -175,7 +175,7 @@ func (s *Server) auth(pattern string, next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusForbidden, "Dafür fehlen die Rechte – angemeldet als „"+roleNames[role]+"“, nötig ist „"+roleNames[need]+"“.")
 			return
 		}
-		s.noteProxy(r)
+		s.noteProxy(r, role)
 		ctx := context.WithValue(r.Context(), ctxKey{}, u)
 		if !audited {
 			next(w, r.WithContext(ctx))

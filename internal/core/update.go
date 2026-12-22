@@ -539,6 +539,27 @@ func (c *Core) BusyWork() []string {
 	if c.SelfBackup().Running {
 		out = append(out, "Sicherung der Appliance-Konfiguration")
 	}
+	if dr := c.ActiveDisaster(); dr != nil {
+		out = append(out, "Notfall-Wiederherstellung")
+	}
+	var more []string
+	c.diskRestore.mu.Lock()
+	for _, j := range c.diskRestore.jobs {
+		if j.Phase != "done" && j.Phase != "error" && j.Ended == 0 {
+			more = append(more, fmt.Sprintf("Wiederherstellung einer Platte von %d", j.Source))
+		}
+	}
+	c.diskRestore.mu.Unlock()
+	c.hostBackup.mu.Lock()
+	for k, b := range c.hostBackup.busy {
+		if b {
+			_, node, _ := strings.Cut(k, "|")
+			more = append(more, "Host-Sicherung von "+node)
+		}
+	}
+	c.hostBackup.mu.Unlock()
+	slices.Sort(more)
+	out = append(out, more...)
 	var upgrading []string
 	c.upgrades.following.Range(func(k, _ any) bool {
 		if s, err := c.Server(k.(string)); err == nil {

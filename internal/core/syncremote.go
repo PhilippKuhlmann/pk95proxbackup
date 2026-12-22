@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,6 +57,9 @@ func splitHostPort(s string) (string, int, error) {
 type syncToken struct {
 	TokenID string `json:"token_id"`
 	Secret  string `json:"secret"`
+	// Stores are the source datastores the appliance granted this token, so the grants can be
+	// renewed with a new token and taken back when no copy needs them.
+	Stores []string `json:"stores,omitempty"`
 }
 
 var tokenNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]`)
@@ -92,17 +96,12 @@ func (c *Core) RemoteFor(ctx context.Context, target *prox.PBS, targetSrv PBSSer
 	if err != nil {
 		return "", fmt.Errorf("Adresse der Quelle: %w", err)
 	}
-	// Datastores the remote must be able to read: this one and those of existing jobs.
+	// Datastores the remote must be able to read: this one, plus those granted before (kept in
+	// the token's record). The jobs the target lists are not trusted for this: whoever runs
+	// the target could name any datastore of the source there.
 	stores := map[string]bool{}
 	if sourceStore != "" {
 		stores[sourceStore] = true
-	}
-	if jobs, err := target.Jobs(ctx, "sync"); err == nil {
-		for _, j := range jobs {
-			if j.Remote == name && j.RemoteStore != "" {
-				stores[j.RemoteStore] = true
-			}
-		}
 	}
 	// The target only ever gets the read-only token: never the appliance's own login on the
 	// source, which may administer it.
@@ -136,19 +135,23 @@ func (c *Core) syncTokenFor(ctx context.Context, src, target PBSServer, stores m
 			delete(stores, s)
 		}
 	}
-	tok, err := c.syncToken(ctx, pbs, src, target, stores, false)
+	tok, err := c.syncToken(ctx, pbs, src, target, stores, exists, false)
 	if err != nil {
 		// a cached token may have been deleted on the source: create it once more
-		tok, err = c.syncToken(ctx, pbs, src, target, stores, true)
+		tok, err = c.syncToken(ctx, pbs, src, target, stores, exists, true)
 	}
 	return tok, err
 }
 
-func (c *Core) syncToken(ctx context.Context, pbs *prox.PBS, src, target PBSServer, stores map[string]bool, fresh bool) (syncToken, error) {
-	key := "synctoken:" + src.ID + ">" + target.ID
+func (c *Core) syncToken(ctx context.Context, pbs *prox.PBS, src, target PBSServer, stores, exists map[string]bool, fresh bool) (syncToken, error) {
+	key := syncTokenKey(src.ID, target.ID)
 	var tok syncToken
-	if !fresh {
-		_ = c.St.GetSetting(key, &tok)
+	_ = c.St.GetSetting(key, &tok)
+	if tok.TokenID != "" && len(tok.Stores) == 0 {
+		tok.Stores = grantedStores(ctx, pbs, tok.TokenID) // record of an older version
+	}
+	if fresh {
+		tok.TokenID, tok.Secret = "", ""
 	}
 	if tok.TokenID == "" {
 		if err := pbs.EnsureUser(ctx, syncUser, "PK95 ProxBackup: Kopien zu anderen Backup-Servern"); err != nil {
@@ -158,17 +161,113 @@ func (c *Core) syncToken(ctx context.Context, pbs *prox.PBS, src, target PBSServ
 		if err != nil {
 			return tok, err
 		}
-		tok = syncToken{TokenID: id, Secret: secret}
-		if err := c.St.SetSetting(key, tok); err != nil {
-			return tok, err
+		tok.TokenID, tok.Secret = id, secret
+	}
+	if fresh {
+		var still []string
+		for _, s := range tok.Stores {
+			if exists[s] {
+				stores[s] = true // a new token needs the earlier grants again
+				still = append(still, s)
+			}
 		}
+		tok.Stores = still
 	}
 	for s := range stores {
-		if err := pbs.SetACL(ctx, "/datastore/"+s, "DatastoreReader", tok.TokenID); err != nil {
-			return tok, err
+		// The user needs the right as well: a token never has more than its user.
+		for _, id := range []string{tok.TokenID, syncUser} {
+			if err := pbs.SetACL(ctx, "/datastore/"+s, "DatastoreReader", id); err != nil {
+				return tok, err
+			}
+		}
+		if !slices.Contains(tok.Stores, s) {
+			tok.Stores = append(tok.Stores, s)
 		}
 	}
+	slices.Sort(tok.Stores)
+	if err := c.St.SetSetting(key, tok); err != nil {
+		return tok, err
+	}
 	return tok, nil
+}
+
+func syncTokenKey(srcID, targetID string) string { return "synctoken:" + srcID + ">" + targetID }
+
+// grantedStores lists the datastores a token has a right on.
+func grantedStores(ctx context.Context, pbs *prox.PBS, token string) []string {
+	acls, err := pbs.ACLs(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, a := range acls {
+		if s, ok := strings.CutPrefix(a.Path, "/datastore/"); ok && a.UGID == token && !strings.Contains(s, "/") && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// RetireSyncGrants takes back the read rights on source servers that copies to target no
+// longer need, after a copy job was removed: only datastores a remaining job of the target
+// still copies keep their grant. With no job left the token is deleted. The target's job list
+// can only keep rights the appliance granted, never add any.
+func (c *Core) RetireSyncGrants(ctx context.Context, target *prox.PBS, targetSrv PBSServer) error {
+	servers, err := c.Servers()
+	if err != nil {
+		return err
+	}
+	jobs, err := target.Jobs(ctx, "sync")
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for _, src := range servers {
+		if src.ID == targetSrv.ID {
+			continue
+		}
+		key := syncTokenKey(src.ID, targetSrv.ID)
+		var tok syncToken
+		if c.St.GetSetting(key, &tok) != nil || tok.TokenID == "" {
+			continue
+		}
+		pbs := c.PBSClient(src)
+		if len(tok.Stores) == 0 {
+			tok.Stores = grantedStores(ctx, pbs, tok.TokenID)
+		}
+		name := JobID("pk95", src.ID)
+		need := map[string]bool{}
+		for _, j := range jobs {
+			if j.Remote == name {
+				need[j.RemoteStore] = true
+			}
+		}
+		var keep []string
+		for _, s := range tok.Stores {
+			if need[s] {
+				keep = append(keep, s)
+				continue
+			}
+			if err := pbs.RemoveACL(ctx, "/datastore/"+s, "DatastoreReader", tok.TokenID); err != nil {
+				errs = append(errs, src.Name+": "+err.Error())
+				keep = append(keep, s) // try again next time
+			}
+		}
+		if len(keep) == 0 {
+			if err := removeToken(ctx, pbs, tok.TokenID); err != nil {
+				errs = append(errs, src.Name+": "+err.Error())
+				continue
+			}
+			_ = c.St.DeleteSetting(key)
+			continue
+		}
+		tok.Stores = keep
+		_ = c.St.SetSetting(key, tok)
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
 }
 
 // RemoteCheck is the result of letting the target connect to the source.

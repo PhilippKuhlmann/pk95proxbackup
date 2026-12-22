@@ -442,7 +442,7 @@ func (c *Core) runRestoreTest(ctx context.Context, plan RestoreTestPlan, run *Re
 		fail(errors.New("in " + plan.Store + " gibt es keine passende Sicherung"))
 		return
 	}
-	c.sweepRestoreTests(ctx, pve)
+	c.sweepRestoreTests(ctx, pve, cl)
 	c.dropUnwantedKept(ctx, plan, todo)
 	bridges, _ := pve.Bridges(ctx, plan.Node)
 	storages := map[string]storageResult{}
@@ -1141,14 +1141,30 @@ func (c *Core) stopAndDestroy(ctx context.Context, pve *prox.PVE, node, typ stri
 	return err
 }
 
-// sweepRestoreTests removes test guests left over by a crash or power loss.
-func (c *Core) sweepRestoreTests(ctx context.Context, pve *prox.PVE) {
+// sweepRestoreTests removes test guests left over by a crash or power loss. Tag and name
+// can be set by anyone who may edit a guest in Proxmox VE: only a guest whose VMID a run of
+// this cluster recorded as its test guest is deleted.
+func (c *Core) sweepRestoreTests(ctx context.Context, pve *prox.PVE, cl PVECluster) {
+	ours := map[int]bool{}
+	for _, run := range c.RestoreTestRuns() {
+		if run.Cluster != "" && run.Cluster != cl.Name {
+			continue
+		}
+		for _, r := range run.Results {
+			if r.TestID > 0 {
+				ours[r.TestID] = true
+			}
+		}
+	}
+	if len(ours) == 0 {
+		return
+	}
 	guests, err := pve.Guests(ctx)
 	if err != nil {
 		return
 	}
 	for _, g := range guests {
-		if hasTag(g.Tags, rtTag) && strings.HasPrefix(g.Name, rtPrefix) {
+		if ours[g.VMID] && hasTag(g.Tags, rtTag) && strings.HasPrefix(g.Name, rtPrefix) {
 			if err := c.destroyTestGuest(ctx, pve, g.Node, g.Type, g.VMID, false); err != nil {
 				log.Printf("restore test sweep %d: %v", g.VMID, err)
 			} else {

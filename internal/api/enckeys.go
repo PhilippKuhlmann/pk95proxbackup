@@ -229,7 +229,7 @@ func (s *Server) deleteEncKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
-	if !checkPassword(w, u, req.Password) {
+	if !s.checkPassword(w, r, u, req.Password, "password") {
 		return
 	}
 	k, found := s.C.EncKey(r.PathValue("key"))

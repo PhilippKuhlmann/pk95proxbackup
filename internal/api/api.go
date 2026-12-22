@@ -69,10 +69,11 @@ func New(c *core.Core, web fs.FS, secure bool) *Server {
 
 type ctxKey struct{}
 
-// noteProxy remembers a reverse proxy in front of the appliance (signed-in requests only, so
-// a visitor cannot plant an address in the settings).
-func (s *Server) noteProxy(r *http.Request) {
-	if s.Demo { // one visitor must not change what the next one sees
+// noteProxy remembers a reverse proxy in front of the appliance. Only administrators' requests
+// count: the noted address can become the link base in invitation mails and notifications,
+// so a visitor or a lower role must not be able to choose it.
+func (s *Server) noteProxy(r *http.Request, role string) {
+	if s.Demo || role != "admin" { // one visitor must not change what the next one sees
 		return
 	}
 	if r.Header.Get("X-Forwarded-For") == "" {
@@ -538,7 +539,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch.")
 		return
 	}
-	if loadTOTP(s.C.St, u.ID).Enabled {
+	st, err := readTOTP(s.C.St, u.ID)
+	if err != nil { // unreadable second factor: refuse, never sign in with the password alone
+		fail(w, err)
+		return
+	}
+	if st.Enabled {
 		writeJSON(w, http.StatusOK, map[string]any{"totp": true, "ticket": s.newTicket(u.ID)})
 		return
 	}
@@ -636,8 +642,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
-	if bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(req.Current)) != nil {
-		fieldErrs(w, map[string]string{"current": "Aktuelles Passwort stimmt nicht."})
+	if !s.checkPassword(w, r, u, req.Current, "current") {
 		return
 	}
 	if m := validPassword(req.New); m != "" {
