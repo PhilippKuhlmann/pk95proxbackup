@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -76,14 +78,25 @@ type anomalyState struct {
 	List     []BackupAnomaly           `json:"list"`
 	LastScan map[string]int64          `json:"last_scan"`
 	Behind   map[string]bool           `json:"behind,omitempty"` // more to read than one scan took
-	Version  int                       `json:"version"`
+	// Checked keeps, per guest (histKey), the time of the newest backup someone marked as checked
+	// after the report itself was dropped from the list: the normal value still starts there.
+	Checked map[string]int64 `json:"checked,omitempty"`
+	Version int              `json:"version"`
 }
 
 // anomalyVersion: 1.25.0 marked tasks as read without understanding their logs (time stamps
 // in front of the lines); version 2 reads them again.
 const anomalyVersion = 2
 
-type anomalyRuntime struct{ busy atomic.Bool }
+// anomalyMergeHook runs in tests when a scan has read a Backup Server and is about to merge.
+var anomalyMergeHook func()
+
+type anomalyRuntime struct {
+	busy atomic.Bool
+	// mu guards every read-modify-write of the "anomalies" setting, so a scan cannot write back
+	// a state from before an ack that happened while it read the Backup Server.
+	mu sync.Mutex
+}
 
 func (c *Core) anomalyState() anomalyState {
 	var st anomalyState
@@ -102,6 +115,9 @@ func (c *Core) anomalyState() anomalyState {
 	}
 	if st.Behind == nil {
 		st.Behind = map[string]bool{}
+	}
+	if st.Checked == nil {
+		st.Checked = map[string]int64{}
 	}
 	return st
 }
@@ -182,30 +198,43 @@ func (c *Core) scanServerAnomalies(ctx context.Context, srv PBSServer, now time.
 	if len(todo) > 0 {
 		names = c.guestNames(ctx)
 	}
-	snaps := map[string][]prox.Snapshot{} // store|ns → snapshots
-	snapsOf := func(store, ns string) []prox.Snapshot {
+	type listing struct {
+		snaps []prox.Snapshot
+		err   error
+	}
+	snaps := map[string]listing{} // store|ns → snapshots
+	snapsOf := func(store, ns string) ([]prox.Snapshot, error) {
 		k := store + "|" + ns
-		if s, ok := snaps[k]; ok {
-			return s
+		if l, ok := snaps[k]; ok {
+			return l.snaps, l.err
 		}
-		s, _ := pbs.Snapshots(ctx, store, ns)
-		snaps[k] = s
-		return s
+		s, err := pbs.Snapshots(ctx, store, ns)
+		snaps[k] = listing{s, err}
+		return s, err
 	}
 	rules := c.AnomalyRules()
 	var found []BackupAnomaly
+	seen := map[string]int64{}           // tasks read in this scan
+	added := map[string][]backupSample{} // backups learned in this scan, by histKey
 	for _, t := range todo {
 		bs, ok, err := pbs.BackupStatsOf(ctx, t.UPID)
 		if err != nil {
-			continue // read again next time
+			behind = true // read again next time, from the whole window
+			continue
 		}
-		st.Seen[t.UPID] = now.Unix()
 		if !ok || bs.Type != "vm" && bs.Type != "ct" { // host backups (configuration) are no guests
+			seen[t.UPID] = now.Unix()
 			continue
 		}
 		store, _, _ := strings.Cut(t.WorkerID, ":")
+		list, err := snapsOf(store, bs.NS)
+		if err != nil {
+			behind = true // without the size a shrink goes unnoticed: read again next time
+			continue
+		}
+		seen[t.UPID] = now.Unix()
 		var size int64
-		for _, s := range snapsOf(store, bs.NS) {
+		for _, s := range list {
 			if s.Type == bs.Type && s.ID == bs.ID && s.Time == bs.Time {
 				size = s.Size
 			}
@@ -215,36 +244,77 @@ func (c *Core) scanServerAnomalies(ctx context.Context, srv PBSServer, now time.
 		hist := st.Hist[key]
 		sample := backupSample{T: bs.Time, Up: bs.Upload, Size: size}
 		if now.Unix()-t.EndTime <= int64(anomalyFresh/time.Second) {
-			if kind, normUp, normSize := judgeBackup(hist, sample, normalSince(st.List, guest, bs.Time), rules.For(bs.Type, bs.ID)); kind != "" {
-				a := BackupAnomaly{ID: strconv.FormatInt(bs.Time, 36) + "-" + bs.Type + bs.ID + "-" + srv.ID + "-" + store, ServerID: srv.ID, ServerName: srv.Name,
+			if kind, normUp, normSize := judgeBackup(hist, sample, normalSince(st, guest, bs.Time), rules.For(bs.Type, bs.ID)); kind != "" {
+				id := strconv.FormatInt(bs.Time, 36) + "-" + bs.Type + bs.ID + "-" + srv.ID + "-" + store
+				if bs.NS != "" { // the same guest and time in two namespaces are two backups
+					id += "-" + strings.ReplaceAll(bs.NS, "/", ".")
+				}
+				a := BackupAnomaly{ID: id, ServerID: srv.ID, ServerName: srv.Name,
 					Store: store, NS: bs.NS, Type: bs.Type, GuestID: bs.ID, Name: names[bs.Type+"/"+bs.ID], Time: bs.Time, Kind: kind,
 					Upload: bs.Upload, NormalUp: normUp, Size: size, NormalSize: normSize, Found: now.Unix()}
-				a.Kept, a.KeptOwn = c.keepLastNormal(ctx, pbs, a, snapsOf(store, bs.NS), slices.Concat(st.List, found))
+				a.Kept, a.KeptOwn = c.keepLastNormal(ctx, pbs, a, list, slices.Concat(st.List, found))
 				found = append(found, a)
 			}
 		}
-		hist = append(hist, sample)
-		sort.Slice(hist, func(i, j int) bool { return hist[i].T < hist[j].T })
-		if len(hist) > anomalyKeep {
-			hist = hist[len(hist)-anomalyKeep:]
-		}
-		st.Hist[key] = hist
+		st.Hist[key] = addSamples(hist, sample)
+		added[key] = append(added[key], sample)
+	}
+
+	// Merge into the state as it is now: someone may have marked a report as checked meanwhile.
+	if anomalyMergeHook != nil {
+		anomalyMergeHook()
+	}
+	c.anomaly.mu.Lock()
+	defer c.anomaly.mu.Unlock()
+	cur := c.anomalyState()
+	maps.Copy(cur.Seen, seen)
+	for key, samples := range added {
+		cur.Hist[key] = addSamples(cur.Hist[key], samples...)
 	}
 	// Forget read tasks after twice the backfill window; drop old answered anomalies.
-	for k, v := range st.Seen {
+	for k, v := range cur.Seen {
 		if now.Unix()-v > int64(2*anomalyBackfill/time.Second) {
-			delete(st.Seen, k)
+			delete(cur.Seen, k)
 		}
 	}
-	st.List = slices.DeleteFunc(st.List, func(a BackupAnomaly) bool { return a.AckAt > 0 && now.Unix()-a.AckAt > 30*24*3600 })
-	st.List = append(st.List, found...)
-	c.settleAnomalies(ctx, &st, "", now)
-	st.LastScan[srv.ID] = now.Unix()
-	st.Behind[srv.ID] = behind
-	_ = c.St.SetSetting("anomalies", st)
+	cur.List = slices.DeleteFunc(cur.List, func(a BackupAnomaly) bool {
+		if a.AckAt == 0 || now.Unix()-a.AckAt <= 30*24*3600 {
+			return false
+		}
+		if k := histKey(a); !a.AckAuto && a.Time > cur.Checked[k] {
+			cur.Checked[k] = a.Time // the normal value keeps starting there
+		}
+		return true
+	})
+	var report []BackupAnomaly
 	for _, a := range found {
+		if !slices.ContainsFunc(cur.List, func(b BackupAnomaly) bool { return b.ID == a.ID }) {
+			cur.List = append(cur.List, a)
+			report = append(report, a)
+		}
+	}
+	c.settleAnomalies(ctx, &cur, "", now)
+	cur.LastScan[srv.ID] = now.Unix()
+	cur.Behind[srv.ID] = behind
+	_ = c.St.SetSetting("anomalies", cur)
+	for _, a := range report {
 		c.reportAnomaly(a)
 	}
+}
+
+// addSamples adds backups to the history of a guest, once each, oldest first, at most anomalyKeep.
+func addSamples(hist []backupSample, add ...backupSample) []backupSample {
+	hist = slices.Clone(hist)
+	for _, s := range add {
+		if !slices.ContainsFunc(hist, func(h backupSample) bool { return h.T == s.T }) {
+			hist = append(hist, s)
+		}
+	}
+	sort.Slice(hist, func(i, j int) bool { return hist[i].T < hist[j].T })
+	if len(hist) > anomalyKeep {
+		hist = hist[len(hist)-anomalyKeep:]
+	}
+	return hist
 }
 
 // judgeBackup compares a backup with the earlier ones of the same guest. since > 0 is the time of
@@ -311,9 +381,12 @@ func histKey(a BackupAnomaly) string {
 
 // normalSince is the time of the newest backup of the guest before t that someone marked as
 // checked (0 if there is none): from there on its amount of data counts as normal.
-func normalSince(list []BackupAnomaly, guest BackupAnomaly, t int64) int64 {
+func normalSince(st anomalyState, guest BackupAnomaly, t int64) int64 {
 	var since int64
-	for _, b := range list {
+	if c := st.Checked[histKey(guest)]; c < t {
+		since = c
+	}
+	for _, b := range st.List {
 		if b.AckAt > 0 && !b.AckAuto && b.Time < t && b.Time > since && sameGroup(guest, b) {
 			since = b.Time
 		}
@@ -328,7 +401,7 @@ func (c *Core) settleAnomalies(ctx context.Context, st *anomalyState, by string,
 	rules := c.AnomalyRules()
 	for i := range st.List {
 		a := &st.List[i]
-		since := normalSince(st.List, *a, a.Time)
+		since := normalSince(*st, *a, a.Time)
 		if a.AckAt != 0 || since == 0 {
 			continue
 		}
@@ -436,6 +509,8 @@ func (c *Core) reportAnomaly(a BackupAnomaly) {
 // AckAnomaly marks an anomaly as checked and lifts the protection the appliance set for it.
 // The result is how many later reports of the guest it closed along with it.
 func (c *Core) AckAnomaly(ctx context.Context, id, by string) (int, error) {
+	c.anomaly.mu.Lock()
+	defer c.anomaly.mu.Unlock()
 	st := c.anomalyState()
 	i := slices.IndexFunc(st.List, func(a BackupAnomaly) bool { return a.ID == id })
 	if i < 0 {

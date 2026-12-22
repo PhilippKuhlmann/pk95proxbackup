@@ -240,6 +240,17 @@ func (p *PVE) AddGuest(id int, name, node, typ, status string) {
 	p.guests = append(p.guests, prox.Guest{VMID: id, Name: name, Node: node, Type: typ, Status: status, MaxDisk: 64 * gib, MaxMem: 4 * gib})
 }
 
+// SetPool puts a guest into a resource pool.
+func (p *PVE) SetPool(id int, pool string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.guests {
+		if p.guests[i].VMID == id {
+			p.guests[i].Pool = pool
+		}
+	}
+}
+
 // AddTemplate adds a template (a VM or container that is never started or backed up).
 func (p *PVE) AddTemplate(id int, name, node, typ string) {
 	p.mu.Lock()
@@ -421,7 +432,7 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ex, in := idSet(j.Exclude), idSet(j.VMID)
 			for _, g := range p.guests {
 				id := strconv.Itoa(g.VMID)
-				if j.All != 0 && !ex[id] || in[id] {
+				if j.All != 0 && !ex[id] || in[id] || j.Pool != "" && g.Pool == j.Pool {
 					covered[g.VMID] = true
 				}
 			}

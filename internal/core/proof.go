@@ -43,6 +43,7 @@ type ProofGuest struct {
 	Kind     string      `json:"kind"` // VM, CT
 	ID       string      `json:"id"`
 	Name     string      `json:"name"`
+	Cluster  string      `json:"cluster,omitempty"` // Proxmox VE (only when there are several)
 	OK       int         `json:"ok"`
 	Failed   int         `json:"failed"`
 	LastOK   int64       `json:"last_ok"`
@@ -91,16 +92,18 @@ func (c *Core) BuildProof(ctx context.Context, req ProofRequest) (ProofReport, e
 	}
 	pick := func(key string) bool { return len(want) == 0 || want[key] }
 
+	// Guests are keyed by their Proxmox VE (by name, as the runs record it) and type/ID: VM 100
+	// of two clusters are two guests, neither counts the runs or backups of the other.
 	type acc struct {
 		g   *ProofGuest
 		oks []int64
 	}
 	guests := map[string]*acc{}
-	get := func(key, kind, id string) *acc {
-		a := guests[key]
+	get := func(cluster, key, kind, id string) *acc {
+		a := guests[cluster+"|"+key]
 		if a == nil {
-			a = &acc{g: &ProofGuest{Kind: kind, ID: id, Copies: []ProofCopy{}}}
-			guests[key] = a
+			a = &acc{g: &ProofGuest{Kind: kind, ID: id, Cluster: cluster, Copies: []ProofCopy{}}}
+			guests[cluster+"|"+key] = a
 		}
 		return a
 	}
@@ -126,7 +129,7 @@ func (c *Core) BuildProof(ctx context.Context, req ProofRequest) (ProofReport, e
 				}
 				counted = true
 			}
-			a := get(key, r.Kind, r.ID)
+			a := get(e.Source, key, r.Kind, r.ID)
 			if r.Name != "" {
 				a.g.Name = r.Name
 			}
@@ -153,10 +156,10 @@ func (c *Core) BuildProof(ctx context.Context, req ProofRequest) (ProofReport, e
 			kind, typ = "CT", "ct"
 		}
 		key := typ + "/" + strconv.Itoa(gc.VMID)
-		if !pick(key) || len(gc.Backups)+len(gc.Seen) == 0 && guests[key] == nil {
+		if !pick(key) || len(gc.Backups)+len(gc.Seen) == 0 && guests[gc.ClusterName+"|"+key] == nil {
 			continue
 		}
-		a := get(key, kind, strconv.Itoa(gc.VMID))
+		a := get(gc.ClusterName, key, kind, strconv.Itoa(gc.VMID))
 		a.g.Name = cmp.Or(gc.Name, a.g.Name)
 		for _, b := range gc.Backups {
 			a.g.Copies = append(a.g.Copies, proofCopy(b, false))
@@ -175,7 +178,7 @@ func (c *Core) BuildProof(ctx context.Context, req ProofRequest) (ProofReport, e
 		if gc.Type == "lxc" {
 			t = "ct"
 		}
-		known[t+"/"+strconv.Itoa(gc.VMID)] = true
+		known[gc.ClusterName+"|"+t+"/"+strconv.Itoa(gc.VMID)] = true
 	}
 	// The last restore test of each guest in the period.
 	for _, run := range c.RestoreTestRuns() {
@@ -184,8 +187,7 @@ func (c *Core) BuildProof(ctx context.Context, req ProofRequest) (ProofReport, e
 		}
 		counted := false
 		for _, x := range run.Results {
-			key := x.Type + "/" + x.VMID
-			a := guests[key]
+			a := guests[run.Cluster+"|"+x.Type+"/"+x.VMID]
 			if a == nil || x.Status == "skipped" || x.Status == "pending" {
 				continue
 			}
@@ -200,9 +202,16 @@ func (c *Core) BuildProof(ctx context.Context, req ProofRequest) (ProofReport, e
 		}
 	}
 	end := req.To
+	clusters := map[string]bool{}
+	for _, a := range guests {
+		clusters[a.g.Cluster] = true
+	}
 	for key, a := range guests {
 		g := a.g
 		g.Gone = len(known) > 0 && !known[key]
+		if len(clusters) < 2 {
+			g.Cluster = ""
+		}
 		g.Days, g.MaxGap = coverageDays(a.oks, req.From, end)
 		switch {
 		case g.OK == 0:
@@ -222,7 +231,10 @@ func (c *Core) BuildProof(ctx context.Context, req ProofRequest) (ProofReport, e
 		}
 		x, _ := strconv.Atoi(a.ID)
 		y, _ := strconv.Atoi(b.ID)
-		return x < y
+		if x != y {
+			return x < y
+		}
+		return a.Cluster < b.Cluster
 	})
 	rep.Status, rep.Headline = rep.verdict()
 	return rep, nil

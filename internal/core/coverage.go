@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +22,23 @@ type GroupSeen struct {
 	Last  int64  `json:"last"`
 	Count int    `json:"count"`
 	NS    string `json:"ns,omitempty"` // namespace of the newest backup
+	// ByNS splits the group by namespace (clusters write into namespaces of their own).
+	ByNS map[string]NSSeen `json:"by_ns,omitempty"`
+}
+
+// NSSeen is the part of a backup group in one namespace.
+type NSSeen struct {
+	Last  int64 `json:"last"`
+	Count int   `json:"count"`
+}
+
+// namespaces returns the group per namespace (content read by versions before ByNS: all in
+// the namespace of the newest backup).
+func (g GroupSeen) namespaces() map[string]NSSeen {
+	if len(g.ByNS) > 0 {
+		return g.ByNS
+	}
+	return map[string]NSSeen{g.NS: {Last: g.Last, Count: g.Count}}
 }
 
 // StoreContent is what a datastore held when it was last read.
@@ -40,7 +58,13 @@ func (c *Core) SaveContent(srvID, store string, groups []prox.Group) {
 		if x.Count == 0 || g.LastBackup > x.Last {
 			ns = g.NS
 		}
-		sc.Groups[k] = GroupSeen{Last: max(x.Last, g.LastBackup), Count: x.Count + g.Count, NS: ns}
+		by := x.ByNS
+		if by == nil {
+			by = map[string]NSSeen{}
+		}
+		n := by[g.NS]
+		by[g.NS] = NSSeen{Last: max(n.Last, g.LastBackup), Count: n.Count + g.Count}
+		sc.Groups[k] = GroupSeen{Last: max(x.Last, g.LastBackup), Count: x.Count + g.Count, NS: ns, ByNS: by}
 	}
 	_ = c.St.SetSetting("content:"+usageKey(srvID, store), sc)
 }
@@ -142,7 +166,7 @@ type guestSeen struct {
 const firstRunGrace = 6 * time.Hour
 
 // firstBackupDue is when the first backup of a guest seen now is due: the earliest next run of an
-// enabled job that names it (all guests or its ID); when no job does (a pool, say), the earliest of
+// enabled job that names it (all guests, its ID or its pool); when no job does, the earliest of
 // all enabled jobs; without any schedule two days.
 func firstBackupDue(jobs []prox.BackupJob, g prox.Guest, now time.Time) guestSeen {
 	id := strconv.Itoa(g.VMID)
@@ -162,7 +186,7 @@ func firstBackupDue(jobs []prox.BackupJob, g prox.Guest, now time.Time) guestSee
 		if earliest == 0 || j.NextRun < earliest {
 			earliest = j.NextRun
 		}
-		if (j.All != 0 && !listed(j.Exclude) && (j.Node == "" || j.Node == g.Node)) || listed(j.VMID) {
+		if (j.All != 0 && !listed(j.Exclude) && (j.Node == "" || j.Node == g.Node)) || listed(j.VMID) || j.Pool != "" && j.Pool == g.Pool {
 			if named == 0 || j.NextRun < named {
 				named = j.NextRun
 			}
@@ -260,7 +284,8 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var errs []string
-	refs := map[string][]BackupRef{} // "vm/100" → where
+	refs := map[string][]BackupRef{} // "vm/100" → where, one per namespace
+	owners := newBackupOwners()
 	fixedServers := map[string]bool{}
 	for _, srv := range servers {
 		wg.Add(1)
@@ -302,14 +327,25 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 					// All namespaces: Proxmox VE storages often write into one per cluster.
 					groups, err := pbs.AllGroups(ctx, u.Store)
 					if err != nil {
-						continue
+						// not readable now: what it held when it was last read, and say so
+						mu.Lock()
+						errs = append(errs, srv.Name+" / "+u.Store+": "+err.Error())
+						mu.Unlock()
+						content = c.StoreContentCached(srv.ID, u.Store)
+						if content.At == 0 {
+							continue
+						}
+						seen = content.At
+					} else {
+						c.SaveContent(srv.ID, u.Store, groups)
+						content = c.StoreContentCached(srv.ID, u.Store)
 					}
-					c.SaveContent(srv.ID, u.Store, groups)
-					content = c.StoreContentCached(srv.ID, u.Store)
 				}
 				mu.Lock()
 				for g, x := range content.Groups {
-					refs[g] = append(refs[g], BackupRef{Server: srv.ID, ServerName: srv.Name, Store: u.Store, NS: x.NS, Last: x.Last, Count: x.Count, Kind: kind, Seen: seen, Label: label})
+					for ns, n := range x.namespaces() {
+						refs[g] = append(refs[g], BackupRef{Server: srv.ID, ServerName: srv.Name, Store: u.Store, NS: ns, Last: n.Last, Count: n.Count, Kind: kind, Seen: seen, Label: label})
+					}
 					if (kind == "fixed" || kind == "cloud") && (strings.HasPrefix(g, "vm/") || strings.HasPrefix(g, "ct/")) {
 						fixedServers[srv.ID+"|"+kind] = true
 					}
@@ -340,7 +376,12 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 				nb[g.VMID] = true
 			}
 			jobs, _ := pve.BackupJobs(ctx)
+			var written []string
+			if sts, err := pve.Storages(ctx); err == nil {
+				written = c.storageNamespaces(sts)
+			}
 			mu.Lock()
+			owners.add(cl.ID, written, list)
 			jobsOf[cl.ID] = jobs
 			nbKnown[cl.ID] = nbErr == nil
 			for _, g := range list {
@@ -387,7 +428,7 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 		}
 	}
 	for i := range out {
-		c.chainOf(&out[i], refs, rots, unreadSets, twoServers, plans, runs, now)
+		c.chainOf(&out[i], owners.refsOf(&out[i], refs), rots, unreadSets, twoServers, plans, runs, now)
 	}
 	c.rtoEstimates(out, plans, runs, now)
 	sort.Slice(out, func(i, j int) bool {
@@ -399,16 +440,13 @@ func (c *Core) Coverage(ctx context.Context) ([]GuestCoverage, []string) {
 	return out, errs
 }
 
-func (c *Core) chainOf(g *GuestCoverage, refs map[string][]BackupRef, rots []Rotation, unreadSets map[string]bool, twoServers bool,
+// chainOf builds the chain of a guest from the places that hold its backups (see refsOf).
+func (c *Core) chainOf(g *GuestCoverage, refs []BackupRef, rots []Rotation, unreadSets map[string]bool, twoServers bool,
 	plans []RestoreTestPlan, runs []RestoreTestRun, now time.Time) {
-	typ := "vm"
-	if g.Type == "lxc" {
-		typ = "ct"
-	}
 	vmid := strconv.Itoa(g.VMID)
 	g.Backups, g.Seen = []BackupRef{}, []BackupRef{}
 	var fixed, cloud, usb []BackupRef
-	for _, r := range refs[typ+"/"+vmid] {
+	for _, r := range refs {
 		if r.Seen == 0 {
 			g.Backups = append(g.Backups, r)
 		} else {
@@ -658,4 +696,93 @@ func (r Rotation) coversGuest(cluster, vmid string) bool {
 		}
 	}
 	return false
+}
+
+// backupOwners tells which cluster backups belong to. Proxmox VE writes the backups of a cluster
+// into the namespaces its PBS storages name; VM 100 of two clusters are two guests, and one must
+// not count the backups of the other.
+type backupOwners struct {
+	writers map[string][]string // server|store|ns → clusters whose storages write there
+	vmids   map[int][]string    // VMID → clusters with a guest of that ID
+}
+
+func newBackupOwners() *backupOwners {
+	return &backupOwners{writers: map[string][]string{}, vmids: map[int][]string{}}
+}
+
+// storageNamespaces are the places (server|store|ns) the PBS storages of a cluster write into.
+func (c *Core) storageNamespaces(sts []prox.Storage) []string {
+	var out []string
+	for _, st := range sts {
+		if st.Type != "pbs" || st.Datastore == "" {
+			continue
+		}
+		if srv, ok := c.MatchServer(st); ok {
+			out = append(out, usageKey(srv.ID, st.Datastore)+"|"+st.Namespace)
+		}
+	}
+	return out
+}
+
+// add records where a cluster writes and which guests it has.
+func (o *backupOwners) add(cluster string, written []string, guests []prox.Guest) {
+	for _, k := range written {
+		if !slices.Contains(o.writers[k], cluster) {
+			o.writers[k] = append(o.writers[k], cluster)
+		}
+	}
+	for _, g := range guests {
+		if !slices.Contains(o.vmids[g.VMID], cluster) {
+			o.vmids[g.VMID] = append(o.vmids[g.VMID], cluster)
+		}
+	}
+}
+
+// writersOf are the clusters whose storages write into a namespace of a datastore.
+func (o *backupOwners) writersOf(server, store, ns string) []string {
+	return o.writers[usageKey(server, store)+"|"+ns]
+}
+
+// belongs reports whether backups in a namespace count for guest vmid of a cluster: where
+// clusters write, for their guests only; elsewhere (copies, USB disks) only when no other cluster
+// has a guest with that ID.
+func (o *backupOwners) belongs(cluster string, vmid int, server, store, ns string) bool {
+	if w := o.writersOf(server, store, ns); len(w) > 0 {
+		return slices.Contains(w, cluster)
+	}
+	for _, cl := range o.vmids[vmid] {
+		if cl != cluster {
+			return false
+		}
+	}
+	return true
+}
+
+// refsOf picks the places that hold backups of the guest (refs: one per namespace) and merges
+// them per datastore: counts add up, the newest namespace is the one to restore from.
+func (o *backupOwners) refsOf(g *GuestCoverage, refs map[string][]BackupRef) []BackupRef {
+	typ := "vm"
+	if g.Type == "lxc" {
+		typ = "ct"
+	}
+	var out []BackupRef
+	at := map[string]int{}
+	for _, r := range refs[typ+"/"+strconv.Itoa(g.VMID)] {
+		if !o.belongs(g.Cluster, g.VMID, r.Server, r.Store, r.NS) {
+			continue
+		}
+		k := usageKey(r.Server, r.Store)
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(out)
+			out = append(out, r)
+			continue
+		}
+		x := &out[i]
+		x.Count += r.Count
+		if r.Last > x.Last || r.Last == x.Last && r.NS < x.NS {
+			x.Last, x.NS = r.Last, r.NS
+		}
+	}
+	return out
 }

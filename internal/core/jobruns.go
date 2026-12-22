@@ -3,7 +3,6 @@ package core
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -103,7 +102,8 @@ func (c *Core) recordJobRuns(ctx context.Context, ov *Overview, now time.Time) {
 }
 
 // recordBackupRuns reads the logs of finished backup tasks of Proxmox VE and assigns them to
-// their job: by --job-id, else by storage and guest selection.
+// their job: by --job-id, else by storage and guest selection. Tasks of one job on all nodes
+// within the backup window are one run; two jobs that start together are two runs.
 func (c *Core) recordBackupRuns(ctx context.Context, ov *Overview, s *jobRunsState) {
 	var done, running []TaskInfo
 	for _, t := range ov.Tasks {
@@ -117,12 +117,73 @@ func (c *Core) recordBackupRuns(ctx context.Context, ov *Overview, s *jobRunsSta
 		}
 	}
 	sort.Slice(done, func(i, j int) bool { return done[i].StartTime < done[j].StartTime })
-	type group struct{ tasks []TaskInfo }
-	var groups []*group
+	// Tasks near one that still runs wait: they may be part of its run.
+	near := func(t TaskInfo) bool {
+		for _, r := range running {
+			if r.Source == t.Source && r.StartTime >= t.StartTime-int64(backupWindow.Seconds()) && r.StartTime <= t.StartTime+int64(backupWindow.Seconds()) {
+				return true
+			}
+		}
+		return false
+	}
+	type readTask struct {
+		t      TaskInfo
+		lines  []prox.TaskLine
+		vj     prox.VzdumpJob
+		vok    bool
+		jobID  string
+		failed bool // log not readable: try again later
+	}
+	jobs := map[string][]prox.BackupJob{}
+	pves := map[string]*prox.PVE{}
+	var tasks []*readTask
 	for _, t := range done {
+		if near(t) {
+			continue
+		}
+		clusterID := strings.TrimPrefix(t.Source, "pve:")
+		pve, ok := pves[clusterID]
+		if !ok {
+			pve, _, _ = c.PVE(clusterID)
+			pves[clusterID] = pve
+			if pve != nil {
+				jobs[clusterID], _ = pve.BackupJobs(ctx)
+			}
+		}
+		if pve == nil {
+			continue
+		}
+		rt := &readTask{t: t}
+		lines, err := pve.TaskLog(ctx, t.UPID)
+		if err != nil {
+			rt.failed = true
+		} else {
+			rt.lines = lines
+			rt.vj, rt.vok = prox.ParseVzdumpJob(lines)
+			rt.jobID = c.startedJob(t.UPID) // "run now" from the appliance
+			if rt.vok && rt.jobID == "" {
+				rt.jobID = matchBackupJob(jobs[clusterID], rt.vj)
+			}
+		}
+		tasks = append(tasks, rt)
+	}
+	// One run: the same cluster and job within the window; a task whose job is not known goes
+	// with the run onto the same storage.
+	sameRun := func(a, b *readTask) bool {
+		if a.t.Source != b.t.Source {
+			return false
+		}
+		if a.jobID != "" && b.jobID != "" {
+			return a.jobID == b.jobID
+		}
+		return a.vj.Storage == b.vj.Storage
+	}
+	type group struct{ tasks []*readTask }
+	var groups []*group
+	for _, rt := range tasks {
 		var g *group
 		for _, x := range groups {
-			if x.tasks[0].Source == t.Source && time.Duration(t.StartTime-x.tasks[0].StartTime)*time.Second <= backupWindow {
+			if sameRun(x.tasks[0], rt) && time.Duration(rt.t.StartTime-x.tasks[0].t.StartTime)*time.Second <= backupWindow {
 				g = x
 			}
 		}
@@ -130,57 +191,34 @@ func (c *Core) recordBackupRuns(ctx context.Context, ov *Overview, s *jobRunsSta
 			g = &group{}
 			groups = append(groups, g)
 		}
-		g.tasks = append(g.tasks, t)
+		g.tasks = append(g.tasks, rt)
 	}
-	jobs := map[string][]prox.BackupJob{}
 	for _, g := range groups {
-		start := g.tasks[0].StartTime
-		busy := false
-		for _, r := range running {
-			if r.Source == g.tasks[0].Source && r.StartTime >= start-int64(backupWindow.Seconds()) && r.StartTime <= start+int64(backupWindow.Seconds()) {
-				busy = true
-			}
+		if slices.ContainsFunc(g.tasks, func(rt *readTask) bool { return rt.failed }) {
+			continue // try again later
 		}
-		if busy {
-			continue // the other nodes of the run are not done yet
-		}
-		clusterID := strings.TrimPrefix(g.tasks[0].Source, "pve:")
-		pve, _, err := c.PVE(clusterID)
-		if err != nil {
-			continue
-		}
-		if _, ok := jobs[clusterID]; !ok {
-			jobs[clusterID], _ = pve.BackupJobs(ctx)
-		}
-		run := JobRun{Start: start}
+		clusterID := strings.TrimPrefix(g.tasks[0].t.Source, "pve:")
+		run := JobRun{Start: g.tasks[0].t.StartTime}
 		direct := map[string]*directRun{} // storage → what went there
 		jobID := ""
-		failedTask, readAll := false, true
-		for _, t := range g.tasks {
+		for _, rt := range g.tasks {
+			jobID = cmp.Or(jobID, rt.jobID)
+		}
+		failedTask := false
+		for _, rt := range g.tasks {
+			t := rt.t
 			if t.EndTime > run.End {
 				run.End = t.EndTime
 			}
 			if !prox.TaskOK(t.Status) {
 				failedTask = true
 			}
-			lines, err := pve.TaskLog(ctx, t.UPID)
-			if err != nil {
-				readAll = false
-				break
-			}
-			vj, vok := prox.ParseVzdumpJob(lines)
-			if jobID == "" {
-				jobID = c.startedJob(t.UPID) // "run now" from the appliance
-			}
-			if vok && jobID == "" {
-				jobID = matchBackupJob(jobs[clusterID], vj)
-			}
-			parsed := prox.ParseVzdump(lines).Guests
-			if vok && vj.Storage != "" {
-				if direct[vj.Storage] == nil {
-					direct[vj.Storage] = &directRun{}
+			parsed := prox.ParseVzdump(rt.lines).Guests
+			if rt.vok && rt.vj.Storage != "" {
+				if direct[rt.vj.Storage] == nil {
+					direct[rt.vj.Storage] = &directRun{}
 				}
-				direct[vj.Storage].add(t, parsed, lines)
+				direct[rt.vj.Storage].add(t, parsed, rt.lines)
 			}
 			if cl, err := c.Cluster(clusterID); err == nil {
 				c.recordSpeeds(cl, t.EndTime, parsed)
@@ -195,11 +233,8 @@ func (c *Core) recordBackupRuns(ctx context.Context, ov *Overview, s *jobRunsSta
 				}
 			}
 		}
-		if !readAll {
-			continue // try again later
-		}
-		for _, t := range g.tasks {
-			s.Seen[t.UPID] = t.StartTime
+		for _, rt := range g.tasks {
+			s.Seen[rt.t.UPID] = rt.t.StartTime
 		}
 		c.noteDirectRuns(ctx, clusterID, direct)
 		for st := range direct {
@@ -403,7 +438,8 @@ func (c *Core) buildJobCards(ctx context.Context) []JobCard {
 				Schedule: j.Schedule, NextRun: j.NextRun, Retention: strings.ReplaceAll(string(j.PruneBackups), ",", ", "), Link: "/jobs"}
 			switch {
 			case j.All == 1 && j.Exclude != "":
-				card.What = fmt.Sprintf("Alle VMs und Container außer %d", len(strings.Split(j.Exclude, ",")))
+				ids := strings.FieldsFunc(j.Exclude, func(r rune) bool { return r == ',' || r == ' ' || r == ';' })
+				card.What = "Alle VMs und Container außer " + strings.Join(ids, ", ")
 			case j.All == 1:
 				card.What = "Alle VMs und Container"
 			default:

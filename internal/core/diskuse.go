@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"pk95proxbackup/internal/prox"
 )
@@ -269,9 +270,97 @@ func sameSize(a, b int64) bool {
 	return d <= 1<<30 || d*100 <= a
 }
 
-// backupVMs finds the VMs whose disks hold backups: this appliance (by its SMBIOS UUID) and
-// every backup server whose disks are virtual (by the drive names and sizes it sees).
+// backupVMsKeep is how long the appliance trusts which VMs hold backups: finding them reads the
+// configuration of every VM, the disk check runs every few minutes.
+const backupVMsKeep = 6 * time.Hour
+
+// backupVMRef is a VM found by findBackupVMs (stored, without its configuration).
+type backupVMRef struct {
+	Server  string `json:"server"`
+	Label   string `json:"label"`
+	Cluster string `json:"cluster"`
+	Node    string `json:"node"`
+	VMID    int    `json:"vmid"`
+	Name    string `json:"name"`
+}
+
+type backupVMCache struct {
+	At    int64         `json:"at"`
+	Sig   string        `json:"sig"` // connected servers and clusters: a change looks again
+	VMs   []backupVMRef `json:"vms"`
+	Trace []string      `json:"trace"`
+}
+
+// backupVMSig names the connected Backup Servers and clusters.
+func (c *Core) backupVMSig() string {
+	var ids []string
+	servers, _ := c.Servers()
+	for _, s := range servers {
+		ids = append(ids, "s:"+s.ID)
+	}
+	clusters, _ := c.Clusters()
+	for _, cl := range clusters {
+		ids = append(ids, "c:"+cl.ID)
+	}
+	sort.Strings(ids)
+	return strings.Join(ids, ",")
+}
+
+// backupVMs returns the VMs whose disks hold backups. What findBackupVMs found is kept for some
+// hours; in between only the configuration of those VMs is read again, and a VM that is gone or
+// moved makes it look again at once.
 func (c *Core) backupVMs(ctx context.Context, trace *[]string) []backupVM {
+	var cache backupVMCache
+	_ = c.St.GetSetting("backupvms", &cache)
+	sig := c.backupVMSig()
+	if cache.Sig == sig && time.Since(time.Unix(cache.At, 0)) < backupVMsKeep {
+		if out, ok := c.cachedBackupVMs(ctx, cache.VMs); ok {
+			*trace = append(*trace, cache.Trace...)
+			return out
+		}
+	}
+	var lines []string
+	out := c.findBackupVMs(ctx, &lines)
+	*trace = append(*trace, lines...)
+	cache = backupVMCache{At: time.Now().Unix(), Sig: sig, VMs: []backupVMRef{}, Trace: lines}
+	for _, v := range out {
+		cache.VMs = append(cache.VMs, backupVMRef{Server: v.server, Label: v.label, Cluster: v.cluster.ID, Node: v.node, VMID: v.vmid, Name: v.name})
+	}
+	_ = c.St.SetSetting("backupvms", cache)
+	return out
+}
+
+// cachedBackupVMs reads the configuration of the VMs found before; false when one is gone (or
+// is no longer this appliance).
+func (c *Core) cachedBackupVMs(ctx context.Context, refs []backupVMRef) ([]backupVM, bool) {
+	uuid := ""
+	if c.SelfUUID != nil {
+		uuid = c.SelfUUID()
+	}
+	out := []backupVM{}
+	for _, r := range refs {
+		cl, err := c.Cluster(r.Cluster)
+		if err != nil {
+			return nil, false
+		}
+		cfg, err := c.PVEClient(cl).GuestConfig(ctx, r.Node, "qemu", r.VMID)
+		if err != nil {
+			return nil, false
+		}
+		if r.Label == "der Appliance-VM" {
+			sm, _ := cfg["smbios1"].(string)
+			if m := smbiosUUIDRe.FindStringSubmatch(sm); m == nil || !strings.EqualFold(m[1], uuid) {
+				return nil, false
+			}
+		}
+		out = append(out, backupVM{server: r.Server, label: r.Label, cluster: cl, node: r.Node, vmid: r.VMID, name: r.Name, cfg: cfg})
+	}
+	return out, true
+}
+
+// findBackupVMs finds the VMs whose disks hold backups: this appliance (by its SMBIOS UUID) and
+// every backup server whose disks are virtual (by the drive names and sizes it sees).
+func (c *Core) findBackupVMs(ctx context.Context, trace *[]string) []backupVM {
 	var out []backupVM
 	self, selfErr := c.FindSelfVM(ctx)
 	if self != nil {
@@ -472,7 +561,7 @@ func (c *Core) backupDiskUses(ctx context.Context) (map[string]string, bool, []s
 						lay.dirsRead = true
 					}
 					for _, d := range lay.dirs {
-						if d.Path != "" && strings.HasPrefix(st.Path, d.Path) {
+						if d.Path != "" && underDir(st.Path, d.Path) {
 							names = append(names, d.Device)
 						}
 					}
@@ -518,4 +607,10 @@ func (c *Core) backupDiskUses(ctx context.Context) (map[string]string, bool, []s
 		res[k] = strings.Join(parts, "; ")
 	}
 	return res, true, trace
+}
+
+// underDir reports whether path lies in dir (/mnt/pve/data2 is not in /mnt/pve/data).
+func underDir(p, dir string) bool {
+	p, dir = path.Clean(p), path.Clean(dir)
+	return p == dir || dir == "/" || strings.HasPrefix(p, dir+"/")
 }
