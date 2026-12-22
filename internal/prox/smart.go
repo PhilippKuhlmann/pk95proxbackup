@@ -130,8 +130,13 @@ func (p *PBS) Smart(ctx context.Context, disk string) (SmartReport, error) {
 	}
 	for _, a := range out.Attributes {
 		id, _ := strconv.Atoi(strings.TrimSpace(string(a.ID)))
-		// PBS puts the raw value into "value".
-		r.apply(id, a.Name, string(a.Value))
+		// PBS sends the raw value in "raw"; "value" is its deprecated duplicate, which older
+		// versions sent alone.
+		raw := string(a.Raw)
+		if strings.TrimSpace(raw) == "" {
+			raw = string(a.Value)
+		}
+		r.apply(id, a.Name, raw)
 	}
 	return r, nil
 }

@@ -206,7 +206,8 @@ func renderHTML(m Message, preview bool) string {
 	data := map[string]any{
 		"M": m, "D": m.Details, "T": tones[m.Details.StatusOf(m.Severity)],
 		"OK": ok, "Warn": warn, "Fail": fail, "HasCounts": ok+warn+fail > 1,
-		"Link": template.URL(link), "When": t.Format("02.01.2006 um 15:04 Uhr"), "Preheader": pre,
+		// a plain string: html/template itself refuses a link that is not http(s)
+		"Link": link, "When": t.Format("02.01.2006 um 15:04 Uhr"), "Preheader": pre,
 	}
 	// image sources: cid: references to the inline attachments, data: URLs for a browser preview
 	imgs := map[string]template.URL{}

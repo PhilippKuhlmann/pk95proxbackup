@@ -13,6 +13,7 @@ import (
 	_ "image/jpeg" // decode JPEG logos
 	_ "image/png"  // decode PNG logos
 	"strings"
+	"unicode/utf16"
 )
 
 // Page size A4 in points.
@@ -207,7 +208,7 @@ func (d *Doc) Bytes() []byte {
 	}
 	obj(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(d.pages)), nil)
 	cat := obj(fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", pagesID), nil)
-	info := obj(fmt.Sprintf("<< /Title (%s) /Producer (PK95 ProxBackup) >>", escape(encode(d.Title))), nil)
+	info := obj(fmt.Sprintf("<< /Title %s /Producer (PK95 ProxBackup) >>", textString(d.Title)), nil)
 	xref := out.Len()
 	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(offsets)+1)
 	for _, o := range offsets {
@@ -218,6 +219,18 @@ func (d *Doc) Bytes() []byte {
 }
 
 // ---- text ----
+
+// textString renders s as a PDF text string for the document information (outside the page
+// fonts' WinAnsiEncoding): UTF-16BE with a byte order mark, written in hex.
+func textString(s string) string {
+	var b strings.Builder
+	b.WriteString("<FEFF")
+	for _, u := range utf16.Encode([]rune(s)) {
+		fmt.Fprintf(&b, "%04X", u)
+	}
+	b.WriteString(">")
+	return b.String()
+}
 
 // winAnsi maps the characters outside Latin-1 that WinAnsiEncoding has.
 var winAnsi = map[rune]byte{'€': 0x80, '‚': 0x82, '„': 0x84, '…': 0x85, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97, '™': 0x99}

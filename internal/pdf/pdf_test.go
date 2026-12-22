@@ -70,3 +70,10 @@ func TestWrap(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+// The document title is a UTF-16BE text string, so umlauts and quotes survive in viewers.
+func TestTitleEncoding(t *testing.T) {
+	if got := textString("Ä „x“"); got != "<FEFF00C40020201E0078201C>" {
+		t.Fatalf("got %s", got)
+	}
+}

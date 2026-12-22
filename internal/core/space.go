@@ -320,7 +320,7 @@ func (c *Core) measureSpace(ctx context.Context, serverID, store string) (StoreS
 	case *hostexec.SSH:
 		r.Timeout = spaceTimeout
 	}
-	text, err := run.Run(ctx, "perl", "-e", spaceScript, cfg.Path)
+	text, err := run.Run(ctx, "perl", "-e", spaceScript, "--", cfg.Path) // a path is never a switch
 	if err != nil {
 		return out, fmt.Errorf("Messung auf %s: %w", srv.Name, err)
 	}

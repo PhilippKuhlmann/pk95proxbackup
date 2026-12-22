@@ -430,7 +430,15 @@ func (p *PBS) Jobs(ctx context.Context, kind string) ([]Job, error) {
 	var out []Job
 	params := Params{}
 	if kind == "sync" {
+		// Push jobs (PBS 3.3+) are only listed with sync-direction=all; older servers
+		// refuse the unknown parameter, so ask again without it.
 		params["sync-direction"] = "all"
+		err := p.Do(ctx, http.MethodGet, "/admin/sync", params, &out)
+		if !IsStatus(err, http.StatusBadRequest) {
+			return out, err
+		}
+		out = nil
+		params = Params{}
 	}
 	err := p.Do(ctx, http.MethodGet, "/admin/"+kind, params, &out)
 	return out, err
@@ -473,17 +481,41 @@ func (p *PBS) Remotes(ctx context.Context) ([]Remote, error) {
 	return out, err
 }
 
-// PutRemote creates or updates a remote.
+// PutRemote creates or updates a remote. An existing remote is changed in place (PUT), with
+// an empty port or comment removed so that the defaults apply again; only a remote that
+// does not exist yet is created (POST), so a failed update is reported, not retried as a
+// creation.
 func (p *PBS) PutRemote(ctx context.Context, r Remote, password string) error {
-	params := Params{"host": r.Host, "auth-id": r.AuthID, "password": password, "fingerprint": r.Fingerprint, "comment": EmptyNil(r.Comment)}
+	remotes, err := p.Remotes(ctx)
+	if err != nil {
+		return err
+	}
+	exists := false
+	for _, x := range remotes {
+		if x.Name == r.Name {
+			exists = true
+			break
+		}
+	}
+	params := Params{"host": r.Host, "auth-id": r.AuthID, "fingerprint": EmptyNil(r.Fingerprint), "comment": EmptyNil(r.Comment), "password": EmptyNil(password)}
+	var drop []string
 	if r.Port != 0 && r.Port != 8007 {
 		params["port"] = r.Port
+	} else {
+		drop = append(drop, "port")
 	}
-	err := p.Do(ctx, http.MethodPut, "/config/remote/"+url.PathEscape(r.Name), params, nil)
-	if err == nil {
-		return nil
+	if r.Comment == "" {
+		drop = append(drop, "comment")
+	}
+	if r.Fingerprint == "" {
+		drop = append(drop, "fingerprint")
+	}
+	if exists {
+		params["delete"] = drop
+		return p.Do(ctx, http.MethodPut, "/config/remote/"+url.PathEscape(r.Name), params, nil)
 	}
 	params["name"] = r.Name
+	params["password"] = password
 	return p.Do(ctx, http.MethodPost, "/config/remote", params, nil)
 }
 

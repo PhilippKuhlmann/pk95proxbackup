@@ -109,6 +109,16 @@ type PBS struct {
 	apt      aptState
 	remotePw map[string]string
 	zpools   map[string]ZPool
+	// legacySync simulates PBS before 3.3, which knows no sync-direction parameter.
+	legacySync bool
+}
+
+// SetLegacySync makes the server behave like PBS before 3.3 (no push sync jobs, so
+// /admin/sync refuses the sync-direction parameter).
+func (p *PBS) SetLegacySync(on bool) {
+	p.mu.Lock()
+	p.legacySync = on
+	p.mu.Unlock()
 }
 
 type aptState struct {
@@ -918,6 +928,10 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, 404, "not implemented")
 		}
 	case len(seg) == 2 && seg[0] == "admin" && (seg[1] == "sync" || seg[1] == "prune" || seg[1] == "verify"):
+		if p.legacySync && f.Has("sync-direction") {
+			apiErr(w, 400, "parameter verification failed - 'sync-direction': schema does not allow additional properties.")
+			return
+		}
 		out := []map[string]any{}
 		for _, j := range p.jobs {
 			if j.kind != seg[1] {
@@ -1028,6 +1042,10 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		data(w, out)
 	case path == "/config/remote" && m == "POST":
+		if _, ok := p.remotes[f.Get("name")]; ok {
+			apiErr(w, 400, "remote '"+f.Get("name")+"' already exists.")
+			return
+		}
 		p.remotes[f.Get("name")] = prox.Remote{Name: f.Get("name"), Host: f.Get("host"), Port: atoi(f.Get("port")), AuthID: f.Get("auth-id"), Fingerprint: f.Get("fingerprint"), Comment: f.Get("comment")}
 		p.remotePw[f.Get("name")] = f.Get("password")
 		data(w, nil)
@@ -1036,8 +1054,40 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, 404, "remote does not exist")
 			return
 		}
-		p.remotes[seg[2]] = prox.Remote{Name: seg[2], Host: f.Get("host"), Port: atoi(f.Get("port")), AuthID: f.Get("auth-id"), Fingerprint: f.Get("fingerprint"), Comment: f.Get("comment")}
-		p.remotePw[seg[2]] = f.Get("password")
+		// Like PBS: only the fields sent change, "delete" resets optional ones.
+		r := p.remotes[seg[2]]
+		for _, d := range f["delete"] {
+			switch d {
+			case "port":
+				r.Port = 0
+			case "comment":
+				r.Comment = ""
+			case "fingerprint":
+				r.Fingerprint = ""
+			default:
+				apiErr(w, 400, "delete: unknown property '"+d+"'")
+				return
+			}
+		}
+		if f.Has("host") {
+			r.Host = f.Get("host")
+		}
+		if f.Has("port") {
+			r.Port = atoi(f.Get("port"))
+		}
+		if f.Has("auth-id") {
+			r.AuthID = f.Get("auth-id")
+		}
+		if f.Has("fingerprint") {
+			r.Fingerprint = f.Get("fingerprint")
+		}
+		if f.Has("comment") {
+			r.Comment = f.Get("comment")
+		}
+		p.remotes[seg[2]] = r
+		if f.Has("password") {
+			p.remotePw[seg[2]] = f.Get("password")
+		}
 		data(w, nil)
 	case len(seg) == 4 && seg[0] == "config" && seg[1] == "remote" && seg[3] == "scan":
 		// Like PBS: this server connects to the remote and lists its datastores.

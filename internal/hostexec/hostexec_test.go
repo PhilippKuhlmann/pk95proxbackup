@@ -2,9 +2,15 @@ package hostexec
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 // A link planted where a temporary file could go, or in place of the directory, is never
@@ -36,5 +42,64 @@ func TestLocalWriteFileFollowsNoLink(t *testing.T) {
 	_ = os.Symlink(dir, linked)
 	if err := (Local{}).WriteFile(context.Background(), filepath.Join(linked, "x"), []byte("x"), 0o600); err == nil {
 		t.Fatal("wrote through a linked directory")
+	}
+}
+
+// A server that accepts the connection and never answers ends the handshake at the
+// deadline, and a cancelled context ends it at once.
+func TestSSHHandshakeBounded(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close() // silent server
+		}
+	}()
+	key, err := LoadOrCreateKey(filepath.Join(t.TempDir(), "key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	p, _ := strconv.Atoi(port)
+	s := &SSH{Host: host, Port: p, User: "root", Signer: key}
+
+	old := handshakeTimeout
+	handshakeTimeout = 200 * time.Millisecond
+	defer func() { handshakeTimeout = old }()
+	start := time.Now()
+	if _, err := s.Run(context.Background(), "true"); err == nil {
+		t.Fatal("handshake with a silent server succeeded")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("deadline ignored: %v", d)
+	}
+
+	handshakeTimeout = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start = time.Now()
+	if _, err := s.Run(ctx, "true"); err == nil {
+		t.Fatal("handshake with a silent server succeeded")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("cancel ignored: %v", d)
+	}
+}
+
+func TestOutputTail(t *testing.T) {
+	long := strings.Repeat("ä", 400) // 800 bytes
+	got := outputTail([]byte(long), errors.New("x"))
+	if !utf8.ValidString(got) || len(got) > 600 || len(got) < 598 {
+		t.Fatalf("tail %d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
+	if got := outputTail(nil, errors.New("exit 1")); got != "exit 1" {
+		t.Fatalf("got %q", got)
 	}
 }

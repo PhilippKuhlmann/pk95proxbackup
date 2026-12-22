@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"regexp"
@@ -73,15 +74,28 @@ func (c *Core) ForeignPartitions(ctx context.Context, serverID string) ([]Foreig
 
 var devPathRe = regexp.MustCompile(`^/dev/[A-Za-z0-9/_.-]+$`)
 
-// scanScript mounts a partition read-only, lists the datastores on it (directories with a
-// .chunks folder) with their number of VMs and containers, and unmounts it again.
+// scanScript mounts a partition read-only at $2 and lists the datastores on it (directories
+// with a .chunks folder) with their number of VMs and containers, then unmounts it again.
+// The disk is foreign: nothing on it may run or act as a device (nosuid,nodev,noexec), its
+// journal is not replayed (noload, norecovery), and only paths of plain characters are
+// reported, so a directory name cannot forge a line of the answer. Linked vm and ct
+// directories are not counted.
 const scanScript = `set -u
-d=$(mktemp -d /tmp/pk95scan.XXXXXX) || exit 1
+d=$2
+mkdir -m 700 "$d" || exit 1
 trap 'umount "$d" 2>/dev/null; rmdir "$d"' EXIT
-mount -o ro "$1" "$d" || exit 2
-find "$d" -maxdepth 4 -type d -name .chunks -prune -print 2>/dev/null | while read -r c; do
+o=ro,nosuid,nodev,noexec
+case "$(blkid -o value -s TYPE "$1" 2>/dev/null)" in
+  ext3|ext4) o=$o,noload ;;
+  xfs) o=$o,norecovery ;;
+esac
+mount -o "$o" "$1" "$d" || exit 2
+n() { if [ -d "$1" ] && [ ! -L "$1" ]; then ls -1 "$1" 2>/dev/null | wc -l; else echo 0; fi; }
+find "$d" -maxdepth 4 -type d -name .chunks -prune -print 2>/dev/null | while IFS= read -r c; do
+  case "$c" in "$d"/.chunks|"$d"/*/.chunks) ;; *) continue ;; esac
   h=${c%/.chunks}; r=${h#"$d"}; r=${r#/}
-  printf 'STORE\t%s\t%s\t%s\n' "$r" "$(ls -1 "$h/vm" 2>/dev/null | wc -l)" "$(ls -1 "$h/ct" 2>/dev/null | wc -l)"
+  case "$r" in *[!A-Za-z0-9._/-]*) continue ;; esac
+  printf 'STORE\t%s\t%s\t%s\n' "$r" "$(n "$h/vm")" "$(n "$h/ct")"
 done`
 
 // ScanPartition looks for datastores on a foreign partition (needs the server's shell).
@@ -101,14 +115,28 @@ func (c *Core) ScanPartition(ctx context.Context, serverID, uuid string) ([]Foun
 	if err != nil {
 		return nil, err
 	}
-	out, err := r.Run(ctx, "sh", "-c", scanScript, "sh", part.DevPath)
+	var rnd [8]byte
+	_, _ = rand.Read(rnd[:])
+	dir := fmt.Sprintf("/tmp/pk95scan.%x", rnd)
+	out, err := r.Run(ctx, "sh", "-c", scanScript, "sh", part.DevPath, dir)
 	if err != nil {
+		if ctx.Err() != nil {
+			// Killed by the deadline, the script's trap did not run: the foreign disk
+			// must not stay mounted.
+			c2, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			_, _ = r.Run(c2, "umount", "-l", dir)
+			_, _ = r.Run(c2, "rmdir", dir)
+			cancel()
+		}
 		return nil, fmt.Errorf("Platte lesen: %w", err)
 	}
 	found := []FoundStore{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(strings.TrimSpace(line), "\t")
 		if len(f) != 4 || f[0] != "STORE" {
+			continue
+		}
+		if f[1] != "" && !relPathRe.MatchString(f[1]) {
 			continue
 		}
 		vms, _ := strconv.Atoi(strings.TrimSpace(f[2]))
@@ -142,7 +170,9 @@ type ImportRequest struct {
 	Note     string `json:"note"`
 }
 
-var relPathRe = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
+// relPathRe matches a datastore directory relative to its disk. No part starts with '-',
+// so the path never reads as an option of a command it is passed to.
+var relPathRe = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]*(/[A-Za-z0-9._][A-Za-z0-9._-]*)*$`)
 
 // Validate checks the request (the store name is checked by the API).
 func (r *ImportRequest) Validate() map[string]string {

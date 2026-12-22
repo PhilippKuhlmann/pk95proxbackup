@@ -5,3 +5,7 @@
 *.db-shm
 *.db-wal
 .DS_Store
+*.pem
+*.key
+.env
+setup-code

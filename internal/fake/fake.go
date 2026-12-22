@@ -817,8 +817,8 @@ func (r *Runner) Run(_ context.Context, name string, args ...string) (string, er
 	defer r.mu.Unlock()
 	switch name {
 	case "perl":
-		if r.Space != nil && len(args) == 3 && strings.HasPrefix(args[1], "# pk95-space") {
-			return r.Space(args[2]), nil
+		if r.Space != nil && len(args) == 4 && strings.HasPrefix(args[1], "# pk95-space") && args[2] == "--" {
+			return r.Space(args[3]), nil
 		}
 	case "findmnt":
 		mp := args[len(args)-1]
@@ -928,7 +928,7 @@ func (r *Runner) Run(_ context.Context, name string, args ...string) (string, er
 			return r.pbsStatus(), nil
 		}
 		// datastore scan of a partition: sh -c <script> sh <device>
-		if len(args) == 4 && strings.Contains(args[1], ".chunks") {
+		if len(args) >= 4 && strings.Contains(args[1], ".chunks") {
 			out, ok := r.scans[args[3]]
 			if !ok {
 				return "mount: wrong fs type", fmt.Errorf("sh: exit status 2")

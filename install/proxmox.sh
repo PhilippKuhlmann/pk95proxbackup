@@ -14,7 +14,9 @@
 set -euo pipefail
 
 REPO="${PK95PB_REPO:-PhilippKuhlmann/pk95proxbackup}"
-RAW="${PK95PB_RAW:-https://raw.githubusercontent.com/${REPO}/main}"
+# The release to install (PK95PB_VERSION=v1.2.3, default the latest). appliance.sh comes from
+# the same tag as the program, never from the moving main branch.
+RELEASE="${PK95PB_VERSION:-}"
 IMAGE_URL="${IMAGE_URL:-https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2}"
 IMAGE_DIR="${IMAGE_DIR:-/var/lib/vz/template/pk95}"
 
@@ -27,6 +29,14 @@ fail() { printf '\033[1;31mFehler: %s\033[0m\n' "$*" >&2; exit 1; }
 command -v qm >/dev/null && command -v pvesm >/dev/null && command -v pvesh >/dev/null \
   || fail "qm/pvesm/pvesh fehlen – das Skript läuft nur auf einem Proxmox-VE-Host."
 [[ "$(dpkg --print-architecture)" == amd64 ]] || fail "Nur für amd64-Hosts."
+if [[ -z "$RELEASE" ]]; then
+  # github.com/<repo>/releases/latest redirects to …/releases/tag/<tag>
+  RELEASE="$(curl -fsSLI --retry 2 -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
+  RELEASE="${RELEASE##*/}"
+fi
+[[ "$RELEASE" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] \
+  || fail "Kein Release von ${REPO} gefunden (Internet? PK95PB_VERSION=vX.Y.Z angeben). Es wurde nichts verändert."
+RAW="${PK95PB_RAW:-https://raw.githubusercontent.com/${REPO}/${RELEASE}}"
 curl -fsI --retry 2 "${RAW}/install/appliance.sh" >/dev/null \
   || fail "${RAW}/install/appliance.sh ist nicht erreichbar (Repository öffentlich? Internet?). Es wurde nichts verändert."
 
@@ -220,7 +230,7 @@ packages:
   - ca-certificates
 runcmd:
   - [systemctl, enable, --now, qemu-guest-agent]
-  - [bash, -c, "curl -fsSL --retry 5 ${RAW}/install/appliance.sh -o /root/pk95-appliance.sh && PK95PB_REPO=${REPO} PK95PB_RAW=${RAW} INSTALL_PBS=${WITH_PBS} bash /root/pk95-appliance.sh > /var/log/pk95-install.log 2>&1"]
+  - [bash, -c, "curl -fsSL --retry 5 ${RAW}/install/appliance.sh -o /root/pk95-appliance.sh && PK95PB_REPO=${REPO} PK95PB_RAW=${RAW} PK95PB_VERSION=${RELEASE} INSTALL_PBS=${WITH_PBS} bash /root/pk95-appliance.sh > /var/log/pk95-install.log 2>&1"]
 EOF
 
 # --- VM ------------------------------------------------------------------------------------

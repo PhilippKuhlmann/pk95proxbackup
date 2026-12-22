@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 
@@ -55,7 +56,7 @@ func (l Local) Run(ctx context.Context, name string, args ...string) (string, er
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return string(out), fmt.Errorf("%s: %s", name, firstLine(out, err))
+		return string(out), fmt.Errorf("%s: %s", name, outputTail(out, err))
 	}
 	return string(out), nil
 }
@@ -119,13 +120,19 @@ func (Local) RemoveFile(_ context.Context, path string) error {
 // Describe implements Runner.
 func (Local) Describe() string { return "diese Appliance" }
 
-func firstLine(out []byte, err error) string {
+// outputTail returns the last 600 bytes of a command's output (where the error usually
+// is), cut at a character boundary, or err's text when there was no output.
+func outputTail(out []byte, err error) string {
 	s := strings.TrimSpace(string(out))
 	if s == "" {
 		return err.Error()
 	}
 	if len(s) > 600 {
-		s = s[len(s)-600:]
+		i := len(s) - 600
+		for i < len(s) && !utf8.RuneStart(s[i]) {
+			i++
+		}
+		s = s[i:]
 	}
 	return s
 }
@@ -182,13 +189,50 @@ func (s *SSH) dial(ctx context.Context) (*ssh.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("SSH zu %s nicht erreichbar: %w", s.Host, err)
 	}
+	// ClientConfig.Timeout only covers net.Dial, not the handshake on a connection we
+	// opened ourselves: a server that accepts TCP and then stays silent would block here
+	// forever. A deadline bounds the handshake and a cancelled ctx closes the connection.
+	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	c, chans, reqs, err := ssh.NewClientConn(conn, conn.RemoteAddr().String(), cfg)
+	if !stop() {
+		if err == nil {
+			c.Close()
+		}
+		conn.Close()
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("SSH-Anmeldung an %s: %w", s.Host, err)
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return ssh.NewClient(c, chans, reqs), nil
 }
+
+// handshakeTimeout bounds the SSH handshake (key exchange and login).
+var handshakeTimeout = 20 * time.Second
+
+// lockedBuffer collects session output; the session's copy goroutines write to it while
+// exec may already read it after a cancel or timeout.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bytes.Clone(b.buf.Bytes())
+}
+
+func (b *lockedBuffer) String() string { return string(b.Bytes()) }
 
 // ShellQuote quotes one argument for a POSIX shell.
 func ShellQuote(s string) string {
@@ -211,9 +255,9 @@ func (s *SSH) exec(ctx context.Context, command string, stdin []byte) (string, e
 		return "", err
 	}
 	defer sess.Close()
-	var out bytes.Buffer
-	sess.Stdout = &out
-	sess.Stderr = &out
+	out := &lockedBuffer{}
+	sess.Stdout = out
+	sess.Stderr = out
 	if stdin != nil {
 		sess.Stdin = bytes.NewReader(stdin)
 	}
@@ -233,7 +277,7 @@ func (s *SSH) exec(ctx context.Context, command string, stdin []byte) (string, e
 		return out.String(), errors.New("Zeitüberschreitung")
 	}
 	if err != nil {
-		return out.String(), fmt.Errorf("%s", firstLine(out.Bytes(), err))
+		return out.String(), fmt.Errorf("%s", outputTail(out.Bytes(), err))
 	}
 	return out.String(), nil
 }

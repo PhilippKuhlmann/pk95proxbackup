@@ -30,9 +30,11 @@ type Share struct {
 }
 
 var (
-	idRe     = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
-	nfsRe    = regexp.MustCompile(`^[A-Za-z0-9.\-\[\]:]+:/[^\s]*$`)
-	cifsRe   = regexp.MustCompile(`^//[A-Za-z0-9.\-\[\]:]+/[^\s]+$`)
+	idRe = regexp.MustCompile(`^[a-z0-9_]{2,32}$`)
+	// The host never starts with '-' (it reaches mount's command line); NFS paths take no
+	// backslash (a trailing one would continue the line in the unit file).
+	nfsRe    = regexp.MustCompile(`^[A-Za-z0-9.\[\]:][A-Za-z0-9.\-\[\]:]*:/[^\s\\]*$`)
+	cifsRe   = regexp.MustCompile(`^//[A-Za-z0-9.\[\]:][A-Za-z0-9.\-\[\]:]*/[^\s]+$`)
 	optionRe = regexp.MustCompile(`^[A-Za-z0-9_=.,:\-/]*$`)
 )
 
@@ -77,9 +79,14 @@ func (s *Share) UnitName() string { return "mnt-pk95-" + s.ID + ".mount" }
 func (s *Share) unitPath() string { return "/etc/systemd/system/" + s.UnitName() }
 func (s *Share) credPath() string { return "/etc/pk95proxbackup/cifs-" + s.ID + ".cred" }
 
+// testDir and testCredPath are used by Test. They lie outside the paths of real shares
+// ("-" is not allowed in an ID), so a test never touches another share's files.
+func (s *Share) testDir() string      { return "/run/pk95proxbackup/test-" + s.ID }
+func (s *Share) testCredPath() string { return "/run/pk95proxbackup/test-" + s.ID + ".cred" }
+
 // Unit renders the systemd unit. backupUID is the uid of the "backup" user that runs PBS (34).
 func (s *Share) Unit() string {
-	opts := s.mountOptions()
+	opts := s.mountOptions(s.credPath())
 	return fmt.Sprintf(`# Angelegt von PK95 ProxBackup. Änderungen bitte über die Oberfläche.
 [Unit]
 Description=PK95 ProxBackup Freigabe %s
@@ -96,17 +103,17 @@ TimeoutSec=60
 
 [Install]
 WantedBy=multi-user.target
-`, oneLine(s.Name), s.Source, s.MountPoint(), s.Type, opts)
+`, unitValue(strings.TrimRight(oneLine(s.Name), " \t\\")), unitValue(s.Source), s.MountPoint(), s.Type, unitValue(opts))
 }
 
-func (s *Share) mountOptions() string {
+func (s *Share) mountOptions(credPath string) string {
 	var opts []string
 	switch s.Type {
 	case "nfs":
 		opts = []string{"_netdev", "nofail"}
 	case "cifs":
 		// PBS writes as user "backup" (34); the files on the share belong to it.
-		opts = []string{"credentials=" + s.credPath(), "uid=34", "gid=34", "file_mode=0660", "dir_mode=0770", "_netdev", "nofail"}
+		opts = []string{"credentials=" + credPath, "uid=34", "gid=34", "file_mode=0660", "dir_mode=0770", "_netdev", "nofail"}
 		if !strings.Contains(s.Options, "vers=") {
 			opts = append(opts, "vers=3.0")
 		}
@@ -128,6 +135,9 @@ func (s *Share) credentials() string {
 }
 
 func oneLine(s string) string { return strings.NewReplacer("\n", " ", "\r", " ").Replace(s) }
+
+// unitValue escapes systemd specifiers ("%" starts one) in a unit file value.
+func unitValue(s string) string { return strings.ReplaceAll(s, "%", "%%") }
 
 // Install writes the unit (and credentials), protects the empty mount point and mounts the share.
 func Install(ctx context.Context, r hostexec.Runner, s *Share) error {
@@ -223,25 +233,19 @@ func Status(ctx context.Context, r hostexec.Runner, s *Share) State {
 
 // Test mounts the share temporarily, writes and deletes a file and unmounts again.
 func Test(ctx context.Context, r hostexec.Runner, s *Share) error {
-	tmpID := "test_" + s.ID
-	if len(tmpID) > 32 {
-		tmpID = tmpID[:32]
-	}
-	t := *s
-	t.ID = tmpID
-	dir := "/run/pk95proxbackup/" + tmpID
-	if t.Type == "cifs" {
-		if err := r.WriteFile(ctx, t.credPath(), []byte(t.credentials()), 0o600); err != nil {
+	dir, cred := s.testDir(), s.testCredPath()
+	if s.Type == "cifs" {
+		if err := r.WriteFile(ctx, cred, []byte(s.credentials()), 0o600); err != nil {
 			return err
 		}
-		defer r.RemoveFile(context.WithoutCancel(ctx), t.credPath())
+		defer r.RemoveFile(context.WithoutCancel(ctx), cred)
 	}
 	if _, err := r.Run(ctx, "mkdir", "-p", dir); err != nil {
 		return err
 	}
-	opts := strings.ReplaceAll(t.mountOptions(), "_netdev,nofail", "")
+	opts := strings.ReplaceAll(s.mountOptions(cred), "_netdev,nofail", "")
 	opts = strings.Trim(strings.ReplaceAll(opts, ",,", ","), ",")
-	if _, err := r.Run(ctx, "mount", "-t", t.Type, "-o", opts, t.Source, dir); err != nil {
+	if _, err := r.Run(ctx, "mount", "-t", s.Type, "-o", opts, s.Source, dir); err != nil {
 		_, _ = r.Run(ctx, "rmdir", dir)
 		return mountHint(err)
 	}

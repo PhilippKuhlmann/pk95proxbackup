@@ -52,7 +52,7 @@ func TestSpaceScript(t *testing.T) {
 	index(filepath.Join(base, "ns/kunde/ct/200/2026-11-02T21:00:00Z/root.pxar.didx"), true, 4, 5)
 	_ = os.WriteFile(filepath.Join(base, "vm/101/2026-11-02T21:00:00Z/index.json.blob"), []byte("{}"), 0o644)
 
-	out, err := exec.Command("perl", "-e", core.SpaceScriptForTest, base).CombinedOutput()
+	out, err := exec.Command("perl", "-e", core.SpaceScriptForTest, "--", base).CombinedOutput()
 	if err != nil {
 		t.Fatalf("perl: %v\n%s", err, out)
 	}
@@ -74,7 +74,7 @@ func TestSpaceScript(t *testing.T) {
 		}
 	}
 	// No datastore there.
-	out, _ = exec.Command("perl", "-e", core.SpaceScriptForTest, t.TempDir()).CombinedOutput()
+	out, _ = exec.Command("perl", "-e", core.SpaceScriptForTest, "--", t.TempDir()).CombinedOutput()
 	if _, err := core.ParseSpaceForTest(string(out)); err == nil {
 		t.Fatalf("empty dir accepted: %s", out)
 	}

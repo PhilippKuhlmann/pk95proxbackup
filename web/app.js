@@ -447,8 +447,11 @@ function confirmDialog({ title, text = "", button = "Löschen", tone = "red", ic
 }
 
 // field(spec) renders one form field. spec: {name, label, type, value, hint, options, required, placeholder, wide, mono}
+// Ids are unique per field drawn (a dialog can open over a form with the same names): look
+// fields up by name, not by id.
+let fieldSeq = 0;
 function field(f) {
-  const id = "f-" + f.name;
+  const id = `f-${f.name}-${++fieldSeq}`;
   const req = f.required ? '<span class="req" aria-hidden="true">*</span>' : "";
   const ph = f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : "";
   const cls = f.mono ? ' class="mono"' : "";
@@ -546,7 +549,7 @@ function showTask(source, upid, title) {
     <div class="dlg-head"><span class="dlg-ic">${icon("terminal")}</span><div class="grow"><div class="dlg-title">${esc(title || "Aufgabe")}</div><p class="dlg-text mono small">${esc(upid)}</p></div><span data-st></span></div>
     <div class="dlg-body"><pre class="log" data-log>Lade …</pre></div>
     <div class="dlg-foot"><button class="btn gray" type="button" data-close>Schließen</button></div>`, "xwide");
-  let open = true;
+  let open = true, fails = 0;
   d.addEventListener("close", () => { open = false; });
   const poll = async () => {
     if (!open) return;
@@ -561,8 +564,13 @@ function showTask(source, upid, title) {
       if (atBottom) pre.scrollTop = pre.scrollHeight;
       const st = r.status || {};
       qs("[data-st]", d).innerHTML = st.status === "stopped" ? taskPill({ endtime: 1, status: st.exitstatus }) : pill("Läuft", "blue", true, true);
+      fails = 0;
       if (st.status !== "stopped") setTimeout(poll, 1500);
-    } catch (e) { qs("[data-log]", d).textContent = e.message; }
+    } catch (e) {
+      // a single failed read (network, restart) does not end the view: try again a few times
+      if (++fails < 6) { setTimeout(poll, 1500 * fails); return; }
+      qs("[data-log]", d).textContent = e.message;
+    }
   };
   poll();
 }
@@ -1021,12 +1029,24 @@ async function pollRunning() {
 // Pages call this after starting something, so the bar shows it right away.
 function kickRunning() { setTimeout(pollRunning, 800); }
 
+function closeRunning() {
+  if (!running.open) return;
+  running.open = false;
+  const btn = qs("[data-run-toggle]");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+  drawRunning();
+}
+
 function bindRunning() {
   const btn = qs("[data-run-toggle]");
   btn.onclick = (e) => { e.stopPropagation(); running.open = !running.open; btn.setAttribute("aria-expanded", running.open); drawRunning(); if (running.open) pollRunning(); };
   qs("[data-run-panel]").onclick = (e) => e.stopPropagation();
-  document.addEventListener("click", () => { if (running.open) { running.open = false; btn.setAttribute("aria-expanded", "false"); drawRunning(); } });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && running.open) { running.open = false; drawRunning(); } });
+  // the document listeners only once: bindRunning runs again after every sign-in
+  if (!running.bound) {
+    running.bound = true;
+    document.addEventListener("click", closeRunning);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeRunning(); });
+  }
   running.first = true;
   pollRunning();
 }
@@ -1664,12 +1684,12 @@ PAGES["/verbindungen"] = () => { history.replaceState({}, "", "/proxmox-ve"); re
 // permCallout explains a PVE token without the needed rights, with the command that fixes it.
 function permCallout(c, missing) {
   const user = c.token_id.split("!")[0];
-  const cmds = (user !== "root@pam" ? `pveum acl modify / --users '${user}' --roles Administrator\n` : "") + `pveum acl modify / --tokens '${c.token_id}' --roles Administrator`;
+  const cmds = (user !== "root@pam" ? `pveum acl modify / --users ${shq(user)} --roles Administrator\n` : "") + `pveum acl modify / --tokens ${shq(c.token_id)} --roles Administrator`;
   return `<div class="callout red" style="margin:0"><div class="ct"><div class="ch">${esc(c.name)}: dem API-Token fehlen Rechte</div>
     <div class="cb">Ohne sie sieht die Appliance keine VMs, Container und Sicherungsjobs. Fehlend: ${missing.map(esc).join(", ")}.<br>
     Ein Token mit „Privilege Separation“ hat nie mehr Rechte als sein Benutzer${user !== "root@pam" ? ` – deshalb braucht auch <code>${esc(user)}</code> die Rolle` : ""}. Auf einem Knoten von ${esc(c.name)} in der Shell ausführen:</div>
     <div class="mt">${codeBlock(cmds)}</div>
-    <div class="cb mt">Kontrolle: <code>pveum user permissions '${esc(c.token_id)}' --path /</code> – danach diese Seite neu laden.</div></div></div>`;
+    <div class="cb mt">Kontrolle: <code>pveum user permissions ${esc(shq(c.token_id))} --path /</code> – danach diese Seite neu laden.</div></div></div>`;
 }
 
 function codeBlock(text) {
@@ -1946,7 +1966,8 @@ function fcChart(f) {
   const t0 = pts[0][0];
   let t1 = Math.max(now, pts[pts.length - 1][0]) + 14 * 86400;
   if (f.full_at) t1 = Math.min(Math.max(t1, f.full_at + 7 * 86400), now + 400 * 86400);
-  const yMax = Math.max(f.total, ...pts.map((p) => p[1])) * 1.06;
+  // an empty or unknown size must not divide by zero (NaN in every coordinate)
+  const yMax = Math.max(f.total || 0, ...pts.map((p) => p[1] || 0)) * 1.06 || 1;
   const x = (t) => L + (t - t0) / (t1 - t0) * (W - L - R);
   const y = (v) => T + (1 - v / yMax) * (H - T - B);
   const line = pts.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("");
@@ -2450,7 +2471,7 @@ function prunePreview(dlg, srv, store) {
 async function datastoreDelete(srv, name, done) {
   const d = openDialog(`<form method="dialog">${dlgHead({ ic: "trash", tone: "red", title: `Datastore ${esc(name)} entfernen?`, text: "Standard: Der Backup-Server vergisst den Datastore, die Dateien bleiben liegen und lassen sich später wieder einbinden." })}
     <div class="dlg-body"><label class="check"><input type="checkbox" name="destroy"><span class="ct"><span><b>Auch alle Sicherungen darin löschen</b></span><small>Kann nicht rückgängig gemacht werden.</small></span></label>
-    <div class="field" data-field="confirm" hidden><label class="fl">Zur Bestätigung den Namen eintippen</label><input type="text" name="confirm" class="mono" autocomplete="off"></div>
+    <div class="field" data-field="confirm" hidden><label class="fl" for="ds-confirm">Zur Bestätigung den Namen eintippen</label><input type="text" id="ds-confirm" name="confirm" class="mono" autocomplete="off"></div>
     <div class="field" data-field="pw" hidden><label class="fl" for="ds-pw">Und dein Passwort</label><input type="password" id="ds-pw" name="pw" autocomplete="current-password"><span class="err" data-err hidden></span></div></div>
     <div class="dlg-foot"><button class="btn gray" type="button" data-cancel>Abbrechen</button><button class="btn red" type="submit" data-ok>Entfernen</button></div></form>`);
   const cb = qs('[name="destroy"]', d);
@@ -3719,7 +3740,7 @@ PAGES["/sicherungen"] = async (el, token) => {
   // Short where the guest still has old backups and the chain is shown next to it.
   const noBackupText = (g, short) => {
     const nb = g.no_backup, why = `${nb.note ? `„${esc(nb.note)}“ · ` : ""}${nb.by ? esc(nb.by) + ", " : ""}${fmtAgo(nb.at)}`;
-    return `${short ? `<span title="${why}">Bewusst nicht mehr gesichert</span>` : `<b>Bewusst nicht gesichert</b> · ${why}`}${can("admin") ? ` · <button class="link-btn" type="button" data-nobackup-off="${g.cluster}|${g.vmid}">aufheben</button>` : ""}`;
+    return `${short ? `<span title="${why}">Bewusst nicht mehr gesichert</span>` : `<b>Bewusst nicht gesichert</b> · ${why}`}${can("admin") ? ` · <button class="link-btn" type="button" data-nobackup-off="${esc(g.cluster)}|${esc(g.vmid)}">aufheben</button>` : ""}`;
   };
   const noBackupDialog = (g) => formDialog({
     title: `${g.vmid} ${g.name} nicht sichern?`, ic: "archive", button: "Nicht sichern",
@@ -3866,20 +3887,25 @@ function srcState(x) {
 }
 
 async function mountSource(btn, x, done) {
-  await run(btn, async () => {
+  const ok = await run(btn, async () => {
     const r = await POST(`/api/pbs/${x.server}/datastores/${enc(x.store)}/mount`);
     if (r.upid) {
-      for (let i = 0; i < 60; i++) {
+      let stopped = false;
+      for (let i = 0; i < 60 && !stopped; i++) {
         await new Promise((res) => setTimeout(res, 1000));
         const st = await GET(`/api/tasks/log?source=${enc("pbs:" + x.server)}&upid=${enc(r.upid)}`).catch(() => null);
         if (st && st.status && st.status.status === "stopped") {
-          if (st.status.exitstatus !== "OK") throw new Error("Einhängen fehlgeschlagen: " + st.status.exitstatus);
-          break;
+          // "WARNINGS: n" is a finished mount with remarks, not a failure
+          const es = st.status.exitstatus || "";
+          if (es !== "OK" && !es.startsWith("WARNINGS")) throw new Error("Einhängen fehlgeschlagen: " + es);
+          stopped = true;
         }
       }
+      if (!stopped) throw new Error("Das Einhängen läuft noch – unter Aufgaben nachsehen.");
     }
+    return true;
   }, `„${x.label}“ ist eingehängt.`);
-  done();
+  if (ok) done();
 }
 
 // Steps 1 and 2 on one page: a click on a source (all backups, one datastore / NAS share / USB
@@ -3918,7 +3944,7 @@ function restoreStart(el, token, srcs, sel, lost = "") {
         <td data-l="System" class="small">${x && !g.exists ? '<span class="muted">in keinem verbundenen Proxmox VE</span>' : `${esc(g.cluster_name)}<div class="t-sub">${esc(g.node)}</div>`}</td>
         <td data-l="Letzte Sicherung">${fmtTime(g.last_backup, true)}<div class="t-sub">${fmtAgo(g.last_backup)}</div></td>
         ${x ? `<td data-l="Stände" class="small">${g.count}</td>` : `<td data-l="Gesichert auf" class="small">${g.backups.map((b) => esc(b.store)).join(", ")}</td>`}
-        <td class="act"><a class="btn sm" href="${x ? `${srcHref(x)}&vmid=${g.vmid}&type=${g.type}${g.ns ? "&ns=" + enc(g.ns) : ""}` : `/wiederherstellen?cluster=${enc(g.cluster)}&vmid=${g.vmid}`}" data-go>${icon("restore")} Auswählen</a></td></tr>`).join("")}
+        <td class="act"><a class="btn sm" href="${x ? `${srcHref(x)}&vmid=${enc(g.vmid)}&type=${enc(g.type)}${g.ns ? "&ns=" + enc(g.ns) : ""}` : `/wiederherstellen?cluster=${enc(g.cluster)}&vmid=${g.vmid}`}" data-go>${icon("restore")} Auswählen</a></td></tr>`).join("")}
       </tbody></table></div>` : `<div class="flush-pad">${empty(guests.length ? "Nichts gefunden" : x ? "Auf dieser Quelle liegen keine Sicherungen" : "Keine Sicherungen gefunden", guests.length ? "Nichts passt zur Suche." : x ? "" : "Sobald eine VM oder ein Container gesichert wurde, erscheint er hier.", "", "archive")}</div>`;
   };
   search.oninput = draw;
@@ -7364,7 +7390,7 @@ function storageKeyDialog(st, keys, reload) {
 function importKeyDialog(reload, st) {
   formDialog({
     title: "Schlüssel importieren", ic: "key", button: "Importieren",
-    text: st ? `Der Speicher <b>${esc(st.storage)}</b> in ${esc(st.cluster_name)} verschlüsselt mit dem Schlüssel <span class="mono">${esc(st.key_fp.slice(0, 23))}</span>. Auf einem Knoten in der Shell ausgeben und hier einfügen:${codeBlock(`cat /etc/pve/priv/storage/${st.storage}.enc`)}`
+    text: st ? `Der Speicher <b>${esc(st.storage)}</b> in ${esc(st.cluster_name)} verschlüsselt mit dem Schlüssel <span class="mono">${esc(st.key_fp.slice(0, 23))}</span>. Auf einem Knoten in der Shell ausgeben und hier einfügen:${codeBlock(`cat ${shq(`/etc/pve/priv/storage/${st.storage}.enc`)}`)}`
       : "Schlüsseldatei (JSON) oder Papierschlüssel einfügen, z.&nbsp;B. von einer alten Appliance, aus Proxmox VE oder von einer fremden Platte. Die Appliance prüft den Fingerabdruck und meldet Tippfehler.",
     fields: [{ name: "name", label: "Name", value: st ? `${st.cluster_name} / ${st.storage}` : "", wide: true },
       { name: "key", label: "Schlüssel", type: "textarea", rows: 8, mono: true, wide: true, placeholder: '{"kdf":null,"created":"…","data":"…","fingerprint":"…"}' }],
@@ -7585,7 +7611,7 @@ async function totpSetup(reload) {
     title: "Zwei-Faktor-Anmeldung einrichten", ic: "shield", button: "Einschalten", cls: "",
     fields: [{ type: "html", wide: true, html: steps },
       { name: "code", label: "Code aus der App", mono: true, placeholder: "123456", autocomplete: "one-time-code", wide: true }],
-    onMount: (d) => { bindCopy(d); const c = qs("#f-code", d); c.setAttribute("inputmode", "numeric"); c.classList.add("otp-input"); c.focus(); },
+    onMount: (d) => { bindCopy(d); const c = qs('[name="code"]', d); c.setAttribute("inputmode", "numeric"); c.classList.add("otp-input"); c.focus(); },
     submit: async (v) => { const res = await POST("/api/account/totp/enable", v); setTimeout(() => recoveryDialog(res.recovery, reload, true), 0); },
   });
 }
@@ -7671,7 +7697,7 @@ async function updatePanel(box) {
       <div class="flex mt">
         ${u.available ? `<button class="btn" type="button" data-install ${busy || !u.can_install ? "disabled" : ""}>${icon("download")} Auf ${esc(u.latest)} aktualisieren</button>` : ""}
         <button class="btn gray" type="button" data-check ${busy ? "disabled" : ""}>${icon("refresh")} Nach Updates suchen</button>
-        ${u.url ? `<a class="btn gray" href="${esc(u.url)}" target="_blank" rel="noopener">${icon("external")} Release</a>` : ""}</div>
+        ${/^https:\/\/github\.com\//.test(u.url || "") ? `<a class="btn gray" href="${esc(u.url)}" target="_blank" rel="noopener">${icon("external")} Release</a>` : ""}</div>
       <label class="check mt"><input type="checkbox" data-auto ${u.auto_check ? "checked" : ""}><span class="ct"><span>Zweimal täglich nach Updates suchen</span>
         <small>Fragt nur bei GitHub nach der neuesten Version; übertragen wird dabei allein die installierte Versionsnummer.</small></span></label>
       ${selfAutoLine(u)}`;

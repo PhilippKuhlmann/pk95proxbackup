@@ -71,3 +71,12 @@ func TestBuildMailWithImagesAndAttachment(t *testing.T) {
 }
 
 func base64Of(s string) string { return b64(s)[:12] }
+
+// The mail button only links to http(s): html/template filters the scheme.
+func TestHTMLLinkScheme(t *testing.T) {
+	m := sample("ok")
+	m.URL = "javascript:alert(1)//"
+	if h := HTML(m); strings.Contains(h, "javascript:") {
+		t.Fatal("javascript: link in mail")
+	}
+}

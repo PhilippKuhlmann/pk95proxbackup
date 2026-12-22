@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"pk95proxbackup/internal/outbound"
 )
@@ -105,7 +106,7 @@ func SendEach(ctx context.Context, s Settings, m Message) map[string]error {
 	if s.MailEnabled {
 		// each address gets the kinds of messages chosen for it
 		if to := s.MailRecipients(m); len(to) > 0 || len(MailAddresses(s.MailTo)) == 0 {
-			res[ChannelMail] = sendMail(s, m, to)
+			res[ChannelMail] = sendMail(ctx, s, m, to)
 		}
 	}
 	if s.HookEnabled && s.ChannelWants(ChannelHook, m) {
@@ -142,9 +143,13 @@ func ChannelLabel(ch string) string {
 }
 
 // SendMail sends one mail to the given addresses, whatever the recipients of notifications are.
-func SendMail(s Settings, m Message, to []string) error { return sendMail(s, m, to) }
+func SendMail(s Settings, m Message, to []string) error {
+	return sendMail(context.Background(), s, m, to)
+}
 
-func sendMail(s Settings, m Message, to []string) error {
+// sendMail delivers one mail. It gives up when ctx ends, at the latest after three minutes
+// (attachments can be a few MB).
+func sendMail(ctx context.Context, s Settings, m Message, to []string) error {
 	if s.SMTPHost == "" || len(to) == 0 || s.MailFrom == "" {
 		return errors.New("Server, Absender und Empfänger angeben")
 	}
@@ -158,14 +163,20 @@ func sendMail(s Settings, m Message, to []string) error {
 	var err error
 	tlsCfg := &tls.Config{ServerName: s.SMTPHost, MinVersion: tls.VersionTLS12}
 	if s.SMTPSec == "tls" {
-		conn, err = outbound.DialTLS(context.Background(), 15*time.Second, addr, tlsCfg)
+		conn, err = outbound.DialTLS(ctx, 15*time.Second, addr, tlsCfg)
 	} else {
-		conn, err = outbound.Dial(context.Background(), 15*time.Second, addr)
+		conn, err = outbound.Dial(ctx, 15*time.Second, addr)
 	}
 	if err != nil {
 		return err
 	}
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Minute)) // attachments can be a few MB
+	deadline := time.Now().Add(3 * time.Minute)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	c, err := smtp.NewClient(conn, s.SMTPHost)
 	if err != nil {
 		conn.Close()
@@ -207,7 +218,10 @@ func sendMail(s Settings, m Message, to []string) error {
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return c.Quit()
+	// The server accepted the mail with its answer to DATA: a failing QUIT does not undo
+	// that, so the mail counts as delivered.
+	_ = c.Quit()
+	return nil
 }
 
 // mailAuth picks PLAIN or LOGIN from what the server offers. Over an encrypted
@@ -274,7 +288,15 @@ func (a loginAuth) Next(from []byte, more bool) ([]byte, error) {
 	return nil, fmt.Errorf("unerwartete Rückfrage des Servers: %q", from)
 }
 
+// mimeHeader renders a header value: control characters (CR/LF could start a new header)
+// become spaces, non-ASCII text is encoded.
 func mimeHeader(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
 	for _, r := range s {
 		if r > 127 {
 			return "=?utf-8?B?" + b64(s) + "?="
@@ -294,21 +316,75 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 	if errors.As(err, &ue) {
 		err = fmt.Errorf("nicht erreichbar: %w", ue.Err)
 	}
-	return errors.New(redact(err.Error(), s.HookURL, s.HookToken))
+	return errors.New(redact(err.Error(), append(urlSecrets(s.HookURL), s.HookToken)...))
 }
 
-// redact replaces each secret (and its URL-encoded form) in text.
+// urlSecrets returns the URL and the parts of it that may be a secret on their own and be
+// echoed by a server: the path (an ntfy topic, a webhook key), longer path segments, query
+// values and the password.
+func urlSecrets(raw string) []string {
+	out := []string{raw}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return out
+	}
+	if u.Path != "/" {
+		out = append(out, u.Path)
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if len(seg) >= 6 {
+			out = append(out, seg)
+		}
+	}
+	for _, vs := range u.Query() {
+		out = append(out, vs...)
+	}
+	if pw, ok := u.User.Password(); ok {
+		out = append(out, pw)
+	}
+	return out
+}
+
+// redact replaces each secret (and its URL-encoded forms) in text. A secret of fewer than
+// four characters is replaced only where it stands alone (not inside a longer word), so
+// that it does not tear up the rest of the text.
 func redact(text string, secrets ...string) string {
 	for _, sec := range secrets {
-		if len(sec) < 4 {
+		if sec == "" {
 			continue
 		}
-		text = strings.ReplaceAll(text, sec, "…")
-		if q := url.QueryEscape(sec); q != sec {
-			text = strings.ReplaceAll(text, q, "…")
+		for _, form := range []string{sec, url.QueryEscape(sec), url.PathEscape(sec)} {
+			if len(sec) >= 4 {
+				text = strings.ReplaceAll(text, form, "…")
+			} else {
+				text = replaceWord(text, form, "…")
+			}
 		}
 	}
 	return text
+}
+
+// replaceWord replaces old in s where it is not part of a longer word.
+func replaceWord(s, old, repl string) string {
+	word := func(b byte) bool {
+		return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b >= 0x80
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(s, old)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		end := i + len(old)
+		if (i > 0 && word(s[i-1])) || (end < len(s) && word(s[end])) {
+			b.WriteString(s[:i+1])
+			s = s[i+1:]
+			continue
+		}
+		b.WriteString(s[:i] + repl)
+		s = s[end:]
+	}
 }
 
 func sendHookRaw(ctx context.Context, s Settings, m Message) error {
@@ -382,7 +458,11 @@ func hookText(m Message) string {
 		t = t[i+1:]
 	}
 	if len(t) > 3500 {
-		t = t[:3500] + "\n…"
+		i := 3500
+		for i > 0 && !utf8.RuneStart(t[i]) {
+			i--
+		}
+		t = t[:i] + "\n…"
 	}
 	return strings.TrimSpace(t)
 }

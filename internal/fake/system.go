@@ -23,11 +23,11 @@ import (
 // SmartATA builds the PBS answer of /disks/smart for an ATA disk.
 func SmartATA(status string, reallocated, pending, hours, temp int) map[string]any {
 	attr := func(id int, name string, v int) map[string]any {
-		return map[string]any{"id": id, "name": name, "value": strconv.Itoa(v), "normalized": 100, "worst": 100, "threshold": 10}
+		return map[string]any{"id": id, "name": name, "value": strconv.Itoa(v), "raw": strconv.Itoa(v), "normalized": 100, "worst": 100, "threshold": 10}
 	}
 	return map[string]any{"status": status, "attributes": []map[string]any{
 		attr(5, "Reallocated_Sector_Ct", reallocated), attr(9, "Power_On_Hours", hours),
-		{"id": 194, "name": "Temperature_Celsius", "value": strconv.Itoa(temp) + " (Min/Max 18/45)", "normalized": 64},
+		{"id": 194, "name": "Temperature_Celsius", "value": strconv.Itoa(temp) + " (Min/Max 18/45)", "raw": strconv.Itoa(temp) + " (Min/Max 18/45)", "normalized": 64},
 		attr(197, "Current_Pending_Sector", pending), attr(198, "Offline_Uncorrectable", 0),
 	}}
 }

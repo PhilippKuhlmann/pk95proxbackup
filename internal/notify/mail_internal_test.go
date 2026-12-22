@@ -2,6 +2,7 @@ package notify
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"net"
 	"net/smtp"
@@ -16,6 +17,8 @@ type smtpStub struct {
 	port  int
 	auth  string // offered AUTH mechanisms, "" = no AUTH
 	creds chan string
+	// quitFail answers QUIT with an error (the mail was accepted before).
+	quitFail bool
 }
 
 func newSMTPStub(t *testing.T, auth string) *smtpStub {
@@ -71,6 +74,9 @@ func newSMTPStub(t *testing.T, auth string) *smtpStub {
 				for l := read(); l != "." && !eof; l = read() {
 				}
 				say("250 queued")
+			case cmd == "QUIT" && st.quitFail:
+				say("421 closing")
+				return
 			case cmd == "QUIT":
 				say("221 bye")
 				return
@@ -93,7 +99,7 @@ var testMsg = Message{Severity: "info", Title: "Test", Body: "Hallo", Time: time
 func TestMailLoginWithoutEncryption(t *testing.T) {
 	for _, mechs := range []string{"PLAIN LOGIN", "LOGIN"} {
 		st := newSMTPStub(t, mechs)
-		if err := sendMail(st.settings("none"), testMsg, []string{"admin@example.org"}); err != nil {
+		if err := sendMail(context.Background(), st.settings("none"), testMsg, []string{"admin@example.org"}); err != nil {
 			t.Fatalf("%s: %v", mechs, err)
 		}
 		if got := <-st.creds; got != "|pk95backup|geheim" {
@@ -123,7 +129,7 @@ func TestMailErrorsExplainSetting(t *testing.T) {
 	}
 	for _, c := range cases {
 		st := newSMTPStub(t, c.auth)
-		err := sendMail(st.settings(c.sec), testMsg, []string{"admin@example.org"})
+		err := sendMail(context.Background(), st.settings(c.sec), testMsg, []string{"admin@example.org"})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("auth %q sec %s: got %v, want %q", c.auth, c.sec, err, c.want)
 		}
@@ -132,7 +138,44 @@ func TestMailErrorsExplainSetting(t *testing.T) {
 	st := newSMTPStub(t, "")
 	s := st.settings("none")
 	s.SMTPUser, s.SMTPPass = "", ""
-	if err := sendMail(s, testMsg, []string{"admin@example.org"}); err != nil {
+	if err := sendMail(context.Background(), s, testMsg, []string{"admin@example.org"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A mail the server accepted (250 after DATA) counts as delivered even if QUIT fails.
+func TestMailAcceptedDespiteQuitError(t *testing.T) {
+	st := newSMTPStub(t, "")
+	st.quitFail = true
+	s := st.settings("none")
+	s.SMTPUser, s.SMTPPass = "", ""
+	if err := sendMail(context.Background(), s, testMsg, []string{"admin@example.org"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A server that never answers holds a send only as long as the caller's context.
+func TestMailHonoursContext(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			time.Sleep(10 * time.Second)
+			c.Close()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	s := Settings{SMTPHost: "127.0.0.1", SMTPPort: ln.Addr().(*net.TCPAddr).Port, SMTPSec: "none", MailFrom: "a@example.org"}
+	start := time.Now()
+	if err := sendMail(ctx, s, testMsg, []string{"b@example.org"}); err == nil {
+		t.Fatal("no error from a silent server")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("context ignored: %v", d)
 	}
 }
