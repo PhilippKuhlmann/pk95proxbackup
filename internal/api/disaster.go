@@ -69,12 +69,29 @@ func (s *Server) disasterGuests(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	// A guest with backups in two namespaces counts once, with its newest backup (the
-	// recovery restores that one, see core.StartDisaster).
+	snaps, err := pbs.AllSnapshots(ctx, store)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	// The backups the recovery restores from (see core.DRCandidates): a guest with backups in
+	// two namespaces counts once, with its newest backup there.
+	snaps = s.C.DRCandidates(ctx, q.Get("cluster"), srv.ID, store, snaps)
+	newest := map[string]prox.Snapshot{}
+	for _, sn := range snaps {
+		k := sn.Type + "/" + sn.ID
+		if sn.Time > newest[k].Time {
+			newest[k] = sn
+		}
+	}
 	var list []sourceGuest
 	at := map[string]int{}
 	for _, g := range all {
-		k := g.Type + "/" + strconv.Itoa(g.VMID)
+		typ := map[bool]string{true: "ct", false: "vm"}[g.Type == "lxc"]
+		k := typ + "/" + strconv.Itoa(g.VMID)
+		if sn, ok := newest[k]; ok && sn.NS != g.NS {
+			continue // another guest with the same ID, or not the namespace restored from
+		}
 		if i, ok := at[k]; ok {
 			if g.Last > list[i].Last {
 				list[i] = g
@@ -83,18 +100,6 @@ func (s *Server) disasterGuests(w http.ResponseWriter, r *http.Request) {
 		}
 		at[k] = len(list)
 		list = append(list, g)
-	}
-	snaps, err := pbs.AllSnapshots(ctx, store)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	newest := map[string]prox.Snapshot{}
-	for _, sn := range snaps {
-		k := sn.Type + "/" + sn.ID
-		if sn.Time > newest[k].Time {
-			newest[k] = sn
-		}
 	}
 	present := map[int]prox.Guest{}
 	if pve, _, err := s.C.PVE(q.Get("cluster")); err == nil {

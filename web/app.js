@@ -4012,23 +4012,26 @@ async function restoreOthers(box) {
 // deleteGuestDialog deletes all backups of a guest: it shows where they lie (all Backup Servers
 // and datastores), warns while a backup job still saves the guest, and wants the ID typed.
 // Protected backups stay; disks that are not plugged in are listed but cannot be cleaned now.
-async function deleteGuestDialog(typ, id, name, done) {
+// cluster is the guest's Proxmox VE (optional): only places that belong to it are ticked at first.
+async function deleteGuestDialog(typ, id, name, done, cluster) {
   const kind = typ === "ct" ? "Container" : "VM";
   const d = openDialog(`${dlgHead({ ic: "trash", tone: "red", title: `Alle Sicherungen von ${kind} ${esc(id)}${name ? " " + esc(name) : ""} löschen`, text: "Gelöschte Sicherungen lassen sich nicht zurückholen. Der Platz wird beim nächsten „Speicher freigeben“ frei." })}
     <form class="dlg-body" data-form novalidate><div data-body><div class="flex"><span class="spinner"></span> Suche auf allen Backup-Servern …</div></div></form>
     <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Abbrechen</button><button class="btn red" type="button" data-go-del disabled>Löschen</button></div>`, "wide");
   qs("[data-form]", d).addEventListener("submit", (e) => e.preventDefault());
   let r;
-  try { r = await GET(`/api/guests/backups?type=${typ}&bid=${enc(id)}`); }
+  try { r = await GET(`/api/guests/backups?type=${typ}&bid=${enc(id)}${cluster ? "&cluster=" + enc(cluster) : ""}`); }
   catch (e) { qs("[data-body]", d).innerHTML = `<div class="form-error">${esc(e.message)}</div>`; return; }
   const kindName = { fixed: "", cloud: "Cloud", usb: "Wechselplatte", archive: "Archiv-Platte" };
   const body = qs("[data-body]", d);
   body.innerHTML = (r.in_job.length ? callout("yellow", `Noch im Sicherungsjob (${esc(r.in_job.join(", "))})`,
       `Der nächste Lauf legt wieder eine Sicherung an. Erst unter <a href="/jobs" data-go>Sicherungsjobs</a> herausnehmen oder in Proxmox VE ausschließen.`) : "") +
     (r.errors.length ? callout("yellow", "Nicht alles erreichbar", esc(r.errors.join(" · "))) : "") +
+    (r.places.some((p) => p.mounted && !p.match) ? callout("yellow", "Nicht alles angehakt", "Manche Orte können Sicherungen eines anderen Gastes mit derselben ID enthalten (anderer Cluster). Bitte Cluster und Namen prüfen.") : "") +
     (r.places.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th></th><th>Wo</th><th class="num">Stände</th><th>Neueste</th></tr></thead><tbody>
-      ${r.places.map((p, i) => `<tr><td><input type="checkbox" data-place="${i}" ${p.mounted ? "checked" : "disabled"} aria-label="${esc(p.server_name)} / ${esc(p.store)}${p.ns ? " / " + esc(p.ns) : ""}"></td>
+      ${r.places.map((p, i) => `<tr><td><input type="checkbox" data-place="${i}" ${p.mounted ? (p.match ? "checked" : "") : "disabled"} aria-label="${esc(p.server_name)} / ${esc(p.store)}${p.ns ? " / " + esc(p.ns) : ""}"></td>
         <td data-l="Wo"><b>${esc(p.server_name)} / ${esc(p.store)}${p.ns ? " / " + esc(p.ns) : ""}</b>${kindName[p.kind] ? ` ${pill(kindName[p.kind], "blue")}` : ""}${p.label ? `<div class="t-sub">${esc(p.label)}</div>` : ""}
+          ${p.cluster || p.guest ? `<div class="t-sub">${[p.cluster ? "Cluster " + esc(p.cluster) : "", p.guest ? "Name " + esc(p.guest) : ""].filter(Boolean).join(" · ")}</div>` : ""}
           ${p.mounted ? "" : `<div class="t-sub">nicht angesteckt – beim nächsten Anstecken hier löschen</div>`}</td>
         <td data-l="Stände" class="num">${p.count}${p.protected ? `<div class="t-sub">${p.protected} geschützt, bleib${p.protected === 1 ? "t" : "en"}</div>` : ""}</td>
         <td data-l="Neueste">${fmtTime(p.last, true)}</td></tr>`).join("")}</tbody></table></div>
@@ -4092,7 +4095,7 @@ async function restoreGuest(el, token, g, source) {
   const srcSel = qs('[name="src"]', el);
   if (srcSel) srcSel.onchange = () => { src = +srcSel.value; loadSnaps(); };
   const delAll = qs("[data-delall]", el);
-  if (delAll) delAll.onclick = () => deleteGuestDialog(typ, String(g.vmid), g.name, () => go("/wiederherstellen"));
+  if (delAll) delAll.onclick = () => deleteGuestDialog(typ, String(g.vmid), g.name, () => go("/wiederherstellen"), g.node ? g.cluster : "");
   const queryAt = (t) => { const b = g.backups[src]; return `cluster=${enc(g.cluster)}&pbs=${enc(b.server)}&store=${enc(b.store)}${b.ns ? "&ns=" + enc(b.ns) : ""}&type=${typ}&bid=${g.vmid}&time=${t}`; };
   const query = () => queryAt(sel);
   // ver lets the file browser look at the other backups: versions of a file, open one of them.

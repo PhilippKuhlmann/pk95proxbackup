@@ -13,7 +13,7 @@ func (s *Server) guestBackups(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	out, err := s.C.FindGuestBackups(ctx, q.Get("type"), q.Get("bid"))
+	out, err := s.C.FindGuestBackups(ctx, q.Get("type"), q.Get("bid"), q.Get("cluster"))
 	if err != nil {
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return

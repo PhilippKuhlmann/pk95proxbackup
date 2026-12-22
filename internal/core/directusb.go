@@ -636,7 +636,8 @@ func (c *Core) RunBackupJob(ctx context.Context, clusterID, jobID string) (upids
 			continue
 		}
 		id := strconv.Itoa(g.VMID)
-		if job.All != 0 && !exclude[id] || job.All == 0 && include[id] {
+		switch {
+		case job.All != 0 && !exclude[id], job.Pool != "" && g.Pool == job.Pool, job.All == 0 && job.Pool == "" && include[id]:
 			perNode[g.Node] = append(perNode[g.Node], id)
 		}
 	}

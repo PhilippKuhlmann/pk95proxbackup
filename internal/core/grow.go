@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"pk95proxbackup/internal/prox"
 )
 
 // Enlarging a datastore of a Backup Server that runs as VM in a connected Proxmox VE: the
@@ -173,11 +176,20 @@ func (c *Core) PlanGrow(ctx context.Context, serverID, store string) (GrowPlan, 
 			return p, nil
 		}
 	}
-	if sts, err := pve.NodeStorages(ctx, vm.node, ""); err == nil {
-		for _, s := range sts {
-			if s.Storage == p.Storage {
-				p.Free = s.Avail
-			}
+	sts, err := pve.NodeStorages(ctx, vm.node, "")
+	switch {
+	case p.Pending: // only partition and filesystem follow: no space needed
+	case err != nil:
+		p.Problem = "Freier Platz auf " + p.Storage + " (" + vm.node + ") nicht lesbar: " + err.Error()
+	case !slices.ContainsFunc(sts, func(s prox.NodeStorage) bool { return s.Storage == p.Storage }):
+		p.Problem = "Den Speicher " + p.Storage + " gibt es auf " + vm.node + " nicht."
+	}
+	if p.Problem != "" {
+		return p, nil
+	}
+	for _, s := range sts {
+		if s.Storage == p.Storage {
+			p.Free = s.Avail
 		}
 	}
 	if p.Free < 1<<30 && !p.Pending {

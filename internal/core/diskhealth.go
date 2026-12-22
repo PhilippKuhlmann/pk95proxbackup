@@ -469,6 +469,16 @@ func (c *Core) updateHealth(known map[string]DiskHealth, h DiskHealth, uses map[
 		return
 	}
 	rep, err := smart()
+	if err != nil && had && old.LastCheck > 0 && old.Status != "unknown" {
+		// One failed read (a node that answers late, a disk that is busy) does not make the
+		// known values go away: they stay with their history, no message; next time again.
+		h.LastCheck, h.Smart, h.Status, h.Problems, h.Info = old.LastCheck, old.Smart, old.Status, old.Problems, old.Info
+		h.Note = "SMART-Werte zuletzt nicht lesbar: " + err.Error()
+		if err := c.St.Put(KindDiskHealth, h.ID, h); err != nil {
+			log.Printf("diskhealth: %v", err)
+		}
+		return
+	}
 	h.LastCheck = now.Unix()
 	h.Smart = rep
 	if had && old.Smart.MediaErrors >= 0 && rep.MediaErrors > old.Smart.MediaErrors {

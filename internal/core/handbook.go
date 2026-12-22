@@ -438,10 +438,11 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 		}()
 	}
 	var guests []GuestCoverage
+	var covErrs []string
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		guests, _ = c.Coverage(ctx)
+		guests, covErrs = c.Coverage(ctx)
 	}()
 	var guards []StorageGuard
 	var guardErrs []string
@@ -451,7 +452,7 @@ func (c *Core) BuildHandbook(ctx context.Context) Handbook {
 		guards, guardErrs = c.StorageGuards(ctx)
 	}()
 	wg.Wait()
-	for _, e := range guardErrs { // a delete right not read must not look like a change
+	for _, e := range slices.Concat(guardErrs, covErrs) { // what was not read must not look like a change
 		if !slices.Contains(h.Problems, e) {
 			h.Problems = append(h.Problems, e)
 		}

@@ -284,6 +284,7 @@ func (c *Core) Run(ctx context.Context) {
 	go c.narrowStorageReads(ctx)
 	c.resumeUpgrades()
 	c.resumeLocalPBS()
+	c.endInterruptedDR()
 	for {
 		if time.Since(localTry) > 2*time.Minute {
 			localTry = time.Now()

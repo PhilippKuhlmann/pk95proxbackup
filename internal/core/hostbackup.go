@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,7 +62,17 @@ type HostNodeState struct {
 type hostBackupRuntime struct {
 	mu   sync.Mutex
 	busy map[string]bool // cluster|node
+	// retry: clusters whose daily run did not reach Proxmox VE → next try, tries so far
+	retry map[string]hostRetry
 }
+
+type hostRetry struct {
+	At    time.Time
+	Tries int
+}
+
+// errHostUnreached: the run did not get as far as the nodes (Proxmox VE did not answer).
+var errHostUnreached = errors.New("Proxmox VE nicht erreicht")
 
 // HostSnap is one backup of a node.
 type HostSnap struct {
@@ -213,6 +224,18 @@ func (c *Core) SetHostBackup(ctx context.Context, cluster string, conf HostBacku
 		}
 		if !found {
 			errs["storage"] = "Einen Backup-Server-Speicher von Proxmox VE wählen."
+		} else if conf.Enabled {
+			var st prox.Storage
+			for _, x := range storages {
+				if x.Storage == conf.Storage && x.Type == "pbs" {
+					st = x
+				}
+			}
+			if _, _, names, err := hostAddrs(ctx, pve, PVECluster{}); err == nil {
+				if other, node := c.hostClash(ctx, cluster, st, names); other != "" {
+					errs["storage"] = hostClashText(other, node)
+				}
+			}
 		}
 	}
 	if len(errs) > 0 {
@@ -402,9 +425,16 @@ func (c *Core) scheduleHostBackups(now time.Time) {
 		}
 		due := lastDaily(conf.Time, now).Unix()
 		if started[id] < due {
+			c.hostBackup.mu.Lock()
+			r := c.hostBackup.retry[id]
+			c.hostBackup.mu.Unlock()
+			if now.Before(r.At) {
+				continue // Proxmox VE did not answer: again after the wait
+			}
+			prev := started[id]
 			started[id] = now.Unix()
 			changed = true
-			go c.runHostBackupsBG(id, "", true)
+			go c.runScheduledHostBackups(id, prev, now)
 			continue
 		}
 		for node, st := range states[id] {
@@ -414,6 +444,42 @@ func (c *Core) scheduleHostBackups(now time.Time) {
 		}
 	}
 	if changed {
+		_ = c.St.SetSetting("hostbackup-sched", started)
+	}
+}
+
+// runScheduledHostBackups runs the daily backup of a cluster. When it does not reach Proxmox VE,
+// no node records a failure that would be retried: the day counts as not started, and it is
+// tried again after an hour, three times at most.
+func (c *Core) runScheduledHostBackups(cluster string, prev int64, now time.Time) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Hour)
+	defer cancel()
+	err := c.runHostBackups(ctx, cluster, "", true)
+	c.hostBackup.mu.Lock()
+	defer c.hostBackup.mu.Unlock()
+	if c.hostBackup.retry == nil {
+		c.hostBackup.retry = map[string]hostRetry{}
+	}
+	if !errors.Is(err, errHostUnreached) {
+		delete(c.hostBackup.retry, cluster)
+		if err != nil {
+			log.Printf("hostbackup %s: %v", cluster, err)
+		}
+		return
+	}
+	log.Printf("hostbackup %s: %v", cluster, err)
+	r := c.hostBackup.retry[cluster]
+	r.Tries++
+	if r.Tries >= hostBackupTries {
+		delete(c.hostBackup.retry, cluster) // enough for today
+		return
+	}
+	r.At = now.Add(hostBackupRetryWait)
+	c.hostBackup.retry[cluster] = r
+	var started map[string]int64
+	_ = c.St.GetSetting("hostbackup-sched", &started)
+	if started != nil && started[cluster] == now.Unix() {
+		started[cluster] = prev
 		_ = c.St.SetSetting("hostbackup-sched", started)
 	}
 }
@@ -456,17 +522,21 @@ func (c *Core) runHostBackups(ctx context.Context, cluster, only string, fresh b
 	pve := c.PVEClient(cl)
 	addrs, online, names, err := hostAddrs(ctx, pve, cl)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errHostUnreached, err)
 	}
 	storages, err := pve.Storages(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errHostUnreached, err)
 	}
 	var st prox.Storage
 	for _, s := range storages {
 		if s.Storage == conf.Storage && s.Type == "pbs" {
 			st = s
 		}
+	}
+	var clashWith, clashNode string
+	if st.Storage != "" {
+		clashWith, clashNode = c.hostClash(ctx, cluster, st, names)
 	}
 	var errs []string
 	for _, n := range names {
@@ -483,7 +553,11 @@ func (c *Core) runHostBackups(ctx context.Context, cluster, only string, fresh b
 		if addr == "" {
 			addr = addrs[n]
 		}
-		if err := c.backupNode(ctx, cl, conf, st, n, addr, fresh); err != nil {
+		clash := ""
+		if n == clashNode {
+			clash = hostClashText(clashWith, n)
+		}
+		if err := c.backupNode(ctx, cl, conf, st, n, addr, fresh, clash); err != nil {
 			errs = append(errs, n+": "+err.Error())
 		}
 	}
@@ -510,7 +584,8 @@ func (c *Core) nodeRunner(cl PVECluster, conf HostBackupConf, node, addr string)
 		}}
 }
 
-func (c *Core) backupNode(ctx context.Context, cl PVECluster, conf HostBackupConf, st prox.Storage, node, addr string, fresh bool) error {
+// backupNode backs up one node; clash says why it must not (see hostClash).
+func (c *Core) backupNode(ctx context.Context, cl PVECluster, conf HostBackupConf, st prox.Storage, node, addr string, fresh bool, clash string) error {
 	key := cl.ID + "|" + node
 	c.hostBackup.mu.Lock()
 	if c.hostBackup.busy == nil {
@@ -533,6 +608,8 @@ func (c *Core) backupNode(ctx context.Context, cl PVECluster, conf HostBackupCon
 	switch {
 	case st.Storage == "":
 		err = fmt.Errorf("Speicher „%s“ gibt es in Proxmox VE nicht (mehr)", conf.Storage)
+	case clash != "":
+		err = errors.New(clash)
 	case addr == "":
 		err = errors.New("keine Adresse für SSH bekannt – bei den Einstellungen eintragen")
 	default:
@@ -823,4 +900,52 @@ func (c *Core) HostBackupIssues() []HostIssue {
 		}
 	}
 	return out
+}
+
+// hostClash finds another cluster whose host backup writes a node of the same name into the same
+// datastore and namespace (the group is host/<node>): both would share the group and the
+// retention of one would remove the backups of the other. The result is that cluster's name and
+// the node ("" if there is none, or the other cluster cannot be read).
+func (c *Core) hostClash(ctx context.Context, cluster string, st prox.Storage, nodes []string) (string, string) {
+	srv, ok := c.MatchServer(st)
+	if !ok {
+		return "", ""
+	}
+	clusters, _ := c.Clusters()
+	for _, other := range clusters {
+		conf, configured := c.hostConf(other.ID)
+		if other.ID == cluster || !configured || !conf.Enabled || conf.Storage == "" {
+			continue
+		}
+		pve := c.PVEClient(other)
+		storages, err := pve.Storages(ctx)
+		if err != nil {
+			continue
+		}
+		same := false
+		for _, x := range storages {
+			if x.Storage == conf.Storage && x.Type == "pbs" && x.Datastore == st.Datastore && x.Namespace == st.Namespace {
+				if s2, ok := c.MatchServer(x); ok && s2.ID == srv.ID {
+					same = true
+				}
+			}
+		}
+		if !same {
+			continue
+		}
+		list, err := pve.Nodes(ctx)
+		if err != nil {
+			continue
+		}
+		for _, n := range list {
+			if slices.Contains(nodes, n.Node) {
+				return other.Name, n.Node
+			}
+		}
+	}
+	return "", ""
+}
+
+func hostClashText(other, node string) string {
+	return fmt.Sprintf("Knoten %s gibt es auch in %s, dessen Host-Sicherung in denselben Datastore und Namespace schreibt – für einen der beiden einen Speicher mit eigenem Namespace wählen", node, other)
 }

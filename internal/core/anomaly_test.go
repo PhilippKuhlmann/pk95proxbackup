@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"pk95proxbackup/internal/core"
+	"pk95proxbackup/internal/fake"
 )
 
 // The demo PBS has two weeks of backups; the newest backup of VM 102 brought 74 GiB of new
@@ -229,4 +230,73 @@ func TestAnomalyNormals(t *testing.T) {
 	if o := got["vm/101"]; !o.Own || !o.Rule.Off || o.BurstAt != 0 || o.NormalUp == 0 {
 		t.Fatalf("vm/101: %+v", o)
 	}
+}
+
+// A report marked as checked while a scan reads the Backup Server stays checked: the scan merges
+// into the state as it is when it ends instead of writing back what it read at the start.
+func TestAnomalyAckDuringScan(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	now := time.Now()
+	c.ScanAnomalies(ctx, now)
+	open := c.OpenAnomalies()
+	if len(open) != 1 {
+		t.Fatalf("want one unusual backup, got %+v", open)
+	}
+	defer core.SetAnomalyMergeHookForTest(func() {
+		if _, err := c.AckAnomaly(ctx, open[0].ID, "admin"); err != nil {
+			t.Error(err)
+		}
+	})()
+	c.ScanAnomalies(ctx, now.Add(11*time.Minute))
+	if o := c.OpenAnomalies(); len(o) != 0 {
+		t.Fatalf("the scan undid the check: %+v", o)
+	}
+}
+
+// A backup task whose snapshots cannot be listed (datastore not mounted) is read again later,
+// not taken as seen without its size.
+func TestAnomalySnapshotListingFails(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	now := time.Now()
+	fake.Current.Local.SetMounted("backup", false)
+	c.ScanAnomalies(ctx, now)
+	fake.Current.Local.SetMounted("backup", true)
+	if n := len(c.Anomalies()); n != 0 {
+		t.Fatalf("judged without the snapshot sizes: %d", n)
+	}
+	c.ScanAnomalies(ctx, now.Add(11*time.Minute))
+	if open := c.OpenAnomalies(); len(open) != 1 || open[0].GuestID != "102" || open[0].Size == 0 {
+		t.Fatalf("the tasks were not read again: %+v", open)
+	}
+}
+
+// A report marked as checked more than 30 days ago leaves the list, but the normal value of the
+// guest keeps starting at its backup.
+func TestAnomalyCheckedOutlivesReport(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	now := time.Now()
+	at := now.Add(-40 * 24 * time.Hour).Unix()
+	old := core.BackupAnomaly{ID: "old", ServerID: "local", Store: "backup", Type: "vm", GuestID: "102", Time: at, Kind: "burst",
+		AckAt: now.Add(-31 * 24 * time.Hour).Unix(), AckBy: "admin"}
+	if err := c.St.SetSetting("anomalies", map[string]any{"version": 2, "list": []core.BackupAnomaly{old}}); err != nil {
+		t.Fatal(err)
+	}
+	c.ScanAnomalies(ctx, now)
+	for _, a := range c.Anomalies() {
+		if a.ID == "old" {
+			t.Fatal("old checked report kept in the list")
+		}
+	}
+	for _, g := range c.AnomalyNormals(ctx) {
+		if g.ServerID == "local" && g.Store == "backup" && g.Type == "vm" && g.GuestID == "102" && g.NS == "" {
+			if g.Since != at {
+				t.Fatalf("normal value starts at %d, want %d", g.Since, at)
+			}
+			return
+		}
+	}
+	t.Fatal("vm/102 has no normal value")
 }

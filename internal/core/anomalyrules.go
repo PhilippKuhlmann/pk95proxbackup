@@ -153,7 +153,7 @@ func (c *Core) AnomalyNormals(ctx context.Context) []GuestNormal {
 		}
 		guest := BackupAnomaly{ServerID: parts[0], Store: parts[1], NS: parts[2], Type: typ, GuestID: id}
 		last := hist[len(hist)-1]
-		since := normalSince(st.List, guest, math.MaxInt64)
+		since := normalSince(st, guest, math.MaxInt64)
 		base, need := normalBase(hist, math.MaxInt64, since)
 		rule := rules.For(typ, id)
 		_, own := rules.Guests[typ+"/"+id]

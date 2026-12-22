@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -263,6 +264,7 @@ func (c *Core) runDR(ctx context.Context, run *DRRun, pve *prox.PVE, cl PVEClust
 		c.drFailAll(run, "Sicherungen von "+run.Store+" nicht lesbar: "+err.Error())
 		return
 	}
+	snaps = c.DRCandidates(bg, run.Cluster, srv.ID, run.Store, snaps)
 	newest := map[string]prox.Snapshot{}
 	byTime := map[string]prox.Snapshot{}
 	for _, s := range snaps {
@@ -521,4 +523,75 @@ func (c *Core) RestoreEstimates(cluster string, sizes map[int]int64) map[int]Gue
 		}
 	}
 	return out
+}
+
+// DRCandidates narrows the backups of a datastore to those a recovery into cluster may restore
+// from. A guest with backups in several namespaces is taken from those the cluster's storages
+// write into, else from those no connected cluster writes into: VM 100 in another cluster's
+// namespace is another guest. Backups only another cluster wrote stay when there is nothing else
+// (a recovery into a new cluster).
+func (c *Core) DRCandidates(ctx context.Context, cluster, server, store string, snaps []prox.Snapshot) []prox.Snapshot {
+	owners := newBackupOwners()
+	clusters, _ := c.Clusters()
+	for _, cl := range clusters {
+		if sts, err := c.PVEClient(cl).Storages(ctx); err == nil {
+			owners.add(cl.ID, c.storageNamespaces(sts), nil)
+		}
+	}
+	rank := func(ns string) int {
+		w := owners.writersOf(server, store, ns)
+		switch {
+		case slices.Contains(w, cluster):
+			return 0
+		case len(w) == 0:
+			return 1
+		}
+		return 2
+	}
+	best := map[string]int{} // type/id → best rank of its namespaces
+	for _, s := range snaps {
+		k := s.Type + "/" + s.ID
+		if r, ok := best[k]; !ok || rank(s.NS) < r {
+			best[k] = rank(s.NS)
+		}
+	}
+	out := make([]prox.Snapshot, 0, len(snaps))
+	for _, s := range snaps {
+		if rank(s.NS) == best[s.Type+"/"+s.ID] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// endInterruptedDR closes the recoveries that were running when the appliance stopped: nothing
+// carries them on after a restart.
+func (c *Core) endInterruptedDR() {
+	runs, _ := store.List[DRRun](c.St, KindDRRun)
+	now := time.Now().Unix()
+	for _, r := range runs {
+		drMu.Lock()
+		cur := drCur != nil && drCur.ID == r.ID
+		drMu.Unlock()
+		if r.Status != "running" || cur {
+			continue
+		}
+		done := 0
+		for i := range r.Guests {
+			g := &r.Guests[i]
+			switch g.Status {
+			case "waiting":
+				g.Status, g.Info = "skipped", "Nicht mehr ausgeführt – Appliance neu gestartet"
+			case "restoring", "starting":
+				g.Status, g.Phase, g.Info = "error", "", "Unterbrochen – Appliance neu gestartet, Stand in Proxmox VE prüfen"
+			case "ok", "warning":
+				done++
+			}
+		}
+		r.Status, r.Stopping, r.End = "error", false, now
+		_ = c.St.Put(KindDRRun, r.ID, r)
+		c.Event("critical", drSource, "Notfall-Wiederherstellung unterbrochen",
+			fmt.Sprintf("Die Wiederherstellung aus %s / %s nach %s / %s lief noch, als die Appliance neu startete. %d von %d Servern sind zurück. Bitte die übrigen neu starten.",
+				r.ServerName, r.Store, r.ClusterName, r.Node, done, len(r.Guests)))
+	}
 }

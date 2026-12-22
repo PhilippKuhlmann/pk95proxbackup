@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sort"
@@ -26,6 +27,12 @@ type GuestBackupPlace struct {
 	Protected  int    `json:"protected"`
 	Last       int64  `json:"last"`
 	Mounted    bool   `json:"mounted"` // false: a disk that is not plugged in (known from its last read)
+	// Cluster names the Proxmox VE whose storages write there ("" for copies and USB disks).
+	Cluster string `json:"cluster,omitempty"`
+	Guest   string `json:"guest,omitempty"` // name in the newest backup there
+	// Match: the backups there belong to the guest the dialog is for (see backupOwners); only
+	// those are chosen at first. VM 100 of another cluster is another guest.
+	Match bool `json:"match"`
 }
 
 // GuestBackups is what the appliance knows about the backups of a guest.
@@ -49,8 +56,9 @@ func checkGuestID(typ, id string) error {
 	return nil
 }
 
-// FindGuestBackups lists the datastores with backups of a guest.
-func (c *Core) FindGuestBackups(ctx context.Context, typ, id string) (GuestBackups, error) {
+// FindGuestBackups lists the datastores with backups of a guest; cluster is the Proxmox VE the
+// guest belongs to ("": the one that has it, if only one does).
+func (c *Core) FindGuestBackups(ctx context.Context, typ, id, cluster string) (GuestBackups, error) {
 	if err := checkGuestID(typ, id); err != nil {
 		return GuestBackups{}, err
 	}
@@ -98,10 +106,13 @@ func (c *Core) FindGuestBackups(ctx context.Context, typ, id string) (GuestBacku
 				}
 				if !pl.Mounted {
 					if g, ok := c.StoreContentCached(srv.ID, u.Store).Groups[group]; ok && g.Count > 0 {
-						pl.Count, pl.Last, pl.NS = g.Count, g.Last, g.NS
-						mu.Lock()
-						out.Places = append(out.Places, pl)
-						mu.Unlock()
+						for ns, n := range g.namespaces() {
+							x := pl
+							x.Count, x.Last, x.NS = n.Count, n.Last, ns
+							mu.Lock()
+							out.Places = append(out.Places, x)
+							mu.Unlock()
+						}
 					}
 					continue
 				}
@@ -131,7 +142,10 @@ func (c *Core) FindGuestBackups(ctx context.Context, typ, id string) (GuestBacku
 					if sn.Protected {
 						p.Protected++
 					}
-					p.Last = max(p.Last, sn.Time)
+					if sn.Time > p.Last {
+						p.Last = sn.Time
+						p.Guest = strings.TrimSpace(strings.SplitN(sn.Comment, "\n", 2)[0])
+					}
 					mu.Lock()
 					if sn.Comment != "" && sn.Time > newest {
 						newest, out.Name = sn.Time, sn.Comment
@@ -146,24 +160,51 @@ func (c *Core) FindGuestBackups(ctx context.Context, typ, id string) (GuestBacku
 			}
 		}()
 	}
-	// still in a backup job of a cluster?
+	// still in a backup job of a cluster? And which cluster writes where.
 	clusters, _ := c.Clusters()
+	owners := newBackupOwners()
+	clusterName := map[string]string{}
+	var has []string // clusters with this guest
+	unsure := false  // a cluster did not say which guests it has or where it writes
 	liveName := ""
 	for _, cl := range clusters {
+		clusterName[cl.ID] = cl.Name
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			pve := c.PVEClient(cl)
 			guests, err := pve.Guests(ctx)
 			if err != nil {
+				mu.Lock()
+				out.Errors = append(out.Errors, cl.Name+": "+err.Error())
+				unsure = true
+				mu.Unlock()
 				return
 			}
+			var written []string
+			if sts, err := pve.Storages(ctx); err == nil {
+				written = c.storageNamespaces(sts)
+			} else {
+				mu.Lock()
+				out.Errors = append(out.Errors, cl.Name+": Speicher nicht lesbar ("+err.Error()+")")
+				unsure = true
+				mu.Unlock()
+			}
+			mu.Lock()
+			owners.add(cl.ID, written, guests)
+			mu.Unlock()
 			for _, g := range guests {
 				if strconv.Itoa(g.VMID) != id || (g.Type == "lxc") != (typ == "ct") {
 					continue
 				}
+				mu.Lock()
+				has = append(has, cl.ID)
+				mu.Unlock()
 				nb, err := pve.NotBackedUp(ctx)
 				if err != nil {
+					mu.Lock()
+					out.Errors = append(out.Errors, cl.Name+": Sicherungsjobs nicht lesbar ("+err.Error()+")")
+					mu.Unlock()
 					return
 				}
 				in := true
@@ -185,6 +226,27 @@ func (c *Core) FindGuestBackups(ctx context.Context, typ, id string) (GuestBacku
 	if liveName != "" {
 		out.Name = liveName
 	}
+	if cluster == "" && len(has) == 1 {
+		cluster = has[0]
+	}
+	vmid, _ := strconv.Atoi(id)
+	for i := range out.Places {
+		p := &out.Places[i]
+		var names []string
+		for _, cl := range owners.writersOf(p.Server, p.Store, p.NS) {
+			names = append(names, cmp.Or(clusterName[cl], cl))
+		}
+		sort.Strings(names)
+		p.Cluster = strings.Join(names, ", ")
+		switch {
+		case unsure && len(names) == 0: // may belong to the cluster that did not answer
+		case cluster != "":
+			p.Match = owners.belongs(cluster, vmid, p.Server, p.Store, p.NS)
+		default: // the guest is gone: all its backups, unless another cluster has the ID
+			p.Match = !unsure && len(owners.vmids[vmid]) == 0
+		}
+	}
+	sort.Strings(out.Errors)
 	sort.Slice(out.Places, func(i, j int) bool {
 		a, b := out.Places[i], out.Places[j]
 		if a.ServerName != b.ServerName {

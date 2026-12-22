@@ -83,7 +83,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 
 <section><h2>Je Server</h2>{{if .R.Guests}}<div style="overflow-x:auto"><table>
 <thead><tr><th>Server</th><th>Ergebnis</th><th class="num">Erfolgreich</th><th class="num">Fehlgeschlagen</th><th class="num">Tage mit Sicherung</th><th class="num">Längste Lücke</th><th>Zuletzt gesichert</th><th>Restore-Test</th></tr></thead><tbody>
-{{range .R.Guests}}<tr><td><span class="tag">{{.Kind}}</span> <b>{{.ID}}</b> {{.Name}}{{if .Gone}}<div class="sub">nicht mehr in Proxmox VE</div>{{end}}</td>
+{{range .R.Guests}}<tr><td><span class="tag">{{.Kind}}</span> <b>{{.ID}}</b> {{.Name}}{{if .Cluster}}<div class="sub">{{.Cluster}}</div>{{end}}{{if .Gone}}<div class="sub">nicht mehr in Proxmox VE</div>{{end}}</td>
 <td><span class="pill c-{{.Status}}">{{word .Status}}</span></td>
 <td class="num">{{.OK}}</td><td class="num">{{if .Failed}}<span class="err">{{.Failed}}</span>{{else}}0{{end}}</td>
 <td class="num">{{.Days}} von {{$.R.Days}} ({{pct .Days $.R.Days}} %)</td><td class="num">{{if .MaxGap}}{{.MaxGap}} {{if eq .MaxGap 1}}Tag{{else}}Tage{{end}}{{else}}–{{end}}</td>
@@ -93,7 +93,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 
 <section><h2>Wo die Sicherungen heute liegen</h2><div style="overflow-x:auto"><table>
 <thead><tr><th>Server</th><th>Ort</th><th>Art</th><th class="num">Stände</th><th>Neuester Stand</th></tr></thead><tbody>
-{{range .R.Guests}}{{$g := .}}{{range $i, $c := .Copies}}<tr><td>{{if not $i}}<span class="tag">{{$g.Kind}}</span> <b>{{$g.ID}}</b> {{$g.Name}}{{end}}</td><td>{{$c.Where}}</td><td>{{kindName $c.Kind}}</td><td class="num">{{$c.Count}}</td>
+{{range .R.Guests}}{{$g := .}}{{range $i, $c := .Copies}}<tr><td>{{if not $i}}<span class="tag">{{$g.Kind}}</span> <b>{{$g.ID}}</b> {{$g.Name}}{{if $g.Cluster}}<div class="sub">{{$g.Cluster}}</div>{{end}}{{end}}</td><td>{{$c.Where}}</td><td>{{kindName $c.Kind}}</td><td class="num">{{$c.Count}}</td>
 <td class="nowrap num">{{dayTime $c.Last}}{{if $c.Seen}}<div class="sub">Platte zuletzt gelesen {{day $c.Seen}}</div>{{end}}</td></tr>{{else}}<tr><td><span class="tag">{{$g.Kind}}</span> <b>{{$g.ID}}</b> {{$g.Name}}</td><td colspan="4" class="err">keine Sicherung gefunden</td></tr>{{end}}{{end}}
 </tbody></table></div></section>
 

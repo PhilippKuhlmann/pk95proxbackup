@@ -61,7 +61,7 @@ func TestJobCards(t *testing.T) {
 		return n
 	}
 	pve := by["pve:cluster:backup-nightly"]
-	if len(pve.Runs) != 12 || count(pve.Runs, "warning") != 1 || pve.Status != "ok" || pve.What != "Alle VMs und Container außer 3" || pve.Target != "Diese Appliance (pk95-backup) / backup" {
+	if len(pve.Runs) != 12 || count(pve.Runs, "warning") != 1 || pve.Status != "ok" || pve.What != "Alle VMs und Container außer 112, 120, 130" || pve.Target != "Diese Appliance (pk95-backup) / backup" {
 		t.Fatalf("backup job: %+v", pve)
 	}
 	if r := pve.Runs[len(pve.Runs)-1]; r.OK != 5 || r.Failed != 0 || r.Bytes == 0 {

@@ -138,6 +138,7 @@ type Guest struct {
 	MaxMem   int64   `json:"maxmem"`
 	CPU      float64 `json:"cpu"`
 	Tags     string  `json:"tags"`
+	Pool     string  `json:"pool,omitempty"` // resource pool the guest is in
 }
 
 // Guests lists all VMs and containers of the cluster.
@@ -252,6 +253,7 @@ type BackupJob struct {
 	VMID          string    `json:"vmid,omitempty"`
 	All           int       `json:"all,omitempty"`
 	Exclude       string    `json:"exclude,omitempty"`
+	Pool          string    `json:"pool,omitempty"` // the guests of a resource pool
 	Node          string    `json:"node,omitempty"`
 	Comment       string    `json:"comment,omitempty"`
 	NotesTemplate string    `json:"notes-template,omitempty"`
