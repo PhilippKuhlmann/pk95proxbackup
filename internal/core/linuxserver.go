@@ -1093,6 +1093,8 @@ func (c *Core) LinuxPreset(ctx context.Context, pbsID string) (LinuxServer, stri
 		if err != nil {
 			continue
 		}
+		// the order of the server's list is not fixed: the same proposal every time
+		sort.SliceStable(cfgs, func(i, j int) bool { return cfgs[i].Name < cfgs[j].Name })
 		for _, d := range cfgs {
 			if d.BackingDevice == "" && d.Maintenance == "" {
 				ls.Server, ls.Store = t.ID, d.Name
