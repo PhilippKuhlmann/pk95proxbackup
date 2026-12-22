@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -227,7 +228,8 @@ func (c *Core) SetStorageGuard(ctx context.Context, clusterID, storage string, o
 		if err := pbs.SetACL(ctx, path, "DatastoreBackup", g.AuthID); err != nil {
 			return g, fmt.Errorf("Rechte setzen: %w", err)
 		}
-		if err := c.GrantStorageRead(ctx, srv, g.Datastore, g.Namespace, g.AuthID); err != nil {
+		// the read right only where the appliance granted it, not where storage.cfg says now
+		if _, err := c.GrantRecordedRead(ctx, srv, g.Datastore, g.Namespace, g.AuthID); err != nil {
 			return g, err
 		}
 		for _, a := range acls {
@@ -280,6 +282,9 @@ func (c *Core) GrantStorageRead(ctx context.Context, srv PBSServer, store, ns, a
 	if authID == "" || strings.HasPrefix(authID, "root@pam") {
 		return nil
 	}
+	if IsSelfBackupNS(ns) {
+		return fmt.Errorf("der Namespace %s gehört der Sicherung der Appliance", SelfBackupNS)
+	}
 	pbs := c.PBSClient(srv)
 	acls, err := pbs.ACLs(ctx)
 	if err != nil {
@@ -330,6 +335,129 @@ func hasReader(acls []prox.ACL, id, path string) bool {
 // readRoles may read every backup of a datastore.
 var readRoles = []string{"Admin", "DatastoreAdmin", "DatastoreReader", "DatastoreAudit"}
 
+// ---------- record of the storages the appliance created ----------
+
+// StorageGrant is what the appliance granted the PBS token of a Proxmox VE storage it
+// created. Read rights are granted from this record only: the storage definition in Proxmox
+// VE belongs to the cluster, whose root could point it at another namespace.
+type StorageGrant struct {
+	Server  string `json:"server"`
+	Store   string `json:"store"`
+	NS      string `json:"ns,omitempty"`
+	Token   string `json:"token"`
+	Cluster string `json:"cluster,omitempty"`
+	Storage string `json:"storage,omitempty"`
+}
+
+const storageGrantsSetting = "storage-grants"
+
+var storageGrantsMu sync.Mutex
+
+func storageGrantKey(srvID, store, token string) string { return srvID + "|" + store + "|" + token }
+
+func (c *Core) storageGrants() map[string]StorageGrant {
+	m := map[string]StorageGrant{}
+	_ = c.St.GetSetting(storageGrantsSetting, &m)
+	return m
+}
+
+// RecordStorageGrant writes down the namespace a new storage token may read.
+func (c *Core) RecordStorageGrant(g StorageGrant) error {
+	storageGrantsMu.Lock()
+	defer storageGrantsMu.Unlock()
+	m := c.storageGrants()
+	m[storageGrantKey(g.Server, g.Store, g.Token)] = g
+	return c.St.SetSetting(storageGrantsSetting, m)
+}
+
+// forgetStorageGrants removes the records that match.
+func (c *Core) forgetStorageGrants(match func(StorageGrant) bool) {
+	storageGrantsMu.Lock()
+	defer storageGrantsMu.Unlock()
+	m := c.storageGrants()
+	n := len(m)
+	maps.DeleteFunc(m, func(_ string, g StorageGrant) bool { return match(g) })
+	if len(m) != n {
+		if err := c.St.SetSetting(storageGrantsSetting, m); err != nil {
+			log.Printf("storage grants: %v", err)
+		}
+	}
+}
+
+// recordedNS returns the namespace the appliance granted token on a datastore. Storages of
+// versions before the record are taken over once from what the Backup Server shows: a
+// non-propagating read right names the namespace; a datastore-wide one (versions before 1.79)
+// could read everything, so narrowing it to the namespace of storage.cfg takes rights away
+// only. Without either nothing is granted.
+func (c *Core) recordedNS(ctx context.Context, srv PBSServer, store, token, cfgNS string) (string, bool, error) {
+	if g, ok := c.storageGrants()[storageGrantKey(srv.ID, store, token)]; ok {
+		return g.NS, true, nil
+	}
+	acls, err := c.PBSClient(srv).ACLs(ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("Rechte auf %s lesen: %w", srv.Name, err)
+	}
+	ns, ok := nsFromACLs(acls, store, token, cfgNS)
+	if !ok || IsSelfBackupNS(ns) {
+		return "", false, nil
+	}
+	if err := c.RecordStorageGrant(StorageGrant{Server: srv.ID, Store: store, NS: ns, Token: token}); err != nil {
+		return "", false, err
+	}
+	return ns, true, nil
+}
+
+func nsFromACLs(acls []prox.ACL, store, token, cfgNS string) (string, bool) {
+	wide := false
+	var paths []string
+	for _, a := range acls {
+		if a.UGID != token || !slices.Contains(readRoles, a.Role) {
+			continue
+		}
+		switch {
+		case a.Path == "/datastore/"+store:
+			if a.Propagate {
+				wide = true
+			} else {
+				paths = append(paths, "")
+			}
+		case strings.HasPrefix(a.Path, "/datastore/"+store+"/"):
+			if !a.Propagate {
+				paths = append(paths, strings.TrimPrefix(a.Path, "/datastore/"+store+"/"))
+			}
+		case a.Propagate && (a.Path == "/" || a.Path == "/datastore"):
+			wide = true
+		}
+	}
+	switch {
+	case wide, slices.Contains(paths, strings.Trim(cfgNS, "/")):
+		return strings.Trim(cfgNS, "/"), true
+	case len(paths) == 1:
+		return paths[0], true
+	}
+	return "", false
+}
+
+// GrantRecordedRead gives the token of a storage the appliance created the read right on the
+// namespace it was created for. match is false when the storage now names another namespace
+// than the recorded one: then nothing is granted, and the storage does not read what its
+// definition says. Other logins, and tokens the appliance has no record or trace of, get
+// nothing (match stays true: they read what they could read before).
+func (c *Core) GrantRecordedRead(ctx context.Context, srv PBSServer, store, cfgNS, token string) (match bool, err error) {
+	if !strings.HasPrefix(token, ApplianceStorageUser+"!") {
+		return true, nil
+	}
+	ns, known, err := c.recordedNS(ctx, srv, store, token, cfgNS)
+	if err != nil || !known {
+		return true, err
+	}
+	if ns != strings.Trim(cfgNS, "/") {
+		log.Printf("read right %s on %s/%s: storage names namespace %q, granted was %q – not granted", token, srv.Name, store, cfgNS, ns)
+		return false, nil
+	}
+	return true, c.GrantStorageRead(ctx, srv, store, ns, token)
+}
+
 // narrowStorageReads narrows the datastore-wide read rights the appliance gave its storage
 // tokens in earlier versions to the namespace of each storage (once after the start).
 func (c *Core) narrowStorageReads(ctx context.Context) {
@@ -350,11 +478,145 @@ func (c *Core) narrowStorageReads(ctx context.Context) {
 				continue
 			}
 			sctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			if err := c.GrantStorageRead(sctx, srv, st.Datastore, st.Namespace, st.Username); err != nil {
+			if _, err := c.GrantRecordedRead(sctx, srv, st.Datastore, st.Namespace, st.Username); err != nil {
 				log.Printf("read right %s/%s: %v", cl.Name, st.Storage, err)
 			}
 			cancel()
 		}
+	}
+}
+
+// ---------- removing a datastore ----------
+
+// RetireDatastore takes away what pointed at a datastore that was removed from a Backup
+// Server: the Proxmox VE storages of all clusters that use it, the rights and storage tokens
+// the appliance created for it, and what the appliance noted about it. A datastore created
+// later under the same name starts without them. The result names the removed storages.
+func (c *Core) RetireDatastore(ctx context.Context, srv PBSServer, store string) ([]string, error) {
+	var removed, errs []string
+	clusters, _ := c.Clusters()
+	for _, cl := range clusters {
+		pve := c.PVEClient(cl)
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		storages, err := pve.Storages(cctx)
+		cancel()
+		if err != nil {
+			errs = append(errs, cl.Name+": "+err.Error())
+			continue
+		}
+		for _, st := range storages {
+			if st.Type != "pbs" || st.Datastore != store {
+				continue
+			}
+			if m, ok := c.MatchServer(st); !ok || m.ID != srv.ID {
+				continue
+			}
+			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			err := pve.DeleteStorage(cctx, st.Storage)
+			cancel()
+			if err != nil {
+				errs = append(errs, cl.Name+" / "+st.Storage+": "+err.Error())
+				continue
+			}
+			c.ForgetTestStorage(cl.ID, st.Storage)
+			name := st.Storage
+			if len(clusters) > 1 {
+				name += " (" + cl.Name + ")"
+			}
+			removed = append(removed, name)
+		}
+	}
+	if err := c.clearDatastoreGrants(ctx, srv, store); err != nil {
+		errs = append(errs, srv.Name+": "+err.Error())
+	}
+	c.forgetDatastoreState(srv.ID, store)
+	if len(errs) > 0 {
+		return removed, errors.New(strings.Join(errs, "; "))
+	}
+	return removed, nil
+}
+
+// ClearStaleGrants removes rights the appliance's logins still hold on a datastore name that
+// does not exist (left from a removed datastore), before a datastore of that name is created
+// or read in. A datastore that exists keeps its rights.
+func (c *Core) ClearStaleGrants(ctx context.Context, srv PBSServer, store string) error {
+	cfgs, err := c.PBSClient(srv).Datastores(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(cfgs, func(d prox.DatastoreConfig) bool { return d.Name == store }) {
+		return nil
+	}
+	return c.clearDatastoreGrants(ctx, srv, store)
+}
+
+// applianceLogin reports whether an auth id is one the appliance created on Backup Servers for
+// others: the Proxmox VE storage user and the copy user, and their tokens.
+func applianceLogin(id string) bool {
+	user, _, _ := strings.Cut(id, "!")
+	return user == ApplianceStorageUser || user == syncUser
+}
+
+// clearDatastoreGrants removes the rights of the appliance's storage and copy logins on a
+// datastore (and its namespaces), deletes storage tokens that are left without any right, and
+// forgets the records of both.
+func (c *Core) clearDatastoreGrants(ctx context.Context, srv PBSServer, store string) error {
+	pbs := c.PBSClient(srv)
+	acls, err := pbs.ACLs(ctx)
+	if err != nil {
+		return err
+	}
+	path := "/datastore/" + store
+	var errs []string
+	touched := map[string]bool{}
+	for _, a := range acls {
+		if !applianceLogin(a.UGID) || (a.Path != path && !strings.HasPrefix(a.Path, path+"/")) {
+			continue
+		}
+		if err := pbs.RemoveACL(ctx, a.Path, a.Role, a.UGID); err != nil {
+			errs = append(errs, a.UGID+" "+a.Path+": "+err.Error())
+			continue
+		}
+		touched[a.UGID] = true
+	}
+	// storage tokens with no right left are of no use: delete them
+	if len(touched) > 0 {
+		if left, err := pbs.ACLs(ctx); err == nil {
+			for id := range touched {
+				if !strings.HasPrefix(id, ApplianceStorageUser+"!") || slices.ContainsFunc(left, func(a prox.ACL) bool { return a.UGID == id }) {
+					continue
+				}
+				if err := pbs.DeleteToken(ctx, id); err != nil {
+					errs = append(errs, id+": "+err.Error())
+				}
+			}
+		}
+	}
+	c.forgetStorageGrants(func(g StorageGrant) bool { return g.Server == srv.ID && g.Store == store })
+	if err := c.forgetSyncStore(ctx, pbs, srv.ID, store); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// forgetDatastoreState drops what the appliance noted about a removed datastore: its backup
+// inventory and its automatic protections.
+func (c *Core) forgetDatastoreState(srvID, store string) {
+	deletionMu.Lock()
+	_ = c.St.DeleteSetting("inventory:" + srvID + "|" + store)
+	deletionMu.Unlock()
+	autoProtectMu.Lock()
+	defer autoProtectMu.Unlock()
+	st := c.autoProtect()
+	prefix := srvID + "|" + store + "|"
+	n := len(st.Protected) + len(st.Exempt)
+	maps.DeleteFunc(st.Protected, func(k string, _ int64) bool { return strings.HasPrefix(k, prefix) })
+	maps.DeleteFunc(st.Exempt, func(k string, _ bool) bool { return strings.HasPrefix(k, prefix) })
+	if len(st.Protected)+len(st.Exempt) != n {
+		_ = c.St.SetSetting("autoprotect", st)
 	}
 }
 
@@ -473,6 +735,13 @@ func (c *Core) RunAutoProtect(ctx context.Context) error {
 	var problems []string
 	servers, _ := c.Servers()
 	added, lifted := 0, 0
+	// a protection an open report of an unusual backup relies on stays until it is checked
+	kept := map[string]bool{}
+	for _, a := range c.OpenAnomalies() {
+		if a.Kept > 0 {
+			kept[snapKey(a.ServerID, a.Store, prox.Snapshot{NS: a.NS, Type: a.Type, ID: a.GuestID, Time: a.Kept})] = true
+		}
+	}
 	for _, srv := range servers {
 		pbs := c.PBSClient(srv)
 		stores, err := pbs.Datastores(ctx)
@@ -514,7 +783,7 @@ func (c *Core) RunAutoProtect(ctx context.Context) error {
 			}
 			prefix := srv.ID + "|" + ds.Name + "|"
 			for k := range st.Protected {
-				if !strings.HasPrefix(k, prefix) || wanted[k] {
+				if !strings.HasPrefix(k, prefix) || wanted[k] || kept[k] {
 					continue
 				}
 				if s, ok := exists[k]; ok && s.Protected {
@@ -574,7 +843,22 @@ func (c *Core) ProtectSnapshot(ctx context.Context, srvID, store, ns, typ, id st
 
 type inventory struct {
 	At     int64          `json:"at"`
-	Groups map[string]int `json:"groups"`
+	Groups map[string]int `json:"groups"` // invGroup → number of backups
+	// Newest is the time of the newest backup of each group: a retention removes old backups
+	// only, whoever wipes out backups takes the newest ones too.
+	Newest map[string]int64 `json:"newest,omitempty"`
+	// V 2: groups per namespace (before: one count per type/id over all namespaces)
+	V int `json:"v,omitempty"`
+}
+
+const inventoryVersion = 2
+
+// invGroup is the key of a backup group in an inventory.
+func invGroup(ns, typ, id string) string {
+	if ns == "" {
+		return typ + "/" + id
+	}
+	return ns + ": " + typ + "/" + id
 }
 
 const deletionWatchEvery = 10 * time.Minute
@@ -611,40 +895,51 @@ func (c *Core) WatchDeletions(ctx context.Context) {
 			if ds.BackingDevice != "" {
 				continue
 			}
-			// every namespace; a guest counts once over all of them
+			// every namespace, each on its own: one cluster's guest is not another's of the same ID
 			snaps, err := pbs.AllSnapshots(ctx, ds.Name)
 			if err != nil {
 				continue
 			}
-			cur := inventory{At: time.Now().Unix(), Groups: map[string]int{}}
+			cur := inventory{At: time.Now().Unix(), Groups: map[string]int{}, Newest: map[string]int64{}, V: inventoryVersion}
+			present := map[string]bool{}
 			for _, s := range snaps {
-				cur.Groups[s.Type+"/"+s.ID]++
+				g := invGroup(s.NS, s.Type, s.ID)
+				cur.Groups[g]++
+				cur.Newest[g] = max(cur.Newest[g], s.Time)
+				present[g+"@"+strconv.FormatInt(s.Time, 10)] = true
 			}
 			key := "inventory:" + srv.ID + "|" + ds.Name
 			var prev inventory
 			_ = c.St.GetSetting(key, &prev)
 			_ = c.St.SetSetting(key, cur)
-			if prev.At == 0 {
-				continue
+			if prev.At == 0 || prev.V < inventoryVersion {
+				continue // first look, or counted the old way
 			}
-			c.judgeDeletions(ctx, srv, ds.Name, prev, cur)
+			c.judgeDeletions(ctx, srv, ds.Name, prev, cur, present)
 		}
 	}
 }
 
-func (c *Core) judgeDeletions(ctx context.Context, srv PBSServer, store string, prev, cur inventory) {
-	total, removed := 0, 0
+// judgeDeletions raises the alarm when whole groups vanished, or when many backups vanished in
+// groups that lost their newest backup. Prune jobs and the retention of Proxmox VE remove old
+// backups only and keep the newest one, so they raise no alarm however many they remove.
+func (c *Core) judgeDeletions(ctx context.Context, srv PBSServer, store string, prev, cur inventory, present map[string]bool) {
+	total, removed, suspicious := 0, 0, 0
 	var vanished []string
 	for g, n := range prev.Groups {
 		total += n
-		if m := cur.Groups[g]; m < n {
+		m := cur.Groups[g]
+		if m < n {
 			removed += n - m
-			if m == 0 {
-				vanished = append(vanished, g)
-			}
+		}
+		if m == 0 {
+			vanished = append(vanished, g)
+		}
+		if t := prev.Newest[g]; m < n && (m == 0 || (t != 0 && !present[g+"@"+strconv.FormatInt(t, 10)])) {
+			suspicious += n - m
 		}
 	}
-	mass := removed >= 5 && removed*5 >= total
+	mass := suspicious >= 5 && suspicious*5 >= total
 	if len(vanished) == 0 && !mass {
 		return
 	}
@@ -653,8 +948,8 @@ func (c *Core) judgeDeletions(ctx context.Context, srv PBSServer, store string, 
 	var lines []string
 	for _, g := range vanished {
 		name := ""
-		if _, id, ok := strings.Cut(g, "/"); ok && names[id] != "" {
-			name = " " + names[id]
+		if i := strings.LastIndex(g, "/"); i >= 0 && names[g[i+1:]] != "" {
+			name = " " + names[g[i+1:]]
 		}
 		lines = append(lines, fmt.Sprintf("%s%s: alle %d Sicherungen weg", g, name, prev.Groups[g]))
 	}
@@ -674,12 +969,12 @@ func (c *Core) judgeDeletions(ctx context.Context, srv PBSServer, store string, 
 }
 
 // ForgetSnapshot notes a deletion the appliance made itself, so it raises no alarm.
-func (c *Core) ForgetSnapshot(srvID, store, typ, id string) {
-	c.forgetSnapshots(srvID, store, typ, id, 1)
+func (c *Core) ForgetSnapshot(srvID, store, ns, typ, id string) {
+	c.forgetSnapshots(srvID, store, ns, typ, id, 1)
 }
 
 // forgetSnapshots notes that n backups of a group were deleted on purpose.
-func (c *Core) forgetSnapshots(srvID, store, typ, id string, n int) {
+func (c *Core) forgetSnapshots(srvID, store, ns, typ, id string, n int) {
 	if n <= 0 {
 		return
 	}
@@ -690,12 +985,14 @@ func (c *Core) forgetSnapshots(srvID, store, typ, id string, n int) {
 	if c.St.GetSetting(key, &inv) != nil || inv.At == 0 {
 		return
 	}
-	g := typ + "/" + id
+	g := invGroup(ns, typ, id)
 	if inv.Groups[g] > 0 {
 		inv.Groups[g] -= n
 		if inv.Groups[g] <= 0 {
 			delete(inv.Groups, g)
 		}
+		// which one went is not known: the newest may have been among them
+		delete(inv.Newest, g)
 		_ = c.St.SetSetting(key, inv)
 	}
 }

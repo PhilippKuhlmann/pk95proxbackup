@@ -46,7 +46,8 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   Restore-Tests die Dienste in Containern prüfen.
 - **Sicherung der Appliance selbst:** Datenbank, SSH-Schlüssel, Zertifikat und die Konfiguration des lokalen PBS
   (`/etc/proxmox-backup`, Mount-Units) werden täglich mit einem Wiederherstellungs-Passwort verschlüsselt (AES-256-GCM,
-  scrypt) als Gruppe `host/pk95proxbackup` in die Datastores geschrieben und wandern so auf die Wechselplatten. Das Ziel
+  scrypt) als Gruppe `host/pk95proxbackup` im Namespace `pk95-appliance` in die Datastores geschrieben (dort hat kein
+  Proxmox-VE-Speicher Leserechte) und wandern so auf die Wechselplatten. Das Ziel
   ist wählbar (Einstellungen → Sicherung der Appliance → Ziel): automatisch alle festen Datastores der Appliance (ohne
   eigenen Backup-Server: aller Backup-Server) oder selbst gewählte, auch auf einem externen PBS. Eine
   neue Appliance lässt sich bei der Ersteinrichtung aus der Datei oder später aus einem Datastore wiederherstellen.

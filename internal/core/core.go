@@ -108,9 +108,9 @@ type Core struct {
 	// InstallBinary replaces the program with a downloaded release (nil = swap the file on
 	// disk; the demo sets a simulation).
 	InstallBinary func(ctx context.Context, bin []byte, version string) error
-	// UploadSelfBackup stores the encrypted configuration in a datastore (nil = with
-	// proxmox-backup-client; the demo sets a simulation).
-	UploadSelfBackup func(ctx context.Context, srv PBSServer, store string, data []byte) error
+	// UploadSelfBackup stores the encrypted configuration in a namespace of a datastore with
+	// backup time t (nil = with proxmox-backup-client; the demo sets a simulation).
+	UploadSelfBackup func(ctx context.Context, srv PBSServer, store, ns string, t int64, data []byte) error
 	// NetDial replaces the TCP connection that checks a port (demo, tests; nil = connect).
 	NetDial func(ctx context.Context, addr string) error
 	// NodeRunner replaces the SSH connection to a Proxmox VE node (demo, tests; nil = SSH).

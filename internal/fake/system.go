@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,21 +50,75 @@ func (p *PBS) serveSmart(w http.ResponseWriter, disk string) {
 }
 
 // AddBlob stores a backup that consists of one file (as proxmox-backup-client does with
-// "name.conf:path").
+// "name.conf:path") in the root namespace.
 func (p *PBS) AddBlob(st, typ, id string, t int64, file string, b []byte) bool {
+	return p.AddBlobNS(st, "", typ, id, t, file, b)
+}
+
+// AddBlobNS is AddBlob for a namespace ("" = the root namespace).
+func (p *PBS) AddBlobNS(st, ns, typ, id string, t int64, file string, b []byte) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.stores[st]
 	if s == nil || !s.mounted {
 		return false
 	}
-	s.snaps = append(s.snaps, prox.Snapshot{Type: typ, ID: id, Time: t, Size: int64(len(b)), Owner: "root@pam!pk95proxbackup"})
-	p.blobs[st+"/"+typ+"/"+id+"/"+strconv.FormatInt(t, 10)+"/"+file] = b
+	s.snaps = append(s.snaps, prox.Snapshot{NS: ns, Type: typ, ID: id, Time: t, Size: int64(len(b)), Owner: "root@pam!pk95proxbackup"})
+	p.blobs[blobKey(st, ns, typ, id, strconv.FormatInt(t, 10), file)] = b
 	return true
 }
 
-func (p *PBS) blob(st, typ, id, t, file string) ([]byte, bool) {
-	b, ok := p.blobs[st+"/"+typ+"/"+id+"/"+t+"/"+file]
+// UploadBlob stores a backup of one file like proxmox-backup-client does: the namespace must
+// exist, and like PBS it refuses a backup time that is not newer than the last one of the group
+// and a group that belongs to someone else.
+func (p *PBS) UploadBlob(st, ns, owner, typ, id string, t int64, file string, b []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.stores[st]
+	if s == nil || !s.mounted {
+		return fmt.Errorf("datastore '%s' is not available", st)
+	}
+	if !slices.Contains(storeNamespaces(s), ns) {
+		return fmt.Errorf("namespace '%s' does not exist", ns)
+	}
+	for _, sn := range s.snaps {
+		if sn.NS != ns || sn.Type != typ || sn.ID != id {
+			continue
+		}
+		if sn.Owner != owner {
+			return fmt.Errorf("backup owner check failed (%s != %s)", owner, sn.Owner)
+		}
+		if sn.Time >= t {
+			return fmt.Errorf("backup timestamp is older than last backup")
+		}
+	}
+	s.snaps = append(s.snaps, prox.Snapshot{NS: ns, Type: typ, ID: id, Time: t, Size: int64(len(b)), Owner: owner})
+	p.blobs[blobKey(st, ns, typ, id, strconv.FormatInt(t, 10), file)] = b
+	return nil
+}
+
+// SetOwner hands a group of a namespace to another owner (for tests).
+func (p *PBS) SetOwner(st, ns, typ, id, owner string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s := p.stores[st]; s != nil {
+		for i := range s.snaps {
+			if sn := s.snaps[i]; sn.NS == ns && sn.Type == typ && sn.ID == id {
+				s.snaps[i].Owner = owner
+			}
+		}
+	}
+}
+
+func blobKey(st, ns, typ, id, t, file string) string {
+	if ns != "" {
+		st += "/" + ns + ":"
+	}
+	return st + "/" + typ + "/" + id + "/" + t + "/" + file
+}
+
+func (p *PBS) blob(st, ns, typ, id, t, file string) ([]byte, bool) {
+	b, ok := p.blobs[blobKey(st, ns, typ, id, t, file)]
 	return b, ok
 }
 

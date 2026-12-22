@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -288,6 +289,15 @@ func (s *Server) connectStoreTo(ctx context.Context, targets []connectTarget, sr
 	var done []connectedStore
 	var problems []string
 	newKey := ""
+	// Several Proxmox VE on one datastore: each gets a namespace of its own, so that the
+	// storage of one cannot read the backups of the others (in a shared root namespace it could).
+	clusters := map[string]bool{}
+	for _, t := range targets {
+		if _, err := s.C.Cluster(t.Cluster); err == nil {
+			clusters[t.Cluster] = true
+		}
+	}
+	separate := len(clusters) > 1
 	seen := map[string]bool{}
 	for _, t := range targets {
 		id := t.Cluster
@@ -304,7 +314,11 @@ func (s *Server) connectStoreTo(ctx context.Context, targets []connectTarget, sr
 		if newKey != "" {
 			key = newKey
 		}
-		name, created, errs, err := s.connectStore(ctx, id, srvID, store, "", "", key, t.Nodes)
+		ns := ""
+		if separate {
+			ns = clusterNamespace(id)
+		}
+		name, created, errs, err := s.connectStore(ctx, id, srvID, store, "", ns, key, t.Nodes)
 		if err == nil && len(errs) > 0 {
 			for _, e := range errs {
 				err = errors.New(e)
@@ -324,6 +338,16 @@ func (s *Server) connectStoreTo(ctx context.Context, targets []connectTarget, sr
 
 var tokenNameRe = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
+// clusterNamespace is the namespace of a cluster on a datastore several clusters use
+// (web/app.js clusterNS is the same).
+func clusterNamespace(clusterID string) string {
+	ns := "pve-" + strings.Trim(tokenNameRe.ReplaceAllString(clusterID, "-"), "-.")
+	if len(ns) > 31 {
+		ns = strings.TrimRight(ns[:31], "-.")
+	}
+	return ns
+}
+
 // storageTokenName is the PBS token of one PVE storage: one token per storage, so adding a
 // storage never re-creates (and revokes) the token another storage logs in with. The prefix
 // differs from the per-datastore tokens of older versions ("pve-…"), which stay untouched.
@@ -338,9 +362,13 @@ func storageTokenName(clusterID, storage string) string {
 
 // registerPBSStorage adds a datastore of a Backup Server as storage to a cluster. Each storage
 // gets its own PBS token that may only use this datastore and read only its own namespace.
-func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, pbs *prox.PBS, srv core.PBSServer, store, name, ns, encKey string, nodes []string) error {
+func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.PVECluster, pbs *prox.PBS, srv core.PBSServer, store, name, ns, encKey string, nodes []string) (err error) {
 	if srv.Address() == "" {
 		return fmt.Errorf("für %s ist keine Adresse für Proxmox VE hinterlegt (Backup-Server → Bearbeiten)", srv.Name)
+	}
+	ns = strings.Trim(ns, "/")
+	if core.IsSelfBackupNS(ns) {
+		return fmt.Errorf("der Namespace %s gehört der Sicherung der Appliance – bitte einen anderen wählen", core.SelfBackupNS)
 	}
 	// The token is created before the storage: make sure the name is free first, or a
 	// failing add would still have replaced the token of the storage of that name.
@@ -358,9 +386,28 @@ func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.
 	if err := pbs.EnsureUser(ctx, user, "PK95 ProxBackup: Zugang für Proxmox VE"); err != nil {
 		return fmt.Errorf("Benutzer auf dem Backup-Server anlegen: %w", err)
 	}
+	// Proxmox VE can only use a namespace that exists.
+	if err := pbs.EnsureNamespace(ctx, store, ns); err != nil {
+		return fmt.Errorf("Namespace %s auf %s anlegen: %w", ns, srv.Name, err)
+	}
 	tokenID, secret, err := pbs.NewToken(ctx, user, storageTokenName(cl.ID, name), "PK95 ProxBackup: "+cl.Name+" / "+name+" ("+store+")")
 	if err != nil {
 		return fmt.Errorf("Token anlegen: %w", err)
+	}
+	// A storage that could not be added leaves no login with rights behind.
+	defer func() {
+		if err != nil {
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			if rerr := s.C.RevokeToken(rctx, srv, tokenID); rerr != nil {
+				log.Printf("token %s after a failed add: %v", tokenID, rerr)
+			}
+		}
+	}()
+	// What the token may read is written down here: read rights are granted again from this
+	// record only, never from the storage definition the cluster may change.
+	if err := s.C.RecordStorageGrant(core.StorageGrant{Server: srv.ID, Store: store, NS: ns, Token: tokenID, Cluster: cl.ID, Storage: name}); err != nil {
+		return err
 	}
 	// The user needs the rights as well: a token never has more than its user.
 	// PowerUser: back up and prune; Reader (only the storage's namespace): also read backups
@@ -491,8 +538,12 @@ func (s *Server) ensureStorage(ctx context.Context, pve *prox.PVE, cl core.PVECl
 			limited = true
 			continue
 		}
-		if err := s.readAccess(ctx, srv, store, st.Namespace, st.Username); err != nil {
+		usable, err := s.readAccess(ctx, srv, store, st.Namespace, st.Username)
+		if err != nil {
 			return "", err
+		}
+		if !usable {
+			continue // its namespace in Proxmox VE is no longer the one the appliance granted
 		}
 		return st.Storage, nil
 	}
@@ -998,30 +1049,33 @@ func (s *Server) pveStorageEntry(ctx context.Context, pve *prox.PVE, srv core.PB
 	return prox.Storage{}, nil
 }
 
-// readAccess makes sure the PBS login of a PVE storage may read every backup of the
-// datastore, not only its own (USB copies and sync jobs belong to the job). Storages added
-// before the appliance granted DatastoreReader get it here, once per process.
-func (s *Server) readAccess(ctx context.Context, srv core.PBSServer, store, ns, authID string) error {
-	if authID == "" || strings.HasPrefix(authID, "root@pam") {
-		return nil
+// readAccess makes sure the PBS login of a PVE storage may read every backup of its
+// namespace, not only its own (USB copies and sync jobs belong to the job). Storages added
+// before the appliance granted DatastoreReader get it here, once per process. Only tokens the
+// appliance created get the right, and only on the namespace it recorded for them: usable is
+// false when the storage now names another one (then it must not be used for this namespace).
+func (s *Server) readAccess(ctx context.Context, srv core.PBSServer, store, ns, authID string) (usable bool, err error) {
+	if !strings.HasPrefix(authID, core.ApplianceStorageUser+"!") {
+		return true, nil // other logins read what they were given by hand
 	}
 	if s.Demo && ctx.Value(noStorageCreate{}) != nil {
-		return nil // looking at a backup grants nothing
+		return true, nil // looking at a backup grants nothing
 	}
 	key := srv.ID + "|" + store + "|" + ns + "|" + authID
 	s.limMu.Lock()
 	done := s.granted[key]
 	s.limMu.Unlock()
 	if done {
-		return nil
+		return true, nil
 	}
-	if err := s.C.GrantStorageRead(ctx, srv, store, ns, authID); err != nil {
-		return err
+	match, err := s.C.GrantRecordedRead(ctx, srv, store, ns, authID)
+	if err != nil || !match {
+		return false, err
 	}
 	s.limMu.Lock()
 	s.granted[key] = true
 	s.limMu.Unlock()
-	return nil
+	return true, nil
 }
 
 // backupVolume identifies one backup as Proxmox VE volume (storage:backup/vm/100/<time>).

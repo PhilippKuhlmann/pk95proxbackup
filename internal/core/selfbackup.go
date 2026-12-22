@@ -8,6 +8,8 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,8 +38,11 @@ import (
 // Self backup: the configuration of the appliance (its database with connections, plans and
 // accounts, its SSH key and certificate, and the configuration of the local Proxmox Backup
 // Server) is encrypted with a recovery password and stored once a day as backup group
-// host/pk95proxbackup in the datastores of this appliance. The rotation disks copy it along,
-// so a new appliance can be set up from any of them, or from a downloaded file.
+// host/pk95proxbackup in the namespace pk95-appliance of the datastores of this appliance. The
+// rotation disks copy it along, so a new appliance can be set up from any of them, or from a
+// downloaded file. Versions up to 1.81 stored it in the root namespace, where every storage
+// token of a root-namespace Proxmox VE storage may read it; those copies are still found and
+// removed once the new place has a backup.
 
 const (
 	selfBackupType = "host"
@@ -45,8 +50,29 @@ const (
 	selfBackupFile = "pk95proxbackup.conf.blob"
 	selfBackupKeep = 14
 	selfBackupMax  = 256 << 20
-	configMagic    = "PK95CFG1"
+	configMagic    = "PK95CFG1" // up to 1.81: only the magic is authenticated
+	configMagic2   = "PK95CFG2" // also authenticates what the archive was made for (configBinding)
 )
+
+// SelfBackupNS is the namespace of the configuration backup. No Proxmox VE storage of the
+// appliance gets a right on it (see GrantStorageRead and registerPBSStorage).
+const SelfBackupNS = "pk95-appliance"
+
+// IsSelfBackupNS reports whether ns is the namespace of the configuration backup or below it.
+func IsSelfBackupNS(ns string) bool {
+	ns = strings.Trim(ns, "/")
+	return ns == SelfBackupNS || strings.HasPrefix(ns, SelfBackupNS+"/")
+}
+
+// configBinding says what a sealed configuration backup was made for. It is authenticated
+// together with the archive, so an archive put into another snapshot, namespace or file no
+// longer matches where it is found.
+type configBinding struct {
+	Kind  string `json:"kind"` // "datastore" or "file"
+	NS    string `json:"ns,omitempty"`
+	Group string `json:"group,omitempty"` // type/id
+	Time  int64  `json:"time"`            // backup time of the snapshot (file: when it was made)
+}
 
 // SystemRoot is where the system files of the backup are read from and written to.
 var SystemRoot = "/"
@@ -176,7 +202,14 @@ func deriveConfigKey(password string, salt []byte) ([]byte, error) {
 	return scrypt.Key([]byte(password), salt, 1<<15, 8, 1, 32)
 }
 
-func sealConfig(key, salt, plain []byte) ([]byte, error) {
+func sealConfig(key, salt, plain []byte, b configBinding) ([]byte, error) {
+	bj, err := json.Marshal(b)
+	if err != nil {
+		return nil, err
+	}
+	if len(bj) > 0xffff {
+		return nil, errors.New("binding too long")
+	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -189,35 +222,66 @@ func sealConfig(key, salt, plain []byte) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	out := append([]byte(configMagic), salt...)
-	out = append(out, nonce...)
-	return gcm.Seal(out, nonce, plain, []byte(configMagic)), nil
+	head := append([]byte(configMagic2), salt...)
+	head = binary.BigEndian.AppendUint16(head, uint16(len(bj)))
+	head = append(head, bj...)
+	out := append(slices.Clone(head), nonce...)
+	return gcm.Seal(out, nonce, plain, head), nil
+}
+
+var errNotConfig = errors.New("Das ist keine Konfigurationssicherung von PK95 ProxBackup.")
+
+// splitConfig reads the header of a sealed backup: the salt, what it was made for (nil in the
+// first format), the authenticated header and the rest (nonce and ciphertext).
+func splitConfig(data []byte) (salt []byte, bind *configBinding, aad, rest []byte, err error) {
+	const tail = 12 + 16 // nonce, tag
+	switch {
+	case len(data) >= len(configMagic)+16+tail && string(data[:len(configMagic)]) == configMagic:
+		return data[len(configMagic) : len(configMagic)+16], nil, []byte(configMagic), data[len(configMagic)+16:], nil
+	case len(data) >= len(configMagic2)+16+2 && string(data[:len(configMagic2)]) == configMagic2:
+		off := len(configMagic2) + 16
+		n := int(binary.BigEndian.Uint16(data[off:]))
+		end := off + 2 + n
+		if len(data) < end+tail {
+			return nil, nil, nil, nil, errNotConfig
+		}
+		var b configBinding
+		if json.Unmarshal(data[off+2:end], &b) != nil {
+			return nil, nil, nil, nil, errNotConfig
+		}
+		return data[len(configMagic2):off], &b, data[:end], data[end:], nil
+	}
+	return nil, nil, nil, nil, errNotConfig
 }
 
 // OpenConfig decrypts a configuration backup with the recovery password.
 func OpenConfig(data []byte, password string) ([]byte, error) {
-	if len(data) < len(configMagic)+16+12+16 || string(data[:len(configMagic)]) != configMagic {
-		return nil, errors.New("Das ist keine Konfigurationssicherung von PK95 ProxBackup.")
+	plain, _, err := openConfig(data, password)
+	return plain, err
+}
+
+func openConfig(data []byte, password string) ([]byte, *configBinding, error) {
+	salt, bind, aad, rest, err := splitConfig(data)
+	if err != nil {
+		return nil, nil, err
 	}
-	salt := data[len(configMagic) : len(configMagic)+16]
-	rest := data[len(configMagic)+16:]
 	key, err := deriveConfigKey(password, salt)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	plain, err := gcm.Open(nil, rest[:gcm.NonceSize()], rest[gcm.NonceSize():], []byte(configMagic))
+	plain, err := gcm.Open(nil, rest[:gcm.NonceSize()], rest[gcm.NonceSize():], aad)
 	if err != nil {
-		return nil, errors.New("Das Wiederherstellungs-Passwort stimmt nicht (oder die Datei ist beschädigt).")
+		return nil, nil, errors.New("Das Wiederherstellungs-Passwort stimmt nicht (oder die Datei ist beschädigt).")
 	}
-	return plain, nil
+	return plain, bind, nil
 }
 
 // buildConfigArchive packs the configuration as tar.gz.
@@ -313,7 +377,7 @@ func (c *Core) ExportConfig() ([]byte, ConfigManifest, error) {
 	if err != nil {
 		return nil, man, err
 	}
-	sealed, err := sealConfig(s.Key, s.Salt, plain)
+	sealed, err := sealConfig(s.Key, s.Salt, plain, configBinding{Kind: "file", Time: man.Created})
 	return sealed, man, err
 }
 
@@ -482,11 +546,6 @@ func (c *Core) runSelfBackup(ctx context.Context, s *SelfBackupSettings) error {
 	if err != nil {
 		return err
 	}
-	sealed, err := sealConfig(s.Key, s.Salt, plain)
-	if err != nil {
-		return err
-	}
-	s.LastSize = int64(len(sealed))
 	servers, stores, missing := c.selfBackupTargets(ctx, s.Dest)
 	if len(servers) == 0 {
 		if len(missing) > 0 {
@@ -506,12 +565,12 @@ func (c *Core) runSelfBackup(ctx context.Context, s *SelfBackupSettings) error {
 	for i, srv := range servers {
 		pbs := c.PBSClient(srv)
 		for _, st := range stores[i] {
-			if err := upload(ctx, srv, st, sealed); err != nil {
+			if err := c.storeSelfBackup(ctx, pbs, srv, st, s, plain, upload); err != nil {
 				errs = append(errs, st+": "+err.Error())
 				continue
 			}
 			s.Targets = append(s.Targets, srv.Name+": "+st)
-			c.pruneSelfBackups(ctx, pbs, st)
+			c.pruneSelfBackups(ctx, pbs, srv, st)
 		}
 	}
 	if len(s.Targets) == 0 {
@@ -527,28 +586,66 @@ func (c *Core) runSelfBackup(ctx context.Context, s *SelfBackupSettings) error {
 	return nil
 }
 
-// pruneSelfBackups keeps the newest backups of the configuration.
-func (c *Core) pruneSelfBackups(ctx context.Context, pbs *prox.PBS, st string) {
-	snaps, err := pbs.Snapshots(ctx, st, "")
+// storeSelfBackup seals the archive for one datastore (bound to the snapshot it becomes) and
+// uploads it into the namespace of the configuration backup, which it creates when missing.
+func (c *Core) storeSelfBackup(ctx context.Context, pbs *prox.PBS, srv PBSServer, st string, s *SelfBackupSettings, plain []byte,
+	upload func(context.Context, PBSServer, string, string, int64, []byte) error) error {
+	if err := pbs.EnsureNamespace(ctx, st, SelfBackupNS); err != nil {
+		return fmt.Errorf("Namespace %s anlegen: %w", SelfBackupNS, err)
+	}
+	// The Backup Server takes only a time after the last backup of the group.
+	t := time.Now().Unix()
+	if snaps, err := pbs.Snapshots(ctx, st, SelfBackupNS); err == nil {
+		for _, sn := range snaps {
+			if sn.Type == selfBackupType && sn.ID == selfBackupID && sn.Time >= t {
+				t = sn.Time + 1
+			}
+		}
+	}
+	sealed, err := sealConfig(s.Key, s.Salt, plain, configBinding{Kind: "datastore", NS: SelfBackupNS, Group: selfBackupType + "/" + selfBackupID, Time: t})
+	if err != nil {
+		return err
+	}
+	s.LastSize = int64(len(sealed))
+	return upload(ctx, srv, st, SelfBackupNS, t, sealed)
+}
+
+// pruneSelfBackups keeps the newest backups of the configuration and removes those that
+// versions up to 1.81 wrote into the root namespace (readable there by the storage tokens of
+// root-namespace storages). Only snapshots the appliance's own login wrote are touched in the
+// root namespace: a Proxmox VE node named pk95proxbackup may have its host backups there.
+func (c *Core) pruneSelfBackups(ctx context.Context, pbs *prox.PBS, srv PBSServer, st string) {
+	if snaps, err := pbs.Snapshots(ctx, st, SelfBackupNS); err == nil {
+		var mine []prox.Snapshot
+		for _, sn := range snaps {
+			if sn.Type == selfBackupType && sn.ID == selfBackupID && !foreignConfigOwner(sn.Owner) {
+				mine = append(mine, sn)
+			}
+		}
+		sort.Slice(mine, func(i, j int) bool { return mine[i].Time > mine[j].Time })
+		for i := selfBackupKeep; i < len(mine); i++ {
+			if !mine[i].Protected && pbs.DeleteSnapshot(ctx, st, SelfBackupNS, selfBackupType, selfBackupID, mine[i].Time) == nil {
+				c.ForgetSnapshot(srv.ID, st, SelfBackupNS, selfBackupType, selfBackupID) // no deletion alarm
+			}
+		}
+	}
+	old, err := pbs.Snapshots(ctx, st, "")
 	if err != nil {
 		return
 	}
-	var mine []prox.Snapshot
-	for _, sn := range snaps {
-		if sn.Type == selfBackupType && sn.ID == selfBackupID {
-			mine = append(mine, sn)
-		}
-	}
-	sort.Slice(mine, func(i, j int) bool { return mine[i].Time > mine[j].Time })
-	for i := selfBackupKeep; i < len(mine); i++ {
-		if !mine[i].Protected {
-			_ = pbs.DeleteSnapshot(ctx, st, "", selfBackupType, selfBackupID, mine[i].Time)
+	for _, sn := range old {
+		if sn.Type == selfBackupType && sn.ID == selfBackupID && sn.Owner != "" && sn.Owner == srv.AuthID && !sn.Protected {
+			if err := pbs.DeleteSnapshot(ctx, st, "", selfBackupType, selfBackupID, sn.Time); err != nil {
+				log.Printf("selfbackup: old copy in %s: %v", st, err)
+				continue
+			}
+			c.ForgetSnapshot(srv.ID, st, "", selfBackupType, selfBackupID)
 		}
 	}
 }
 
 // uploadWithClient stores the backup with proxmox-backup-client as host/pk95proxbackup.
-func uploadWithClient(ctx context.Context, srv PBSServer, st string, data []byte) error {
+func uploadWithClient(ctx context.Context, srv PBSServer, st, ns string, t int64, data []byte) error {
 	bin, err := exec.LookPath("proxmox-backup-client")
 	if err != nil {
 		return errors.New("proxmox-backup-client ist nicht installiert (apt install proxmox-backup-client)")
@@ -573,8 +670,12 @@ func uploadWithClient(ctx context.Context, srv PBSServer, st string, data []byte
 	repo := srv.AuthID + "@" + host + ":" + strconv.Itoa(port) + ":" + st
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd, err := outbound.Command(ctx, bin, "backup", "pk95proxbackup.conf:"+file, "--repository", repo,
-		"--backup-type", selfBackupType, "--backup-id", selfBackupID)
+	args := []string{"backup", "pk95proxbackup.conf:" + file, "--repository", repo,
+		"--backup-type", selfBackupType, "--backup-id", selfBackupID, "--backup-time", strconv.FormatInt(t, 10)}
+	if ns != "" {
+		args = append(args, "--ns", ns)
+	}
+	cmd, err := outbound.Command(ctx, bin, args...)
 	if err != nil {
 		return err
 	}
@@ -598,9 +699,14 @@ type FoundConfig struct {
 	ServerID   string `json:"server_id"`
 	ServerName string `json:"server_name"`
 	Store      string `json:"store"`
+	NS         string `json:"ns,omitempty"`
 	Time       int64  `json:"time"`
 	Size       int64  `json:"size"`
 }
+
+// configNamespaces are where configuration backups lie: their own namespace, and the root
+// namespace for those of versions up to 1.81.
+var configNamespaces = []string{SelfBackupNS, ""}
 
 // FindConfigBackups lists the configuration backups in all reachable datastores.
 func (c *Core) FindConfigBackups(ctx context.Context) []FoundConfig {
@@ -616,13 +722,15 @@ func (c *Core) FindConfigBackups(ctx context.Context) []FoundConfig {
 			if u.MountStatus == "notmounted" {
 				continue
 			}
-			snaps, err := pbs.Snapshots(ctx, u.Store, "")
-			if err != nil {
-				continue
-			}
-			for _, sn := range snaps {
-				if sn.Type == selfBackupType && sn.ID == selfBackupID && !foreignConfigOwner(sn.Owner) {
-					out = append(out, FoundConfig{ServerID: s.ID, ServerName: s.Name, Store: u.Store, Time: sn.Time, Size: sn.Size})
+			for _, ns := range configNamespaces {
+				snaps, err := pbs.Snapshots(ctx, u.Store, ns)
+				if err != nil {
+					continue
+				}
+				for _, sn := range snaps {
+					if sn.Type == selfBackupType && sn.ID == selfBackupID && !foreignConfigOwner(sn.Owner) {
+						out = append(out, FoundConfig{ServerID: s.ID, ServerName: s.Name, Store: u.Store, NS: ns, Time: sn.Time, Size: sn.Size})
+					}
 				}
 			}
 		}
@@ -631,27 +739,141 @@ func (c *Core) FindConfigBackups(ctx context.Context) []FoundConfig {
 	return out
 }
 
-// LoadConfigBackup downloads a configuration backup from a datastore.
+// LoadConfigBackup downloads a configuration backup from a datastore (from its own namespace,
+// or from the root namespace where versions up to 1.81 put it).
 func (c *Core) LoadConfigBackup(ctx context.Context, serverID, st string, t int64) ([]byte, error) {
 	pbs, _, err := c.PBS(serverID)
 	if err != nil {
 		return nil, err
 	}
-	snaps, err := pbs.Snapshots(ctx, st, "")
-	if err != nil {
-		return nil, err
+	var lastErr error
+	listed := false
+	for _, ns := range configNamespaces {
+		snaps, err := pbs.Snapshots(ctx, st, ns)
+		if err != nil {
+			lastErr = err // a datastore without the namespace yet
+			continue
+		}
+		listed = true
+		i := slices.IndexFunc(snaps, func(sn prox.Snapshot) bool {
+			return sn.Type == selfBackupType && sn.ID == selfBackupID && sn.Time == t
+		})
+		if i < 0 {
+			continue
+		}
+		if foreignConfigOwner(snaps[i].Owner) {
+			return nil, fmt.Errorf("diese Konfigurationssicherung hat nicht die Appliance geschrieben (Besitzer %s)", snaps[i].Owner)
+		}
+		data, err := pbs.SnapshotFileMax(ctx, st, ns, selfBackupType, selfBackupID, t, selfBackupFile, selfBackupMax)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkStoredConfig(data, ns, t); err != nil {
+			return nil, err
+		}
+		rememberConfigOrigin(data, configOrigin{NS: ns, Time: t})
+		return data, nil
 	}
-	i := slices.IndexFunc(snaps, func(sn prox.Snapshot) bool {
-		return sn.Type == selfBackupType && sn.ID == selfBackupID && sn.Time == t
-	})
-	if i < 0 {
-		return nil, errors.New("diese Konfigurationssicherung gibt es nicht mehr")
+	if !listed && lastErr != nil {
+		return nil, lastErr
 	}
-	if foreignConfigOwner(snaps[i].Owner) {
-		return nil, fmt.Errorf("diese Konfigurationssicherung hat nicht die Appliance geschrieben (Besitzer %s)", snaps[i].Owner)
-	}
-	return pbs.SnapshotFileMax(ctx, st, "", selfBackupType, selfBackupID, t, selfBackupFile, selfBackupMax)
+	return nil, errors.New("diese Konfigurationssicherung gibt es nicht mehr")
 }
+
+// checkStoredConfig checks that a backup found in a snapshot was made for that snapshot. The
+// header read here is authenticated when the archive is opened. Archives in the namespace of
+// the configuration backup always carry it; older ones in the root namespace do not.
+func checkStoredConfig(data []byte, ns string, t int64) error {
+	_, bind, _, _, err := splitConfig(data)
+	if err != nil {
+		if ns == "" {
+			return nil // reported when it is opened
+		}
+		return err
+	}
+	if bind == nil {
+		if ns == "" {
+			return nil
+		}
+		return errors.New("diese Konfigurationssicherung hat das alte Format an der neuen Stelle – die Appliance hat sie dort nicht abgelegt")
+	}
+	if bind.Kind != "datastore" || bind.NS != ns || bind.Group != selfBackupType+"/"+selfBackupID || bind.Time != t {
+		return fmt.Errorf("diese Konfigurationssicherung gehört nicht zu diesem Stand (sie wurde für %s gemacht)", bindingText(*bind))
+	}
+	return nil
+}
+
+func bindingText(b configBinding) string {
+	if b.Kind != "datastore" {
+		return "eine Datei vom " + fmtTime(b.Time)
+	}
+	where := b.Group
+	if b.NS != "" {
+		where = b.NS + " / " + where
+	}
+	return where + " vom " + fmtTime(b.Time)
+}
+
+// configOrigin is the snapshot LoadConfigBackup read an archive from.
+type configOrigin struct {
+	NS   string
+	Time int64
+	at   time.Time
+}
+
+// loadedConfigs remembers where archives were loaded from (by their content), so that
+// RestoreConfig can compare an archive with the snapshot it came from.
+var loadedConfigs = struct {
+	sync.Mutex
+	m map[[32]byte]configOrigin
+}{m: map[[32]byte]configOrigin{}}
+
+func rememberConfigOrigin(data []byte, o configOrigin) {
+	o.at = time.Now()
+	loadedConfigs.Lock()
+	defer loadedConfigs.Unlock()
+	for k, v := range loadedConfigs.m {
+		if time.Since(v.at) > time.Hour {
+			delete(loadedConfigs.m, k)
+		}
+	}
+	loadedConfigs.m[sha256.Sum256(data)] = o
+}
+
+func loadedConfigOrigin(data []byte) (configOrigin, bool) {
+	loadedConfigs.Lock()
+	defer loadedConfigs.Unlock()
+	o, ok := loadedConfigs.m[sha256.Sum256(data)]
+	return o, ok && time.Since(o.at) <= time.Hour
+}
+
+// checkConfigOrigin refuses an archive whose content does not belong to where it was found:
+// one bound to another snapshot, or one whose content is much older or newer than the snapshot
+// (an older archive put there with a new time would roll the appliance back).
+func checkConfigOrigin(data []byte, bind *configBinding, man ConfigManifest) error {
+	origin, fromStore := loadedConfigOrigin(data)
+	if fromStore && bind != nil && (bind.Kind != "datastore" || bind.NS != origin.NS || bind.Time != origin.Time) {
+		return fmt.Errorf("Diese Konfigurationssicherung gehört nicht zu dem Stand, aus dem sie geladen wurde (sie wurde für %s gemacht). Sie wurde nicht eingespielt.", bindingText(*bind))
+	}
+	at := int64(0)
+	switch {
+	case fromStore:
+		at = origin.Time
+	case bind != nil && bind.Kind == "datastore":
+		at = bind.Time
+	}
+	if at != 0 && (at < man.Created-configSkewBefore || at > man.Created+configSkewAfter) {
+		return fmt.Errorf("Diese Konfigurationssicherung passt nicht zu ihrem Zeitpunkt: abgelegt am %s, ihr Inhalt stammt aber vom %s. Sie wurde nicht eingespielt – bitte einen anderen Stand wählen.",
+			fmtTime(at), fmtTime(man.Created))
+	}
+	return nil
+}
+
+// A backup is stored right after its content is packed: a few minutes, never hours, apart.
+const (
+	configSkewBefore = 15 * 60
+	configSkewAfter  = 6 * 3600
+)
 
 // foreignConfigOwner reports whether a "host/pk95proxbackup" snapshot was written by a login
 // the appliance hands to Proxmox VE: those tokens may write backups into the datastore, so
@@ -666,12 +888,16 @@ func restoreDonePath(dataDir string) string { return filepath.Join(dataDir, "res
 // RestoreConfig checks and unpacks a configuration backup, writes the system files back
 // and restarts the program, which then swaps in the restored database (ApplyStagedRestore).
 func (c *Core) RestoreConfig(ctx context.Context, data []byte, password string) (ConfigManifest, error) {
-	plain, err := OpenConfig(data, password)
+	plain, bind, err := openConfig(data, password)
 	if err != nil {
 		return ConfigManifest{}, err
 	}
 	man, files, err := readConfigArchive(plain)
 	if err != nil {
+		return man, err
+	}
+	// before anything is written: the archive must belong to where it was found
+	if err := checkConfigOrigin(data, bind, man); err != nil {
 		return man, err
 	}
 	stage := stagingDir(c.DataDir)

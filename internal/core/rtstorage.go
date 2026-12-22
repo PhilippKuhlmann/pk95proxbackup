@@ -126,12 +126,18 @@ func (c *Core) RemoveTestStorages(ctx context.Context, ofRun bool) {
 			continue
 		}
 		i := slices.IndexFunc(clusters, func(cl PVECluster) bool { return cl.ID == t.Cluster })
-		if i < 0 { // the connection was removed: nothing left to clean up with
-			c.ForgetTestStorage(t.Cluster, t.Storage)
-			continue
+		var cl PVECluster
+		var keep string
+		var busy bool
+		if i < 0 {
+			// The connection was removed: the storage in Proxmox VE is out of reach, but its
+			// token on the Backup Server must go all the same.
+			cl = PVECluster{ID: t.Cluster, Name: t.Cluster}
+			err = c.removeTestToken(ctx, t)
+		} else {
+			cl = clusters[i]
+			keep, busy, err = c.removeTestStorage(ctx, cl, t)
 		}
-		cl := clusters[i]
-		keep, busy, err := c.removeTestStorage(ctx, cl, t)
 		switch {
 		case err != nil:
 			log.Printf("restore test storage %s: %v", t.Storage, err)
@@ -185,16 +191,25 @@ func (c *Core) removeTestStorage(ctx context.Context, cl PVECluster, t TestStora
 			return "", false, err
 		}
 	}
+	return "", false, c.removeTestToken(ctx, t)
+}
+
+// removeTestToken deletes the token of a test storage with its rights (when its Backup Server
+// is still connected) and the record of what it was granted.
+func (c *Core) removeTestToken(ctx context.Context, t TestStorage) error {
 	servers, err := c.Servers()
 	if err != nil {
-		return "", false, err
+		return err
 	}
 	for _, srv := range servers {
 		if srv.ID == t.PBS {
-			return "", false, removeToken(ctx, c.PBSClient(srv), t.Token)
+			if err := removeToken(ctx, c.PBSClient(srv), t.Token); err != nil {
+				return err
+			}
 		}
 	}
-	return "", false, nil
+	c.forgetStorageGrants(func(g StorageGrant) bool { return g.Server == t.PBS && g.Token == t.Token })
+	return nil
 }
 
 // storageUse names what else uses a storage ("": nothing).
@@ -248,5 +263,19 @@ func (c *Core) RevokeStorageToken(ctx context.Context, st prox.Storage) error {
 	if !ok {
 		return nil
 	}
-	return removeToken(ctx, c.PBSClient(srv), st.Username)
+	if err := removeToken(ctx, c.PBSClient(srv), st.Username); err != nil {
+		return err
+	}
+	c.forgetStorageGrants(func(g StorageGrant) bool { return g.Server == srv.ID && g.Token == st.Username })
+	return nil
+}
+
+// RevokeToken deletes a token the appliance made for a storage, with its rights and its
+// record (when adding the storage failed half-way).
+func (c *Core) RevokeToken(ctx context.Context, srv PBSServer, token string) error {
+	if err := removeToken(ctx, c.PBSClient(srv), token); err != nil {
+		return err
+	}
+	c.forgetStorageGrants(func(g StorageGrant) bool { return g.Server == srv.ID && g.Token == token })
+	return nil
 }

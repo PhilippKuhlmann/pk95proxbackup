@@ -489,12 +489,12 @@ func setup(c *core.Core, w world) (func(), error) {
 	}
 	// Configuration backups go into the simulated datastores.
 	byServer := map[string]*PBS{"local": local, "buero": offsite}
-	c.UploadSelfBackup = func(_ context.Context, srv core.PBSServer, st string, b []byte) error {
+	c.UploadSelfBackup = func(_ context.Context, srv core.PBSServer, st, ns string, t int64, b []byte) error {
 		p := byServer[srv.ID]
-		if p == nil || !p.AddBlob(st, "host", "pk95proxbackup", time.Now().Unix(), "pk95proxbackup.conf.blob", b) {
+		if p == nil {
 			return fmt.Errorf("datastore %s nicht erreichbar", st)
 		}
-		return nil
+		return p.UploadBlob(st, ns, srv.AuthID, "host", "pk95proxbackup", t, "pk95proxbackup.conf.blob", b)
 	}
 
 	Current = Servers{Local: local, Offsite: offsite, PVE: pve, GitHub: gh}

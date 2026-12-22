@@ -266,7 +266,7 @@ func (c *Core) DeleteGuestBackups(ctx context.Context, typ, id string, places []
 			res.Kept = append(res.Kept, fmt.Sprintf("%s: %d geschützt", where, protected))
 		}
 		res.Deleted += deleted
-		c.forgetSnapshots(srv.ID, store, typ, id, deleted)
+		c.forgetSnapshots(srv.ID, store, ns, typ, id, deleted)
 		if groups, err := pbs.AllGroups(ctx, store); err == nil {
 			c.SaveContent(srv.ID, store, groups)
 		}

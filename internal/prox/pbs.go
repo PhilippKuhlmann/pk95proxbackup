@@ -376,6 +376,43 @@ func (p *PBS) Namespaces(ctx context.Context, store string) ([]string, error) {
 	return out, nil
 }
 
+// CreateNamespace adds a namespace to a datastore ("a/b": b below a; the parent must exist).
+func (p *PBS) CreateNamespace(ctx context.Context, store, ns string) error {
+	ns = strings.Trim(ns, "/")
+	parent, name := "", ns
+	if i := strings.LastIndex(ns, "/"); i >= 0 {
+		parent, name = ns[:i], ns[i+1:]
+	}
+	return p.Do(ctx, http.MethodPost, "/admin/datastore/"+url.PathEscape(store)+"/namespace", Params{"name": name, "parent": EmptyNil(parent)}, nil)
+}
+
+// EnsureNamespace makes sure a namespace (and its parents) exists in a datastore.
+func (p *PBS) EnsureNamespace(ctx context.Context, store, ns string) error {
+	ns = strings.Trim(ns, "/")
+	if ns == "" {
+		return nil
+	}
+	have, err := p.Namespaces(ctx, store)
+	if err != nil {
+		return err
+	}
+	parts := strings.Split(ns, "/")
+	for i := range parts {
+		cur := strings.Join(parts[:i+1], "/")
+		if slices.Contains(have, cur) {
+			continue
+		}
+		if err := p.CreateNamespace(ctx, store, cur); err != nil {
+			// created meanwhile by someone else: fine
+			if now, lerr := p.Namespaces(ctx, store); lerr == nil && slices.Contains(now, cur) {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 // AllGroups lists the backup groups of every namespace of a datastore (Group.NS says where).
 // When the namespaces cannot be listed, only the root namespace is read.
 func (p *PBS) AllGroups(ctx context.Context, store string) ([]Group, error) {

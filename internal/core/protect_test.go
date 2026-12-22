@@ -149,7 +149,7 @@ func TestDeletionAlarm(t *testing.T) {
 			if err := pbs.DeleteSnapshot(ctx, "backup", "", s.Type, s.ID, s.Time); err != nil {
 				t.Fatal(err)
 			}
-			c.ForgetSnapshot("local", "backup", s.Type, s.ID)
+			c.ForgetSnapshot("local", "backup", s.NS, s.Type, s.ID)
 			break
 		}
 	}

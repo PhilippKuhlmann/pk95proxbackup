@@ -173,6 +173,10 @@ func (c *Core) ImportDisk(ctx context.Context, req ImportRequest) (Archive, erro
 	if err != nil {
 		return Archive{}, err
 	}
+	// rights left on the name of a removed datastore must not apply to this one
+	if err := c.ClearStaleGrants(ctx, srv, req.Store); err != nil {
+		return Archive{}, fmt.Errorf("Alte Rechte auf %s entfernen: %w", req.Store, err)
+	}
 	err = pbs.CreateDatastore(ctx, prox.Params{
 		"name": req.Store, "path": req.Path, "backing-device": part.UUID, "reuse-datastore": true,
 		"comment": "Eingelesen: " + req.Name,

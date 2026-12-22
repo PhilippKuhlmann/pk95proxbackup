@@ -71,7 +71,7 @@ func TestSelfBackupAndSetupRestore(t *testing.T) {
 	}
 	file, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !bytes.HasPrefix(file, []byte("PK95CFG1")) {
+	if resp.StatusCode != 200 || !bytes.HasPrefix(file, []byte("PK95CFG2")) {
 		t.Fatalf("download: %d %q", resp.StatusCode, file[:min(len(file), 16)])
 	}
 	if code, _ := cl.multipart("/api/selfbackup/restore", map[string]string{"password": "Langes-Passwort-1"}, file, false); code != 403 {
