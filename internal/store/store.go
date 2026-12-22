@@ -331,14 +331,28 @@ func (s *Store) SetUserRole(id int64, role string, totpRequired bool) error {
 
 // DeleteUser removes an account (its sessions and passkeys go with it).
 func (s *Store) DeleteUser(id int64) error {
-	if _, err := s.db.Exec("DELETE FROM sessions WHERE user_id = ?", id); err != nil {
+	return s.tx(func(tx *sql.Tx) error {
+		for _, q := range []string{"DELETE FROM sessions WHERE user_id = ?", "DELETE FROM passkeys WHERE user_id = ?",
+			"DELETE FROM invites WHERE user_id = ?", "DELETE FROM users WHERE id = ?"} {
+			if _, err := tx.Exec(q, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// tx runs fn in one transaction: all of its changes are made, or none.
+func (s *Store) tx(fn func(*sql.Tx) error) error {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	if err := s.DeletePasskeys(id); err != nil {
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
 		return err
 	}
-	_, err := s.db.Exec("DELETE FROM users WHERE id = ?", id)
-	return err
+	return tx.Commit()
 }
 
 // NoteLogin records the time of a sign-in.
@@ -405,13 +419,18 @@ func (s *Store) PruneAudit(d time.Duration) error {
 // SetPassword replaces the password hash and ends all other sessions of the user. An open
 // invitation ends with it: its link must not change the password again.
 func (s *Store) SetPassword(userID int64, hash, keepToken string) error {
-	if _, err := s.db.Exec("UPDATE users SET password_hash = ? WHERE id = ?", hash, userID); err != nil {
+	// One transaction: a new password without the old sessions ended would leave an
+	// intruder signed in.
+	return s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("UPDATE users SET password_hash = ? WHERE id = ?", hash, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM invites WHERE user_id = ?", userID); err != nil {
+			return err
+		}
+		_, err := tx.Exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", userID, hashToken(keepToken))
 		return err
-	}
-	if _, err := s.db.Exec("DELETE FROM invites WHERE user_id = ?", userID); err != nil {
-		return err
-	}
-	return s.EndOtherSessions(userID, keepToken)
+	})
 }
 
 // EndOtherSessions ends all sessions of the user except the one with keepToken.

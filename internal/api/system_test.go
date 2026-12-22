@@ -45,10 +45,10 @@ func TestSelfBackupAndSetupRestore(t *testing.T) {
 	var restarted atomic.Bool
 	c.Restart = func() { restarted.Store(true) }
 	// Before an account exists, a backup file restores the appliance (with the setup code).
-	if code, out := cl.multipart("/api/setup/restore", map[string]string{"code": "WRONG", "password": "x"}, []byte("nonsense"), false); code != 422 || out["fields"] == nil {
+	if code, out := cl.multipart("/api/setup/restore", map[string]string{"code": "WRONG", "password": "x"}, []byte("nonsense"), true); code != 422 || out["fields"] == nil {
 		t.Fatalf("wrong code: %d %v", code, out)
 	}
-	if code, out := cl.multipart("/api/setup/restore", map[string]string{"code": "ABCD-EFGH", "password": "abcdefghijkl"}, []byte("nonsense"), false); code != 422 {
+	if code, out := cl.multipart("/api/setup/restore", map[string]string{"code": "ABCD-EFGH", "password": "abcdefghijkl"}, []byte("nonsense"), true); code != 422 {
 		t.Fatalf("not a backup: %d %v", code, out)
 	}
 
@@ -92,7 +92,7 @@ func TestSelfBackupAndSetupRestore(t *testing.T) {
 		t.Fatal("restore must restart the appliance")
 	}
 	// The setup restore is closed once an account exists.
-	if code, _ := cl.multipart("/api/setup/restore", map[string]string{"code": "ABCD-EFGH", "password": "Langes-Passwort-1"}, file, false); code != 409 {
+	if code, _ := cl.multipart("/api/setup/restore", map[string]string{"code": "ABCD-EFGH", "password": "Langes-Passwort-1"}, file, true); code != 409 {
 		t.Fatalf("setup restore after setup: %d", code)
 	}
 }

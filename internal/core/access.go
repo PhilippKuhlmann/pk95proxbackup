@@ -2,6 +2,7 @@ package core
 
 import (
 	"net"
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -86,14 +87,24 @@ func (c *Core) PublicURL() string {
 	return ""
 }
 
-// TrustsProxy reports whether ip is a configured reverse proxy.
+// TrustsProxy reports whether ip is a configured reverse proxy. Addresses are compared as
+// addresses, not as text: 2001:db8::1 and 2001:DB8:0::1 are the same proxy, and so are
+// 192.0.2.1 and ::ffff:192.0.2.1.
 func (c *Core) TrustsProxy(ip string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap().WithZone("")
 	for _, p := range c.Access().TrustedProxies {
 		p = strings.TrimSpace(p)
-		if p == ip {
-			return true
+		if strings.Contains(p, "/") {
+			if n, err := netip.ParsePrefix(p); err == nil && n.Masked().Contains(addr) {
+				return true
+			}
+			continue
 		}
-		if _, n, err := net.ParseCIDR(p); err == nil && n.Contains(net.ParseIP(ip)) {
+		if a, err := netip.ParseAddr(p); err == nil && a.Unmap().WithZone("") == addr {
 			return true
 		}
 	}

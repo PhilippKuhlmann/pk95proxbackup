@@ -36,10 +36,14 @@ func TestTOTPLogin(t *testing.T) {
 	good := code(t, secret, now)
 	bad := []byte(good)
 	bad[0] = '0' + (bad[0]-'0'+1)%10
-	if st, out := cl.do("POST", "/api/account/totp/enable", map[string]string{"code": string(bad)}, true); st != 422 {
+	if st, out := cl.do("POST", "/api/account/totp/enable", map[string]string{"code": string(bad), "password": "0123456789"}, true); st != 422 {
 		t.Fatalf("wrong code enabled: %d %v", st, out)
 	}
-	st, out = cl.do("POST", "/api/account/totp/enable", map[string]string{"code": good}, true)
+	// Switching it on needs the password: a session alone must not lock the owner out.
+	if st, out := cl.do("POST", "/api/account/totp/enable", map[string]string{"code": good}, true); st != 422 || out["fields"].(map[string]any)["password"] == nil {
+		t.Fatalf("enabled without password: %d %v", st, out)
+	}
+	st, out = cl.do("POST", "/api/account/totp/enable", map[string]string{"code": good, "password": "0123456789"}, true)
 	rec, _ := out["recovery"].([]any)
 	if st != 200 || len(rec) != 10 {
 		t.Fatalf("enable: %d %v", st, out)
@@ -124,7 +128,7 @@ func TestTOTPConsoleRescue(t *testing.T) {
 	cl, c := setup(t)
 	cl.do("POST", "/api/setup", map[string]string{"code": "ABCD-EFGH", "username": "admin", "password": "0123456789"}, false)
 	_, out := cl.do("POST", "/api/account/totp/setup", nil, true)
-	cl.do("POST", "/api/account/totp/enable", map[string]string{"code": code(t, out["secret"].(string), totp.Step(time.Now()))}, true)
+	cl.do("POST", "/api/account/totp/enable", map[string]string{"code": code(t, out["secret"].(string), totp.Step(time.Now())), "password": "0123456789"}, true)
 	if err := api.DisableTOTP(c.St, "admin"); err != nil {
 		t.Fatal(err)
 	}

@@ -342,6 +342,10 @@ func TestFileRestore(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Disposition"), "Rechnung-2026-10.pdf") || !strings.Contains(string(body), "Rechnung-2026-10.pdf") {
 		t.Fatalf("download: %d %q %q", resp.StatusCode, resp.Header.Get("Content-Disposition"), body)
 	}
+	// What comes out of a guest is never shown or run by the browser.
+	if resp.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(resp.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("download headers: %q %q", resp.Header.Get("Content-Type"), resp.Header.Get("Content-Security-Policy"))
+	}
 	// a folder comes as zip
 	resp, err = cl.http.Get(cl.base + "/api/restore/download?cluster=cluster&pbs=local&store=backup&type=vm&bid=100&time=1794168000&dir=1&name=Dokumente&path=" + url.QueryEscape(path))
 	if err != nil {
@@ -349,7 +353,7 @@ func TestFileRestore(t *testing.T) {
 	}
 	body, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.Header.Get("Content-Type") != "application/zip" || !strings.HasPrefix(string(body), "PK") || !strings.Contains(resp.Header.Get("Content-Disposition"), "Dokumente.zip") {
+	if resp.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(string(body), "PK") || !strings.Contains(resp.Header.Get("Content-Disposition"), "Dokumente.zip") {
 		t.Fatalf("zip: %s %q", resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"))
 	}
 	// a container starts with its archive

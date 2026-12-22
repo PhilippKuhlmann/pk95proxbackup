@@ -166,7 +166,7 @@ ol { padding-left:20px; } button { font:inherit; padding:8px 14px; border:0; bor
 @media print { body { background:#fff; } .page { border:0; margin:0; padding:0; } .noprint { display:none; } }
 @media (max-width:640px) { .grid { grid-template-columns:1fr; } }
 </style></head><body><div class="page">
-<div class="noprint" style="text-align:right"><button type="button" onclick="window.print()">Drucken</button></div>
+<div class="noprint" style="text-align:right"><button type="button" data-print>Drucken</button></div>
 <h1>Schlüssel für Sicherungen: {{.Name}}</h1>
 <div class="muted">PK95 ProxBackup · {{.Host}} · gedruckt am {{.Now}}</div>
 <div class="warn"><b>Wer diesen Zettel hat, kann die Sicherungen lesen.</b> Sicher aufbewahren (Tresor, versiegelter Umschlag) – getrennt von den Sicherungsplatten. Ohne diesen Schlüssel lassen sich die verschlüsselten Sicherungen nicht wiederherstellen.</div>
@@ -177,7 +177,7 @@ ol { padding-left:20px; } button { font:inherit; padding:8px 14px; border:0; bor
 <li>In PK95 ProxBackup unter Schutz → Verschlüsselung → „Schlüssel importieren“ den QR-Code mit dem Telefon lesen oder den Text oben abtippen und einfügen. Die Appliance prüft den Fingerabdruck und meldet Tippfehler.</li>
 <li>Ohne Appliance: in Proxmox VE unter Rechenzentrum → Speicher → PBS-Speicher bearbeiten → Verschlüsselung den vorhandenen Schlüssel hochladen – den Text von <code>{</code> bis <code>}</code> einfügen.</li>
 </ol>
-</div></body></html>`))
+</div>` + printScript + `</body></html>`))
 
 // paperEncKey renders the key as a printable page.
 func (s *Server) paperEncKey(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +203,7 @@ func (s *Server) paperEncKey(w http.ResponseWriter, r *http.Request) {
 	s.C.Event("info", "Appliance", "Schlüssel „"+k.Name+"“ als Papierschlüssel geöffnet", "Von "+currentUser(r).Username+".")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", docCSP)
 	_, _ = w.Write(b.Bytes())
 }
 

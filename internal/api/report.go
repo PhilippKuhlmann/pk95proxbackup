@@ -60,7 +60,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 .tools .primary { background:var(--c600); color:#fff; border-color:var(--c600); }
 @media print { body { background:#fff; } .page { margin:0; border:0; max-width:none; } .tools { display:none; } tr, figure { break-inside:avoid; } }
 </style></head><body>
-{{if .Tools}}<div class="tools"><button type="button" onclick="window.print()">Drucken / als PDF</button><a class="primary" href="?run={{.Run.ID}}&amp;download=1">HTML herunterladen</a></div>{{end}}
+{{if .Tools}}<div class="tools"><button type="button" data-print>Drucken / als PDF</button><a class="primary" href="?run={{.Run.ID}}&amp;download=1">HTML herunterladen</a></div>{{end}}
 <div class="page">
 <header><div class="brand"><span class="logo">↓</span>PK95 ProxBackup</div><div class="meta">Restore-Test-Bericht<br>{{.Host}}</div></header>
 <div class="band {{.Run.Status}}"><div class="k">{{.Word}} · Wiederherstellungstest</div><h1>{{.Title}}</h1><p>{{.Summary}}</p></div>
@@ -94,7 +94,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 {{if .Shots}}<section><h2>Bildschirm nach dem Start</h2><div class="shots">{{range .Shots}}<figure><img src="{{.Image}}" alt="Screenshot {{.VMID}}"><figcaption><b>{{.VMID}} {{.Name}}</b> · <span class="pill c-{{.StatusClass}}">{{.StatusWord}}</span></figcaption></figure>{{end}}</div></section>{{end}}
 <section><p class="sub">So wurde getestet: Jeder Server wurde aus seiner neuesten Sicherung unter einer eigenen Test-ID wiederhergestellt, mit getrenntem Netzwerk und ohne durchgereichte Geräte gestartet, geprüft und anschließend wieder gelöscht. Die laufenden Server waren davon nicht betroffen.</p></section>
 <footer><span>Erstellt am {{.Now}} von PK95 ProxBackup {{.Version}}</span><span>Lauf {{.Run.ID}}</span></footer>
-</div></body></html>`))
+</div>{{if .Tools}}` + printScript + `{{end}}</body></html>`))
 
 func secs(n int64) string {
 	if n <= 0 {
@@ -145,7 +145,7 @@ func (s *Server) restoreTestReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", docCSP)
 	if download {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="restore-test-%s.html"`, fileNameRe.FindString(run.ID)))
 	}

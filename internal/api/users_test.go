@@ -154,7 +154,7 @@ func TestTOTPDuty(t *testing.T) {
 	_, out := c.do("POST", "/api/account/totp/setup", nil, true)
 	secret := strings.ReplaceAll(out["secret"].(string), " ", "")
 	code, _ := totp.CodeAt(secret, totp.Step(time.Now()))
-	if st, out := c.do("POST", "/api/account/totp/enable", map[string]string{"code": code}, true); st != 200 {
+	if st, out := c.do("POST", "/api/account/totp/enable", map[string]string{"code": code, "password": "geheim-geheim"}, true); st != 200 {
 		t.Fatalf("enable: %d %v", st, out)
 	}
 	if st, _ := c.do("GET", "/api/overview", nil, false); st != 200 {

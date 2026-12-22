@@ -74,7 +74,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 .tools .primary { background:var(--c600); color:#fff; border-color:var(--c600); }
 @media print { body { background:#fff; font-size:12px; } .page { margin:0; border:0; max-width:none; } .tools { display:none; } tr, .case { break-inside:avoid; } h2 { break-after:avoid; } }
 </style></head><body>
-{{if .Tools}}<div class="tools"><button type="button" onclick="window.print()">Drucken / als PDF</button><a class="primary" href="?download=1">HTML herunterladen</a></div>{{end}}
+{{if .Tools}}<div class="tools"><button type="button" data-print>Drucken / als PDF</button><a class="primary" href="?download=1">HTML herunterladen</a></div>{{end}}
 <div class="page">
 <header><div class="brand"><span class="logo">↓</span>PK95 ProxBackup</div><div class="meta">Notfallhandbuch<br>{{.H.Host}}</div></header>
 <div class="band"><div class="k">Datensicherung · vertraulich</div><h1>Notfallhandbuch – Stand {{day .H.Built}}</h1>
@@ -169,7 +169,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 </tbody></table><p class="sub">Passwörter stehen nicht in diesem Dokument.</p></section>
 
 <footer><span>Erstellt am {{dayTime .H.Built}} von PK95 ProxBackup {{.H.Version}}</span><span>Enthält keine Passwörter und keine Schlüssel</span></footer>
-</div></body></html>`))
+</div>{{if .Tools}}` + printScript + `{{end}}</body></html>`))
 
 func (s *Server) handbookDocument(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
@@ -183,7 +183,7 @@ func (s *Server) handbookDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", docCSP)
 	if download {
 		w.Header().Set("Content-Disposition", `attachment; filename="Notfallhandbuch-`+time.Now().Format("2006-01-02")+`.html"`)
 	}

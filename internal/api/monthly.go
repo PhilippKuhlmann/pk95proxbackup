@@ -93,7 +93,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 .tools .primary { background:var(--c600); color:#fff; border-color:var(--c600); }
 @media print { body { background:#fff; } .page { margin:0; border:0; max-width:none; } .tools { display:none; } tr { break-inside:avoid; } }
 </style></head><body>
-{{if .Tools}}<div class="tools"><button type="button" onclick="window.print()">Drucken</button><a href="?month={{.R.Month}}&amp;download=1">HTML herunterladen</a><a class="primary" href="/api/report/monthly.pdf?month={{.R.Month}}&amp;download=1">PDF herunterladen</a></div>{{end}}
+{{if .Tools}}<div class="tools"><button type="button" data-print>Drucken</button><a href="?month={{.R.Month}}&amp;download=1">HTML herunterladen</a><a class="primary" href="/api/report/monthly.pdf?month={{.R.Month}}&amp;download=1">PDF herunterladen</a></div>{{end}}
 <div class="page">
 <header><div class="brand">{{if .Company}}{{.Company}}{{else}}<span class="logo">↓</span>PK95 ProxBackup{{end}}</div><div class="meta">Monatsbericht<br>{{if .Customer}}{{.Customer}}{{else}}{{.R.Host}}{{end}}</div></header>
 <div class="band {{.R.Status}}"><div class="k">{{word .R.Status}} · Datensicherung</div><h1>Monatsbericht {{.R.Title}}</h1><p>{{.R.Headline}}</p></div>
@@ -148,7 +148,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 </tbody></table>{{else}}<p class="empty">Keine Warnungen und Fehler.</p>{{end}}</section>
 
 <footer><span>Erstellt am {{dayTime .R.Built}} von PK95 ProxBackup {{.Version}}</span><span>{{.R.Host}}</span></footer>
-</div></body></html>`))
+</div>{{if .Tools}}` + printScript + `{{end}}</body></html>`))
 
 func (s *Server) renderMonthly(rep core.MonthlyReport, tools bool) []byte {
 	copies, passed := 0, 0
@@ -182,7 +182,7 @@ func (s *Server) monthlyReport(w http.ResponseWriter, r *http.Request) {
 	download := r.URL.Query().Get("download") == "1"
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", docCSP)
 	if download {
 		w.Header().Set("Content-Disposition", `attachment; filename="Monatsbericht-`+rep.Month+`.html"`)
 	}

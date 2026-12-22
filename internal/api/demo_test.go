@@ -405,6 +405,7 @@ func TestDemoSession(t *testing.T) {
 	for proto, want := range map[string]bool{"https": true, "http": false} {
 		b, _ := json.Marshal(demoLogin)
 		req, _ := http.NewRequest("POST", d.base+"/api/login", bytes.NewReader(b))
+		req.Header.Set("X-PK95", "1")
 		req.Header.Set("X-Forwarded-For", "203.0.113.9")
 		req.Header.Set("X-Forwarded-Proto", proto)
 		resp, err := http.DefaultClient.Do(req)

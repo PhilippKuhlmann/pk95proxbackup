@@ -40,6 +40,12 @@ func (s *Server) trusted(a netip.Addr) bool {
 	return !s.Demo && s.C.TrustsProxy(a.String())
 }
 
+// FromTrustedProxy reports a request whose peer is a trusted reverse proxy.
+func (s *Server) FromTrustedProxy(r *http.Request) bool {
+	peer, err := netip.ParseAddr(remoteIP(r))
+	return err == nil && s.trusted(peer.Unmap())
+}
+
 func remoteIP(r *http.Request) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

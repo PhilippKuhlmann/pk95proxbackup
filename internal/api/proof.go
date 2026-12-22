@@ -68,7 +68,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 .tools .primary { background:var(--c600); color:#fff; border-color:var(--c600); }
 @media print { body { background:#fff; font-size:12px; } .page { margin:0; border:0; max-width:none; } .tools { display:none; } tr { break-inside:avoid; } }
 </style></head><body>
-{{if .Tools}}<div class="tools"><button type="button" onclick="window.print()">Drucken / als PDF</button><a class="primary" href="{{.Download}}">HTML herunterladen</a></div>{{end}}
+{{if .Tools}}<div class="tools"><button type="button" data-print>Drucken / als PDF</button><a class="primary" href="{{.Download}}">HTML herunterladen</a></div>{{end}}
 <div class="page">
 <header><div class="brand"><span class="logo">↓</span>PK95 ProxBackup</div><div class="meta">Sicherungsnachweis<br>{{.R.Host}}</div></header>
 <div class="band {{.R.Status}}"><div class="k">Nachweis der Datensicherung{{if .R.For}} · {{.R.For}}{{end}}</div><h1>{{day .R.From}} bis {{day .Last}}</h1><p>{{.R.Headline}}</p></div>
@@ -101,7 +101,7 @@ footer { margin-top:24px; padding:16px 28px; border-top:1px solid var(--line); c
 <div class="sign"><div>Ort, Datum</div><div>Unterschrift{{if .R.By}} ({{.R.By}}){{end}}</div></div></section>
 
 <footer><span>Erstellt am {{dayTime .R.Built}} von PK95 ProxBackup {{.Version}}</span><span>{{.R.Host}}</span></footer>
-</div></body></html>`))
+</div>{{if .Tools}}` + printScript + `{{end}}</body></html>`))
 
 // proofDocument renders the proof for ?from=YYYY-MM-DD&to=YYYY-MM-DD&guests=vm/101,…&for=…
 func (s *Server) proofDocument(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +135,7 @@ func (s *Server) proofDocument(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", docCSP)
 	if download {
 		w.Header().Set("Content-Disposition", `attachment; filename="Sicherungsnachweis-`+q.Get("from")+`-bis-`+q.Get("to")+`.html"`)
 	}

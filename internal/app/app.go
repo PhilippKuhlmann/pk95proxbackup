@@ -131,9 +131,10 @@ func Run(ctx context.Context, cfg Config) error {
 		if cfg.HTTPPort != "" {
 			redir := &http.Server{Addr: cfg.HTTPPort, ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				// A reverse proxy that already speaks HTTPS to the browser may talk plain HTTP to
-				// us: serve it instead of redirecting (which would loop).
+				// us: serve it instead of redirecting (which would loop). Only a trusted proxy:
+				// anybody else could reach the whole API unencrypted by sending the header.
 				proto := strings.ToLower(r.Header.Get("X-Forwarded-Proto"))
-				if proto == "https" || (proto == "" && r.Header.Get("X-Forwarded-For") != "") {
+				if (proto == "https" || (proto == "" && r.Header.Get("X-Forwarded-For") != "")) && handler.FromTrustedProxy(r) {
 					handler.ServeHTTP(w, r)
 					return
 				}

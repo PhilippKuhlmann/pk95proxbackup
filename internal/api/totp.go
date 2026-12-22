@@ -83,6 +83,18 @@ func (s *Server) newTicket(userID int64) string {
 	return tok
 }
 
+// dropTickets ends the sign-ins of a user that wait for the TOTP code: after a new password or
+// a reset of the second factor, a password typed before must not finish a login.
+func (s *Server) dropTickets(userID int64) {
+	s.limMu.Lock()
+	defer s.limMu.Unlock()
+	for k, t := range s.tickets {
+		if t.user == userID {
+			delete(s.tickets, k)
+		}
+	}
+}
+
 // loginTOTP completes the login with the code of the authenticator app or a recovery code.
 func (s *Server) loginTOTP(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
@@ -223,11 +235,16 @@ func (s *Server) setupTOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Code string }
+	var req struct{ Code, Password string }
 	if !decode(w, r, &req) {
 		return
 	}
 	u := currentUser(r)
+	// Switching it on ends the other sessions: a session alone (without the password) must
+	// not be enough to lock the owner out.
+	if !s.checkPassword(w, r, u, req.Password, "password") {
+		return
+	}
 	totpMu.Lock()
 	st := loadTOTP(s.C.St, u.ID)
 	if st.Enabled {

@@ -315,30 +315,29 @@ const maxConfigUpload = 300 << 20
 
 // readRestore reads the backup and the recovery password: a file upload (multipart) or a
 // backup in a datastore ({server_id, store, time}).
-func (s *Server) readRestore(w http.ResponseWriter, r *http.Request, allowStore bool) (data []byte, password, code string, ok bool) {
+func (s *Server) readRestore(w http.ResponseWriter, r *http.Request) (data []byte, password string, ok bool) {
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		r.Body = http.MaxBytesReader(w, r.Body, maxConfigUpload)
 		if err := r.ParseMultipartForm(32 << 20); err != nil {
 			writeErr(w, http.StatusBadRequest, "Datei zu groß oder unvollständig übertragen.")
-			return nil, "", "", false
+			return nil, "", false
 		}
-		password, code = r.FormValue("password"), r.FormValue("code")
+		// r may be a copy made by auth (WithContext): the server removes only the temporary
+		// files of the request it handed out, so they are removed here.
+		defer func() { _ = r.MultipartForm.RemoveAll() }()
+		password = r.FormValue("password")
 		f, _, err := r.FormFile("file")
 		if err != nil {
 			fieldErrs(w, map[string]string{"file": "Bitte die Sicherungsdatei (.pk95cfg) wählen."})
-			return nil, "", "", false
+			return nil, "", false
 		}
 		defer f.Close()
 		data, err = io.ReadAll(f)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, "Datei nicht lesbar.")
-			return nil, "", "", false
+			return nil, "", false
 		}
-		return data, password, code, true
-	}
-	if !allowStore {
-		writeErr(w, http.StatusBadRequest, "Bitte eine Datei hochladen.")
-		return nil, "", "", false
+		return data, password, true
 	}
 	var req struct {
 		ServerID string `json:"server_id"`
@@ -347,24 +346,24 @@ func (s *Server) readRestore(w http.ResponseWriter, r *http.Request, allowStore 
 		Password string `json:"password"`
 	}
 	if !decode(w, r, &req) {
-		return nil, "", "", false
+		return nil, "", false
 	}
 	if req.Password == "" {
 		fieldErrs(w, map[string]string{"password": "Wiederherstellungs-Passwort angeben."})
-		return nil, "", "", false
+		return nil, "", false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	data, err := s.C.LoadConfigBackup(ctx, req.ServerID, req.Store, req.Time)
 	if err != nil {
 		fail(w, fmt.Errorf("Sicherung laden: %w", err))
-		return nil, "", "", false
+		return nil, "", false
 	}
-	return data, req.Password, "", true
+	return data, req.Password, true
 }
 
 func (s *Server) restoreSelfBackup(w http.ResponseWriter, r *http.Request) {
-	data, password, _, ok := s.readRestore(w, r, true)
+	data, password, ok := s.readRestore(w, r)
 	if !ok {
 		return
 	}
@@ -385,17 +384,71 @@ func (s *Server) setupRestore(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "Die Einrichtung ist bereits abgeschlossen. Wiederherstellen unter Einstellungen.")
 		return
 	}
-	data, password, code, ok := s.readRestore(w, r, false)
+	data, password, codeOK, ok := s.readSetupRestore(w, r)
 	if !ok {
 		return
 	}
-	want := s.setupCode()
-	if want == "" || subtle.ConstantTimeCompare([]byte(strings.ToUpper(strings.TrimSpace(code))), []byte(want)) != 1 {
+	if !codeOK {
 		bad = true
 		fieldErrs(w, map[string]string{"code": "Einrichtungscode stimmt nicht. Er steht auf der Konsole der VM."})
 		return
 	}
 	s.doRestore(w, r, data, password)
+}
+
+// readSetupRestore reads the upload of setupRestore part by part. The setup code comes before
+// the file (as the page sends it) and is checked first: without it, the file is not read, so
+// nobody can make the appliance take in 300 MB before the setup code is known.
+func (s *Server) readSetupRestore(w http.ResponseWriter, r *http.Request) (data []byte, password string, codeOK, ok bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxConfigUpload)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Bitte eine Datei hochladen.")
+		return nil, "", false, false
+	}
+	field := func(p io.Reader) string {
+		b, _ := io.ReadAll(io.LimitReader(p, 4<<10))
+		return string(b)
+	}
+	broken := func() (data []byte, password string, codeOK, ok bool) {
+		writeErr(w, http.StatusBadRequest, "Datei zu groß oder unvollständig übertragen.")
+		return nil, "", false, false
+	}
+	for {
+		p, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return broken()
+		}
+		switch p.FormName() {
+		case "code":
+			want := s.setupCode()
+			codeOK = want != "" && subtle.ConstantTimeCompare([]byte(strings.ToUpper(strings.TrimSpace(field(p)))), []byte(want)) == 1
+			if !codeOK {
+				return nil, "", false, true
+			}
+		case "password":
+			password = field(p)
+		case "file":
+			if !codeOK {
+				return nil, "", false, true
+			}
+			if data, err = io.ReadAll(p); err != nil {
+				return broken()
+			}
+		}
+		p.Close()
+	}
+	if !codeOK {
+		return nil, "", false, true
+	}
+	if data == nil {
+		fieldErrs(w, map[string]string{"file": "Bitte die Sicherungsdatei (.pk95cfg) wählen."})
+		return nil, "", false, false
+	}
+	return data, password, true, true
 }
 
 func (s *Server) doRestore(w http.ResponseWriter, r *http.Request, data []byte, password string) {

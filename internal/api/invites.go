@@ -152,6 +152,11 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	// The browser signs in as the new account: the session it held before ends here, not
+	// only its cookie.
+	if c, err := r.Cookie(cookieName); err == nil {
+		_ = s.C.St.DeleteSession(c.Value)
+	}
 	if err := s.startSession(w, r, u.ID); err != nil {
 		fail(w, err)
 		return
