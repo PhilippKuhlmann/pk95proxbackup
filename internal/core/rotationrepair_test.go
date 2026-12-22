@@ -308,3 +308,78 @@ func TestResumeCheckAfterRestart(t *testing.T) {
 		t.Fatalf("result of the resumed check not reported:\n%s", eventTitles(t, c2))
 	}
 }
+
+// autoRepairSet makes the demo set keep one backup on its disks and repair itself.
+func autoRepairSet(t *testing.T) (*core.Core, core.Rotation) {
+	t.Helper()
+	sd, vd := fake.SyncDuration, fake.VerifyDuration
+	fake.SyncDuration, fake.VerifyDuration = time.Second, time.Second
+	t.Cleanup(func() { fake.SyncDuration, fake.VerifyDuration = sd, vd })
+	c := newCore(t)
+	rot, _ := c.Rotation("demo")
+	rot.AutoRepair, rot.TransferLast, rot.KeepLast, rot.KeepWeekly = true, 1, 1, 0
+	_ = c.St.Put(core.KindRotation, rot.ID, rot)
+	return c, rot
+}
+
+// waitEvent waits for an event whose title contains what and returns its body.
+func waitEvent(t *testing.T, c *core.Core, what string) string {
+	t.Helper()
+	for end := time.Now().Add(90 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
+		c.RotationStates(context.Background()) // follows the copy jobs
+		evs, _ := c.St.Events(context.Background(), "", 0, 100)
+		for _, e := range evs {
+			if strings.Contains(e.Title, what) {
+				return e.Body
+			}
+		}
+	}
+	t.Fatalf("no event %q:\n%s", what, eventTitles(t, c))
+	return ""
+}
+
+// Damaged backups on the source make the copy fail too: the healthy disk is not formatted.
+func TestAutoRepairKeepsDiskWhenSourceDamaged(t *testing.T) {
+	c, rot := autoRepairSet(t)
+	fake.Current.Local.SetCorrupt(rot.SourceStore, true)
+	if err := c.RunRotationDisk(context.Background(), rot, rot.Disks[0]); err != nil {
+		t.Fatal(err)
+	}
+	body := waitEvent(t, c, "nicht automatisch neu aufgesetzt")
+	if !strings.Contains(body, "nicht nur an der USB-Platte") || !strings.Contains(body, "bleibt unverändert") {
+		t.Fatalf("reason: %s", body)
+	}
+	st := waitDisk(t, c, "disk stays as it is", func(d core.DiskState) bool { return d.Damaged != "" })
+	if st.RepairAt != 0 || strings.Contains(eventTitles(t, c), "“ neu aufgesetzt") {
+		t.Fatalf("disk was rebuilt: %+v\n%s", st, eventTitles(t, c))
+	}
+	// A second failure does not try again; a good copy clears the hold.
+	if err := c.RunRotationDisk(context.Background(), rot, rot.Disks[0]); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		c.RotationStates(context.Background())
+		time.Sleep(300 * time.Millisecond)
+	}
+	if n := strings.Count(eventTitles(t, c), "nicht automatisch neu aufgesetzt"); n != 1 {
+		t.Fatalf("held disk checked again (%d):\n%s", n, eventTitles(t, c))
+	}
+}
+
+// A disk that holds the last backup of a guest deleted on the source keeps it.
+func TestAutoRepairKeepsOnlyCopy(t *testing.T) {
+	c, rot := autoRepairSet(t)
+	disk := rot.Disks[0]
+	fake.Current.Local.AddSnapshot(disk.Store, "vm", "999", time.Now().Add(-48*time.Hour).Unix(), 1<<30)
+	fake.Current.Local.SetCorrupt(disk.Store, true)
+	if err := c.RunRotationDisk(context.Background(), rot, disk); err != nil {
+		t.Fatal(err)
+	}
+	body := waitEvent(t, c, "nicht automatisch neu aufgesetzt")
+	if !strings.Contains(body, "vm/999") || !strings.Contains(body, "nicht mehr gibt") {
+		t.Fatalf("reason: %s", body)
+	}
+	if st := waitDisk(t, c, "disk stays", func(d core.DiskState) bool { return d.Damaged != "" }); st.RepairAt != 0 {
+		t.Fatalf("disk was rebuilt: %+v", st)
+	}
+}

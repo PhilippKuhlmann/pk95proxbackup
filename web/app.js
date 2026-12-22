@@ -2424,7 +2424,7 @@ function prunePreview(dlg, srv, store) {
     out.innerHTML = `<div style="margin-top:10px">${head}</div>
       ${r.errors.length ? callout("yellow", "Nicht alles ließ sich durchrechnen", esc(r.errors.join(" · "))) : ""}
       ${r.remove ? `<div class="pp-list">${list.map((g) => `<div class="pp-row"><div class="pp-name"><b>${g.type === "ct" ? "CT" : g.type.toUpperCase()} ${esc(g.bid)}</b> ${esc(g.name || "")}
-          <div class="t-sub">${g.keep + g.protected} bleiben${g.remove ? ` · <span class="bad">${g.remove} weg</span>` : ""}</div></div>
+          <div class="t-sub">${g.ns ? `Namespace ${esc(g.ns)} · ` : ""}${g.keep + g.protected} bleiben${g.remove ? ` · <span class="bad">${g.remove} weg</span>` : ""}</div></div>
         <div class="run-strip pp-strip" aria-label="${g.keep + g.protected} bleiben, ${g.remove} weg">${g.items.map((it) => `<span class="run-sq ${it.protected ? "prot" : it.keep ? "ok" : "error"}" title="${fmtTime(it.time, true)} – ${it.protected ? "geschützt" : it.keep ? "bleibt" : "wird gelöscht"}"></span>`).join("")}</div></div>`).join("")}
         ${r.groups.length > list.length ? `<div class="small muted">… und ${r.groups.length - list.length} weitere</div>` : ""}</div>
         <div class="small muted pp-legend"><span class="run-sq ok"></span> bleibt <span class="run-sq error"></span> wird gelöscht <span class="run-sq prot"></span> geschützt · neueste links</div>` : ""}`;
@@ -3116,7 +3116,7 @@ function rotationForm(x, done) {
       { name: "keep_monthly", label: "Monatlich", type: "number", min: 0, value: x.keep_monthly },
       { type: "html", name: "space_preview", wide: true, html: `<div data-spacepreview class="space-preview muted small">Platzbedarf wird berechnet …</div>` },
       { name: "auto_repair", label: "Beschädigte Platte automatisch neu aufsetzen und die Kopie wiederholen", type: "checkbox", value: x.auto_repair, wide: true,
-        hint: "Lässt sich eine Platte nicht mehr lesen (Dateisystem beschädigt), formatiert die Appliance sie neu, kopiert erneut und liest danach alles zurück. Nur möglich, wenn auf der Platte nur die neueste Sicherung liegt – dann geht dabei nichts verloren." },
+        hint: "Lässt sich eine Platte nicht mehr lesen (Dateisystem beschädigt), formatiert die Appliance sie neu, kopiert erneut und liest danach alles zurück. Nur möglich, wenn auf der Platte nur die neueste Sicherung liegt. Vorher prüft sie die Sicherungen auf dem Backup-Server und ob auf der Platte etwas liegt, was es dort nicht mehr gibt – sonst bleibt die Platte unverändert und sie meldet sich." },
     ],
     onMount: async (d) => {
       const form = qs("form", d);
