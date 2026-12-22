@@ -250,3 +250,35 @@ func TestAutoProtectNamespaces(t *testing.T) {
 		t.Fatal("not remembered as protected by the appliance")
 	}
 }
+
+// A namespace that cannot be read is not taken for an empty one: its backups do not count as
+// deleted, and listings say the datastore is not readable instead of leaving them out.
+func TestUnreadableNamespaceNotEmpty(t *testing.T) {
+	c := newCore(t)
+	ctx := context.Background()
+	later := time.Now().Add(-time.Hour).Unix()
+	fake.Current.Local.AddSnapshotNS("backup", "pve-zwei", "vm", "300", later, 4<<30)
+	c.WatchDeletions(ctx) // first look
+	fake.Current.Local.BreakNamespace("backup", "pve-zwei", true)
+	pbs, _, _ := c.PBS("local")
+	if _, err := pbs.AllSnapshots(ctx, "backup"); err == nil || !strings.Contains(err.Error(), "pve-zwei") {
+		t.Fatalf("unreadable namespace: %v", err)
+	}
+	if _, err := pbs.AllGroups(ctx, "backup"); err == nil {
+		t.Fatal("groups of an unreadable namespace left out")
+	}
+	c.WatchDeletions(ctx)
+	fake.Current.Local.BreakNamespace("backup", "pve-zwei", false)
+	c.WatchDeletions(ctx)
+	if alarms(t, c) != 0 {
+		t.Fatalf("alarm for backups of an unreadable namespace:\n%s", eventTitles(t, c))
+	}
+	snaps, err := pbs.AllSnapshots(ctx, "backup")
+	found := false
+	for _, s := range snaps {
+		found = found || s.NS == "pve-zwei" && s.ID == "300"
+	}
+	if err != nil || !found {
+		t.Fatalf("readable again: %v", err)
+	}
+}

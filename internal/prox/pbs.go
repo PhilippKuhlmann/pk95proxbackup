@@ -292,22 +292,36 @@ func (p *PBS) Snapshots(ctx context.Context, store, ns string) ([]Snapshot, erro
 }
 
 // AllSnapshots lists the snapshots of every namespace of a datastore (Snapshot.NS says
-// where). When the namespaces cannot be listed, only the root namespace is read.
+// where). A namespace that cannot be read is an error, not an empty one: callers judge
+// deletions, coverage and cleanup by the list. Only a Backup Server without namespaces
+// (no such API) is read in its root namespace alone.
 func (p *PBS) AllSnapshots(ctx context.Context, store string) ([]Snapshot, error) {
+	return allIn(ctx, p, store, p.Snapshots)
+}
+
+// allIn reads every namespace of a datastore with list. A namespace that fails is skipped
+// only when it is gone by now (removed in the meantime).
+func allIn[T any](ctx context.Context, p *PBS, store string, list func(context.Context, string, string) ([]T, error)) ([]T, error) {
 	nss, err := p.Namespaces(ctx, store)
-	if err != nil {
-		nss = []string{""}
+	if IsStatus(err, http.StatusNotFound) && ctx.Err() == nil {
+		nss, err = []string{""}, nil // no namespaces on this Backup Server
 	}
-	var out []Snapshot
+	if err != nil {
+		return nil, fmt.Errorf("Namespaces von %s nicht lesbar: %w", store, err)
+	}
+	var out []T
 	for _, ns := range nss {
-		list, err := p.Snapshots(ctx, store, ns)
+		items, err := list(ctx, store, ns)
 		if err != nil {
-			if ns == "" {
-				return nil, err
+			if ns != "" {
+				if now, lerr := p.Namespaces(ctx, store); lerr == nil && !slices.Contains(now, ns) {
+					continue // removed in the meantime
+				}
+				return nil, fmt.Errorf("Namespace %s von %s nicht lesbar: %w", ns, store, err)
 			}
-			continue // a namespace removed in the meantime
+			return nil, err
 		}
-		out = append(out, list...)
+		out = append(out, items...)
 	}
 	return out, nil
 }
@@ -413,25 +427,10 @@ func (p *PBS) EnsureNamespace(ctx context.Context, store, ns string) error {
 	return nil
 }
 
-// AllGroups lists the backup groups of every namespace of a datastore (Group.NS says where).
-// When the namespaces cannot be listed, only the root namespace is read.
+// AllGroups lists the backup groups of every namespace of a datastore (Group.NS says where);
+// a namespace that cannot be read is an error (see AllSnapshots).
 func (p *PBS) AllGroups(ctx context.Context, store string) ([]Group, error) {
-	nss, err := p.Namespaces(ctx, store)
-	if err != nil {
-		nss = []string{""}
-	}
-	var out []Group
-	for _, ns := range nss {
-		gs, err := p.GroupsIn(ctx, store, ns)
-		if err != nil {
-			if ns == "" {
-				return nil, err
-			}
-			continue // a namespace removed in the meantime
-		}
-		out = append(out, gs...)
-	}
-	return out, nil
+	return allIn(ctx, p, store, p.GroupsIn)
 }
 
 // Job is a sync, prune or verify job with its run state (GET /admin/sync etc.).
