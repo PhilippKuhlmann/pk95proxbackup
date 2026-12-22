@@ -139,3 +139,73 @@ func TestEncryptionKeys(t *testing.T) {
 		t.Fatalf("delete with wrong password: %d %v", code, out)
 	}
 }
+
+// A new key whose hand-over to Proxmox VE was not confirmed (error, timeout) is never thrown
+// away: Proxmox VE may have taken it and encrypt with it.
+func TestNewKeyKeptWhenUnconfirmed(t *testing.T) {
+	cl := login(t)
+	keys := func() map[string]map[string]any {
+		t.Helper()
+		_, out := cl.do("GET", "/api/enckeys", nil, false)
+		m := map[string]map[string]any{}
+		for _, k := range out["keys"].([]any) {
+			m[k.(map[string]any)["id"].(string)] = k.(map[string]any)
+		}
+		return m
+	}
+	// Proxmox VE took the key, but the answer was lost.
+	fake.Current.PVE.LateNext("PUT", "/storage/pbs-appliance", 1)
+	if code, out := cl.do("PUT", "/api/pve/cluster/storages/pbs-appliance/key", map[string]string{"key": "new"}, true); code != 502 {
+		t.Fatalf("lost answer: %d %v", code, out)
+	}
+	fp := storageKey(t, "pbs-appliance")
+	k, ok := keys()[enckey.ID(fp)]
+	if fp == "" || !ok {
+		t.Fatalf("key of pbs-appliance (%q) not kept: %v", fp, keys())
+	}
+	if k["unconfirmed"] != nil || len(k["used"].([]any)) != 1 {
+		t.Fatalf("key in use counts as confirmed: %v", k)
+	}
+
+	// Not taken (or unknown): kept, shown as not confirmed, can be removed.
+	if code, _ := cl.do("PUT", "/api/pve/cluster/storages/pbs-appliance/key", map[string]string{"key": ""}, true); code != 200 {
+		t.Fatal("switch off")
+	}
+	fake.Current.PVE.FailNext("/storage/pbs-appliance", 1)
+	code, out := cl.do("PUT", "/api/pve/cluster/storages/pbs-appliance/key", map[string]string{"key": "new"}, true)
+	if msg, _ := out["error"].(string); code != 502 || !strings.Contains(msg, "nicht bestätigt") {
+		t.Fatalf("failed answer: %d %v", code, out)
+	}
+	var lone string
+	for id, k := range keys() {
+		if id != enckey.ID(fp) {
+			lone = id
+			if k["unconfirmed"] != true || len(k["used"].([]any)) != 0 {
+				t.Fatalf("unconfirmed key: %v", k)
+			}
+		}
+	}
+	if lone == "" {
+		t.Fatalf("new key dropped: %v", keys())
+	}
+	if code, out := cl.do("POST", "/api/enckeys/"+lone+"/delete", map[string]string{"password": "0123456789"}, true); code != 200 {
+		t.Fatalf("remove unconfirmed key: %d %v", code, out)
+	}
+
+	// A new storage with a new key: the same when its creation is not confirmed.
+	fake.Current.PVE.LateNext("POST", "/storage", 1)
+	if code, out := cl.do("POST", "/api/pve/cluster/storages", map[string]string{"pbs": "local", "store": "nas-backup", "name": "pbs-nas", "key": "new"}, true); code == 200 {
+		t.Fatalf("lost answer: %d %v", code, out)
+	}
+	if nfp := storageKey(t, "pbs-nas"); nfp == "" || keys()[enckey.ID(nfp)] == nil {
+		t.Fatalf("key of pbs-nas (%q) not kept: %v", nfp, keys())
+	}
+	// Refused before Proxmox VE saw it (name taken): no key is left behind.
+	before := len(keys())
+	if code, _ := cl.do("POST", "/api/pve/cluster/storages", map[string]string{"pbs": "local", "store": "nas-backup", "name": "pbs-nas", "key": "new"}, true); code == 200 {
+		t.Fatal("name taken twice")
+	}
+	if len(keys()) != before {
+		t.Fatalf("key of a refused storage kept: %v", keys())
+	}
+}

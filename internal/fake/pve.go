@@ -51,6 +51,7 @@ type PVE struct {
 	// It fails when the datastore cannot take it (a USB disk that is not mounted).
 	OnBackup func(datastore, owner, typ, id string, t time.Time, size int64) error
 	failNext map[string]int // path → requests still to fail (a slow or broken answer)
+	lateNext map[string]int // "METHOD path" → requests carried out, but answered with an error
 	// every node answers on its own address with its own certificate; a node that is down
 	// drops the connection
 	nodeAddr map[string]string
@@ -137,6 +138,29 @@ func (p *PVE) FailNext(path string, n int) {
 	}
 	p.failNext[path] = n
 }
+
+// LateNext lets the next n requests with method to path take effect but answer with an error
+// (500), like a Proxmox VE that did the work but whose answer came too late.
+func (p *PVE) LateNext(method, path string, n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lateNext == nil {
+		p.lateNext = map[string]int{}
+	}
+	p.lateNext[method+" "+path] = n
+}
+
+// discardWriter swallows an answer (see LateNext).
+type discardWriter struct{ h http.Header }
+
+func (d *discardWriter) Header() http.Header {
+	if d.h == nil {
+		d.h = http.Header{}
+	}
+	return d.h
+}
+func (d *discardWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (d *discardWriter) WriteHeader(int)             {}
 
 // NodeLayout is what lies on the disks of a node: LVM volume groups and ZFS pools with their
 // devices, directory storages with their device.
@@ -385,6 +409,12 @@ func (p *PVE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.failNext[path]--
 		apiErr(w, 500, "got timeout")
 		return
+	}
+	if late := r.Method + " " + path; p.lateNext[late] > 0 {
+		p.lateNext[late]--
+		answer := w
+		w = &discardWriter{}
+		defer apiErr(answer, 500, "got timeout")
 	}
 	if p.NoPrivs {
 		// Like Proxmox VE: lists come back empty, the job list needs Sys.Audit.

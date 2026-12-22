@@ -258,8 +258,12 @@ func (s *Server) connectStore(ctx context.Context, clusterID, srvID, store, name
 	err = s.registerPBSStorage(ctx, pve, cl, pbs, srv, store, name, ns, key.Key, nodes)
 	unlock()
 	if err != nil {
-		if created {
-			_ = s.C.DeleteEncKey(key.Fingerprint)
+		var sent keySentError
+		switch {
+		case created && errors.As(err, &sent):
+			err = s.keepUnconfirmedKey(key, cl.Name, name, err)
+		case created:
+			_ = s.C.DeleteEncKey(key.Fingerprint) // Proxmox VE never saw it
 		}
 		return "", "", nil, err
 	}
@@ -452,7 +456,11 @@ func (s *Server) registerPBSStorage(ctx context.Context, pve *prox.PVE, cl core.
 		return err
 	}
 	if err := pve.AddPBSStorage(ctx, name, srv.Address(), port, store, tokenID, secret, srv.Fingerprint, ns, encKey, nodes); err != nil {
-		return fmt.Errorf("Speicher in Proxmox VE eintragen: %w", err)
+		err = fmt.Errorf("Speicher in Proxmox VE eintragen: %w", err)
+		if encKey != "" {
+			err = keySentError{err}
+		}
+		return err
 	}
 	return nil
 }
