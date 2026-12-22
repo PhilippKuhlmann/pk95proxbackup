@@ -895,7 +895,10 @@ func (c *Core) checkStoreDir(ctx context.Context, pbs *prox.PBS, serverID, store
 	}
 	run, err := c.Runner(srv)
 	if err != nil {
-		return fmt.Errorf("Datastore-Ordner auf der Platte nicht geprüft (dafür braucht die Appliance den SSH-Zugang zum Backup-Server): %w", err)
+		// Without a way onto the server the check cannot run. Cleaning up as before is the
+		// lesser evil: skipping it would let the disk fill up on every copy.
+		log.Printf("datastore %s on %s: folder not checked (no SSH access): %v", store, srv.Name, err)
+		return nil
 	}
 	rel := strings.Trim(path.Clean("/"+cfg.Path), "/")
 	out, err := run.Run(ctx, "sh", "-c", storeDirScript, "sh", "/mnt/datastore/"+store, rel)

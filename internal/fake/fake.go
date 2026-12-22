@@ -927,6 +927,9 @@ func (r *Runner) Run(_ context.Context, name string, args ...string) (string, er
 		if len(args) == 2 && strings.Contains(args[1], "pk95-local-pbs") {
 			return r.pbsStatus(), nil
 		}
+		if len(args) >= 2 && strings.Contains(args[1], "# pk95-store-dir") {
+			return "", nil // the datastore folder on the disk is a real one
+		}
 		// datastore scan of a partition: sh -c <script> sh <device>
 		if len(args) >= 4 && strings.Contains(args[1], ".chunks") {
 			out, ok := r.scans[args[3]]

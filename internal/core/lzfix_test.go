@@ -561,6 +561,7 @@ func TestNoPruneThroughLink(t *testing.T) {
 	}
 	// A real folder on the disk is cleaned up as before.
 	c.LocalRunner = c.LocalRunner.(storeDirRunner).Runner
+	time.Sleep(1100 * time.Millisecond) // events carry whole seconds: not the first copy's report
 	if start := copyOnce(); !cleaned(start) {
 		t.Fatal("no cleanup on a good disk")
 	}
