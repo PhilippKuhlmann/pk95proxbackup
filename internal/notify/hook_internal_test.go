@@ -2,7 +2,10 @@ package notify
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -51,5 +54,54 @@ func TestMimeHeaderNoLineBreak(t *testing.T) {
 		if h := mimeHeader(in); strings.ContainsAny(h, "\r\n") {
 			t.Fatalf("%q -> %q", in, h)
 		}
+	}
+}
+
+// Gotify: an unreachable server; the error does not show the token.
+func TestGotifyUnreachableHidesToken(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s := Settings{HookEnabled: true, HookKind: "gotify", HookURL: "http://127.0.0.1:1/message", HookToken: "AbCdEf.GotifyKey"}
+	err := sendHook(ctx, s, Message{Title: "t", Severity: "info"})
+	if err == nil || strings.Contains(err.Error(), "GotifyKey") || strings.Contains(err.Error(), "127.0.0.1:1/message") {
+		t.Fatalf("error: %v", err)
+	}
+}
+
+// Gotify gets its token in the header X-Gotify-Key, never in the URL.
+func TestGotifyTokenInHeader(t *testing.T) {
+	var key, query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key, query = r.Header.Get("X-Gotify-Key"), r.URL.RawQuery
+	}))
+	defer srv.Close()
+	s := Settings{HookEnabled: true, HookKind: "gotify", HookURL: srv.URL + "/message", HookToken: "AbCdEf.GotifyKey"}
+	if err := sendHook(context.Background(), s, Message{Title: "t", Severity: "info"}); err != nil {
+		t.Fatal(err)
+	}
+	if key != "AbCdEf.GotifyKey" || strings.Contains(query, "GotifyKey") {
+		t.Fatalf("header %q, query %q", key, query)
+	}
+}
+
+// A redirect is not followed: neither token nor message go to the other address, and the
+// error names the target without its path and query.
+func TestHookDoesNotFollowRedirect(t *testing.T) {
+	var reached atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Add(1) }))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/sammeln?token=fremd-geheim", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	for _, kind := range []string{"gotify", "ntfy", "json"} {
+		s := Settings{HookEnabled: true, HookKind: kind, HookURL: srv.URL + "/message", HookToken: "AbCdEf.GotifyKey"}
+		err := sendHook(context.Background(), s, Message{Title: "t", Severity: "info"})
+		if err == nil || !strings.Contains(err.Error(), "Weiterleitung") || strings.Contains(err.Error(), "fremd-geheim") || strings.Contains(err.Error(), "GotifyKey") {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+	if n := reached.Load(); n != 0 {
+		t.Fatalf("redirect followed %d times", n)
 	}
 }
