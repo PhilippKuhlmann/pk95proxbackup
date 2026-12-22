@@ -251,6 +251,10 @@ type diskRuntime struct {
 	Missed string `json:"missed,omitempty"`
 	// Owner the backup groups on the disk were last handed to (see handOver; "" never).
 	Owner string `json:"owner,omitempty"`
+	// Rebuild is the disk a rebuild or takeover was confirmed for, from just before its
+	// datastore was taken out of the configuration until the new one exists: a repeat after
+	// a failure formats only this disk.
+	Rebuild *rebuildTarget `json:"rebuild,omitempty"`
 }
 
 func rtKey(r Rotation, d RotDisk) string { return r.ID + "/" + d.Key }

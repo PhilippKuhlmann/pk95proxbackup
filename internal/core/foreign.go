@@ -288,13 +288,15 @@ func (c *Core) releaseStaleMounts(ctx context.Context, srv PBSServer, pbs *prox.
 
 // AdoptDisk formats a foreign disk as the given disk of a set (its old disk is not plugged
 // in) and fills it anew – for a disk whose datastore no longer matches it, or a replacement.
-func (c *Core) AdoptDisk(ctx context.Context, r Rotation, d RotDisk, devName string) error {
+// serial is the serial number of the disk the user confirmed ("" = not known): another disk
+// at devName is refused.
+func (c *Core) AdoptDisk(ctx context.Context, r Rotation, d RotDisk, devName, serial string) error {
 	key := rtKey(r, d)
 	if !c.tryBusy(key) {
 		return errors.New("Für diese Platte läuft gerade etwas.")
 	}
 	rt := c.runtime(key)
-	err := c.adoptDisk(ctx, r, d, rt, devName)
+	err := c.adoptDisk(ctx, r, d, rt, devName, serial)
 	c.setPhase(key, rt, "")
 	c.doneBusy(key)
 	if err != nil {
@@ -307,12 +309,12 @@ func (c *Core) AdoptDisk(ctx context.Context, r Rotation, d RotDisk, devName str
 }
 
 // CheckAdopt tells whether a disk can be taken over as d right now ("" = yes).
-func (c *Core) CheckAdopt(ctx context.Context, r Rotation, d RotDisk, devName string) error {
+func (c *Core) CheckAdopt(ctx context.Context, r Rotation, d RotDisk, devName, serial string) error {
 	pbs, srv, err := c.PBS(r.ServerID)
 	if err != nil {
 		return err
 	}
-	_, _, err = adoptTarget(ctx, pbs, c.runnerOrNil(srv), d, devName)
+	_, _, err = adoptTarget(ctx, pbs, c.runnerOrNil(srv), d, devName, serial)
 	return err
 }
 
@@ -325,7 +327,7 @@ func (c *Core) runnerOrNil(srv PBSServer) hostexec.Runner {
 }
 
 // adoptTarget finds the foreign disk devName and makes sure the set's own disk is not there.
-func adoptTarget(ctx context.Context, pbs *prox.PBS, run hostexec.Runner, d RotDisk, devName string) (ForeignDisk, []prox.DatastoreConfig, error) {
+func adoptTarget(ctx context.Context, pbs *prox.PBS, run hostexec.Runner, d RotDisk, devName, serial string) (ForeignDisk, []prox.DatastoreConfig, error) {
 	disks, err := pbs.Disks(ctx)
 	if err != nil {
 		return ForeignDisk{}, nil, err
@@ -343,6 +345,9 @@ func adoptTarget(ctx context.Context, pbs *prox.PBS, run hostexec.Runner, d RotD
 	if disk == nil {
 		return ForeignDisk{}, nil, fmt.Errorf("/dev/%s ist nicht mehr frei – inzwischen abgezogen, eingehängt oder einem Datastore zugeordnet", devName)
 	}
+	if serial != "" && disk.Serial != serial {
+		return ForeignDisk{}, nil, fmt.Errorf("An /dev/%s steckt inzwischen eine andere Platte – es wird nichts formatiert", devName)
+	}
 	uuid := ""
 	for _, cfg := range cfgs {
 		if cfg.Name == d.Store {
@@ -359,12 +364,12 @@ func adoptTarget(ctx context.Context, pbs *prox.PBS, run hostexec.Runner, d RotD
 	return *disk, cfgs, nil
 }
 
-func (c *Core) adoptDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskRuntime, devName string) error {
+func (c *Core) adoptDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskRuntime, devName, serial string) error {
 	pbs, srv, err := c.PBS(r.ServerID)
 	if err != nil {
 		return err
 	}
-	disk, cfgs, err := adoptTarget(ctx, pbs, c.runnerOrNil(srv), d, devName)
+	disk, cfgs, err := adoptTarget(ctx, pbs, c.runnerOrNil(srv), d, devName, serial)
 	if err != nil {
 		return err
 	}
@@ -374,6 +379,8 @@ func (c *Core) adoptDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskRun
 	if run := c.runnerOrNil(srv); run != nil {
 		c.releaseStaleMounts(ctx, srv, pbs, run, map[string]bool{d.Store: true})
 	}
+	// From here on a repeat ("Neu aufsetzen") formats only this disk.
+	c.noteRebuildTarget(key, rt, prox.Disk{Name: disk.Name, Serial: disk.Serial, Vendor: disk.Vendor, Model: disk.Model, Size: disk.Size}, "ext4")
 	if storeExists(cfgs, d.Store) {
 		if us, err := pbs.Usage(ctx); err == nil {
 			for _, u := range us {
@@ -392,6 +399,7 @@ func (c *Core) adoptDisk(ctx context.Context, r Rotation, d RotDisk, rt *diskRun
 	if err := c.PrepareDisk(ctx, r.ServerID, devName, d.Store, "ext4", true); err != nil {
 		return err
 	}
+	c.noteRebuildTarget(key, rt, prox.Disk{}, "")
 	if err := c.ApplyRotation(ctx, r); err != nil {
 		return fmt.Errorf("Kopierjob anlegen: %w", err)
 	}

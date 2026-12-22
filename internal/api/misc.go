@@ -1298,19 +1298,20 @@ func (s *Server) rotationDiskAction(w http.ResponseWriter, r *http.Request) {
 	case "adopt":
 		// Take a disk that belongs to no datastore over as this disk (formats it).
 		var req struct {
-			Disk string `json:"disk"`
+			Disk   string `json:"disk"`
+			Serial string `json:"serial"` // of the disk the user confirmed (optional)
 		}
 		if !decode(w, r, &req) {
 			return
 		}
-		if err := s.C.CheckAdopt(ctx, rot, d, req.Disk); err != nil {
+		if err := s.C.CheckAdopt(ctx, rot, d, req.Disk, req.Serial); err != nil {
 			writeErr(w, http.StatusConflict, err.Error())
 			return
 		}
 		go func() {
 			bctx, bcancel := context.WithTimeout(context.Background(), time.Hour)
 			defer bcancel()
-			if err := s.C.AdoptDisk(bctx, rot, d, req.Disk); err != nil {
+			if err := s.C.AdoptDisk(bctx, rot, d, req.Disk, req.Serial); err != nil {
 				s.C.EventDetails("critical", "USB-Sicherung", "Festplatte „"+d.Label+"“ konnte nicht neu aufgesetzt werden", err.Error(), nil)
 			}
 		}()

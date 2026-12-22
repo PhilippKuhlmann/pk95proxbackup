@@ -113,6 +113,17 @@ type PBS struct {
 	zpools   map[string]ZPool
 	// legacySync simulates PBS before 3.3, which knows no sync-direction parameter.
 	legacySync bool
+	failCreate map[string]bool // disks on which the next datastore cannot be created
+}
+
+// FailDiskCreate lets the next creation of a datastore on disk fail (after wiping it).
+func (p *PBS) FailDiskCreate(disk string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failCreate == nil {
+		p.failCreate = map[string]bool{}
+	}
+	p.failCreate[disk] = true
 }
 
 // SetLegacySync makes the server behave like PBS before 3.3 (no push sync jobs, so
@@ -1158,6 +1169,11 @@ func (p *PBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data(w, p.tasks.start(p.node, "wipedisk", f.Get("disk"), time.Second, nil, nil))
 	case path == "/nodes/localhost/disks/directory" && m == "POST":
 		disk, name := f.Get("disk"), f.Get("name")
+		if p.failCreate[disk] {
+			delete(p.failCreate, disk)
+			apiErr(w, 500, "command 'sgdisk' failed: exit code 2")
+			return
+		}
 		uuid := "a1b2c3d4-0000-4000-8000-" + strconv.FormatInt(time.Now().UnixNano()%1e12, 10)
 		for len(uuid) < 36 {
 			uuid += "0"

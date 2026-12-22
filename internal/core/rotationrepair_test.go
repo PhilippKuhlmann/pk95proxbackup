@@ -8,6 +8,7 @@ import (
 
 	"pk95proxbackup/internal/core"
 	"pk95proxbackup/internal/fake"
+	"pk95proxbackup/internal/prox"
 )
 
 // waitDisk polls the rotation state (which follows the copy jobs) until ok returns true.
@@ -381,5 +382,52 @@ func TestAutoRepairKeepsOnlyCopy(t *testing.T) {
 	}
 	if st := waitDisk(t, c, "disk stays", func(d core.DiskState) bool { return d.Damaged != "" }); st.RepairAt != 0 {
 		t.Fatalf("disk was rebuilt: %+v", st)
+	}
+}
+
+// A rebuild that failed after the datastore was taken out of the configuration can be
+// repeated – but only on the disk it was confirmed for, never on another disk in its place.
+func TestRebuildRepeatAfterFailure(t *testing.T) {
+	sd, vd := fake.SyncDuration, fake.VerifyDuration
+	fake.SyncDuration, fake.VerifyDuration = time.Second, time.Second
+	t.Cleanup(func() { fake.SyncDuration, fake.VerifyDuration = sd, vd })
+	c := newCore(t)
+	ctx := context.Background()
+	rot, _ := c.Rotation("demo")
+	disk := rot.Disks[0] // usb-a on sdc, plugged in
+
+	fake.Current.Local.FailDiskCreate("sdc")
+	if err := c.RebuildDisk(ctx, rot, disk, false); err == nil {
+		t.Fatal("the failed rebuild must say so")
+	}
+	// Another disk now sits where it was: refused, left as it is.
+	orig, _ := fake.Current.Local.PullDisk("sdc")
+	other := orig
+	other.Serial, other.Used = "ANDERE-42", "partitions"
+	other.Partitions = []prox.Partition{{Name: "sdc1", DevPath: "/dev/sdc1", Size: orig.Size, Filesystem: "ext4", UUID: "0f0f0f0f-1111-4222-8333-444455556666", Used: "filesystem"}}
+	fake.Current.Local.PlugDisk(other)
+	if err := c.RebuildDisk(ctx, rot, disk, false); err == nil || !strings.Contains(err.Error(), "nicht angeschlossen") {
+		t.Fatalf("rebuild onto another disk: %v", err)
+	}
+	pbs, _, _ := c.PBS("local")
+	disks, _ := pbs.Disks(ctx)
+	for _, d := range disks {
+		if d.Name == "sdc" && (len(d.Partitions) != 1 || d.Partitions[0].UUID != other.Partitions[0].UUID) {
+			t.Fatalf("other disk touched: %+v", d)
+		}
+	}
+	// Gone: refused too.
+	fake.Current.Local.PullDisk("sdc")
+	if err := c.RebuildDisk(ctx, rot, disk, false); err == nil {
+		t.Fatal("rebuild without the disk")
+	}
+	// The confirmed disk is back (under another name): the repeat works.
+	orig.Name, orig.DevPath = "sdf", "/dev/sdf"
+	fake.Current.Local.PlugDisk(orig)
+	if err := c.RebuildDisk(ctx, rot, disk, false); err != nil {
+		t.Fatalf("repeat: %v", err)
+	}
+	if st := waitDisk(t, c, "rebuilt disk should be ready", func(d core.DiskState) bool { return d.State == "ready" }); st.LastFail != 0 {
+		t.Fatalf("after the repeat: %+v", st)
 	}
 }
