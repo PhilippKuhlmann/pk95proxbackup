@@ -198,6 +198,8 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   Cluster gelten. Die Appliance verwahrt die Schlüssel (auch in ihrer eigenen Sicherung), trägt sie für
   Wiederherstellungen und Restore-Tests selbst ein und erinnert, bis eine Kopie außer Haus liegt – als
   Papierschlüssel mit QR-Code oder als Datei. Beim Import prüft sie den Fingerabdruck und findet Tippfehler.
+  Bestätigt Proxmox VE das Eintragen eines neuen Schlüssels nicht (Fehler, Zeitüberschreitung), bleibt er als
+  „nicht bestätigt“ gespeichert; verwendet ihn kein Speicher, lässt er sich löschen.
 - **Schlüssel des alten Systems:** Verschlüsselte Sicherungen brauchen zum Wiederherstellen den Schlüssel des alten Systems: unter Einstellungen →
   Verschlüsselung importieren (Datei, Papierschlüssel oder `/etc/pve/priv/storage/<speicher>.enc` des alten Clusters).
 - **Löschschutz:** Proxmox VE darf je Speicher nur noch sichern und lesen, aber nichts löschen – übernimmt
