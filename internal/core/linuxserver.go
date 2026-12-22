@@ -810,10 +810,18 @@ func (c *Core) StartLinuxBackup(id string) error {
 	if _, err := c.LinuxServer(id); err != nil {
 		return err
 	}
-	if c.linuxBusy(id) {
+	// Claimed before the answer, so the page that asks right after sees the run.
+	if !c.claimLinux(id) {
 		return errors.New("Die Sicherung läuft gerade.")
 	}
-	go c.runLinuxBG(id, "manual")
+	go func() {
+		defer c.releaseLinux(id)
+		ctx, cancel := context.WithTimeout(context.Background(), hostBackupTimeout+time.Minute)
+		defer cancel()
+		if err := c.backupLinuxHeld(ctx, id, "manual"); err != nil {
+			log.Printf("linux backup %s: %v", id, err)
+		}
+	}()
 	return nil
 }
 
@@ -836,25 +844,42 @@ var errLinuxBusy = errors.New("läuft bereits")
 // A failure is announced at once for a run by hand, for the planned run when the retries are
 // used up.
 func (c *Core) backupLinux(ctx context.Context, id, kind string) error {
-	ls, err := c.LinuxServer(id)
-	if err != nil {
+	if _, err := c.LinuxServer(id); err != nil {
 		return err
 	}
+	if !c.claimLinux(id) {
+		return errLinuxBusy
+	}
+	defer c.releaseLinux(id)
+	return c.backupLinuxHeld(ctx, id, kind)
+}
+
+// claimLinux marks a server as busy; false if it already is.
+func (c *Core) claimLinux(id string) bool {
 	c.linux.mu.Lock()
+	defer c.linux.mu.Unlock()
 	if c.linux.busy == nil {
 		c.linux.busy = map[string]bool{}
 	}
 	if c.linux.busy[id] {
-		c.linux.mu.Unlock()
-		return errLinuxBusy
+		return false
 	}
 	c.linux.busy[id] = true
+	return true
+}
+
+func (c *Core) releaseLinux(id string) {
+	c.linux.mu.Lock()
+	delete(c.linux.busy, id)
 	c.linux.mu.Unlock()
-	defer func() {
-		c.linux.mu.Lock()
-		delete(c.linux.busy, id)
-		c.linux.mu.Unlock()
-	}()
+}
+
+// backupLinuxHeld runs the backup of a server the caller has claimed.
+func (c *Core) backupLinuxHeld(ctx context.Context, id, kind string) error {
+	ls, err := c.LinuxServer(id)
+	if err != nil {
+		return err
+	}
 	start := time.Now()
 	skipped, srvName, err := c.runLinuxScript(ctx, ls)
 	prev := c.linuxStates()[id]

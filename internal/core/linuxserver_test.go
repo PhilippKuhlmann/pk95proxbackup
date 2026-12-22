@@ -368,3 +368,34 @@ func TestLinuxServerRetiredStore(t *testing.T) {
 		t.Fatal("no new token")
 	}
 }
+
+// A run started by hand counts as running as soon as the start is answered, so the page that
+// asks right after sees it and keeps refreshing until it is done.
+func TestLinuxServerStartShowsRunning(t *testing.T) {
+	t.Cleanup(fake.SetHostBackupDuration(time.Second))
+	c := newCore(t)
+	ctx := context.Background()
+	ls := addWeb01(t, c, "")
+	if _, err := c.InstallLinuxClient(ctx, ls.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.StartLinuxBackup(ls.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !linuxView(t, c, ls.ID).Running {
+		t.Fatal("not running right after the start")
+	}
+	if err := c.StartLinuxBackup(ls.ID); err == nil {
+		t.Fatal("second start while running accepted")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for linuxView(t, c, ls.ID).Running {
+		if time.Now().After(deadline) {
+			t.Fatal("still running")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if v := linuxView(t, c, ls.ID); v.State.LastOK == 0 || v.State.LastError != "" {
+		t.Fatalf("state after run: %+v", v.State)
+	}
+}

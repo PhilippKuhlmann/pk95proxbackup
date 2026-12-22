@@ -1113,6 +1113,12 @@ function every(ms, token, fn) {
   pageTimer = setTimeout(tick, ms);
 }
 
+// A run started by hand shows up as running a moment later: the pages keep asking for a
+// while after the start, not only while something is seen running.
+const runStarted = {};
+const startedLately = (key) => Date.now() < (runStarted[key] || 0);
+const noteStarted = (key) => { runStarted[key] = Date.now() + 30000; };
+
 async function loadConn() {
   const [p, c] = await Promise.all([GET("/api/pbs"), GET("/api/pve")]);
   state.servers = p.servers; state.sshKey = p.ssh_key; state.localPBS = p.local_pbs;
@@ -5879,6 +5885,7 @@ PAGES["/hosts"] = async (el, token) => {
     qsa("[data-hrun]", el).forEach((b) => b.onclick = () => run(b, async () => {
       const [c, node] = b.dataset.hrun.split("|");
       await POST(`/api/hostbackup/${enc(c)}/run`, { node });
+      noteStarted("hosts");
       await draw();
     }, "Gestartet."));
     qsa("[data-hcheck]", el).forEach((b) => b.onclick = () => run(b, async () => {
@@ -5901,7 +5908,7 @@ PAGES["/hosts"] = async (el, token) => {
     if (v && !v.error) hostSSHForm(v, data.ssh_key, checked, draw);
   }
   // While a backup runs, look again every few seconds.
-  every(4000, token, async () => { if (data && data.clusters.some((v) => v.nodes.some((n) => n.running))) await draw(); });
+  every(4000, token, async () => { if (data && (startedLately("hosts") || data.clusters.some((v) => v.nodes.some((n) => n.running)))) await draw(); });
 };
 
 // hostSSHCheck logs in to a node and remembers the result for the page.
@@ -6043,7 +6050,7 @@ async function hostDetail(el, token, clusterID, node) {
               <div class="t-sub">${fmtAgo(s.time)} · ${fmtBytes(s.size)}</div></div></label>`).join("") || `<div class="row muted">Noch keine Sicherung.</div>`}</div>`}</div>
       <div data-right></div></div>`;
   const runBtn = qs("[data-hrun]", el);
-  if (runBtn) runBtn.onclick = () => run(runBtn, async () => { await POST(`/api/hostbackup/${enc(v.cluster)}/run`, { node }); go("/hosts"); }, "Gestartet.");
+  if (runBtn) runBtn.onclick = () => run(runBtn, async () => { await POST(`/api/hostbackup/${enc(v.cluster)}/run`, { node }); noteStarted("hosts"); go("/hosts"); }, "Gestartet.");
   qsa('[name="snap"]', el).forEach((x) => x.onchange = () => { sel = +x.value; drawRight(); });
   const drawRight = () => {
     const right = qs("[data-right]", el);
@@ -6107,7 +6114,7 @@ PAGES["/linux-server"] = async (el, token) => {
     qsa("[data-lxpreset]", el).forEach((b) => b.onclick = () => linuxPresetDialog(data, draw));
     qsa("[data-lxedit]", el).forEach((b) => b.onclick = () => linuxForm(find(b.dataset.lxedit), data, draw));
     qsa("[data-lxcheck]", el).forEach((b) => b.onclick = () => run(b, () => linuxCheckDialog(find(b.dataset.lxcheck), draw)));
-    qsa("[data-lxrun]", el).forEach((b) => b.onclick = () => run(b, async () => { await POST(`/api/linuxservers/${enc(b.dataset.lxrun)}/run`, {}); await draw(); }, "Gestartet."));
+    qsa("[data-lxrun]", el).forEach((b) => b.onclick = () => run(b, async () => { await POST(`/api/linuxservers/${enc(b.dataset.lxrun)}/run`, {}); noteStarted("linux"); await draw(); }, "Gestartet."));
     qsa("[data-lxdel]", el).forEach((b) => b.onclick = async () => {
       const v = find(b.dataset.lxdel);
       if (!await confirmDialog({ title: `${v.name} entfernen?`, text: `Die Appliance sichert den Server nicht mehr und widerruft seinen Zugang auf ${esc(v.server_name)}. Die vorhandenen Sicherungen bleiben im Datastore ${esc(v.store)}.`, button: "Entfernen" })) return;
@@ -6119,7 +6126,7 @@ PAGES["/linux-server"] = async (el, token) => {
     });
   };
   try { await draw(); } catch (e) { if (token === pageToken) el.innerHTML = head + callout("red", "Nicht geladen", esc(e.message)); return; }
-  every(4000, token, async () => { if (data && data.servers.some((v) => v.running)) await draw(); });
+  every(4000, token, async () => { if (data && (startedLately("linux") || data.servers.some((v) => v.running))) await draw(); });
 };
 
 function linuxPanel(r) {
@@ -6245,18 +6252,37 @@ async function linuxCheckDialog(v, done) {
 async function linuxDetail(el, token, id) {
   const back = ["/linux-server", "Alle Linux-Server"];
   el.innerHTML = pageHead("Linux-Server", "Lade …", "", back);
-  const r = await GET("/api/linuxservers");
+  const load = async () => (await GET("/api/linuxservers")).servers.find((x) => x.id === id) || null;
+  // What the page shows: a run started or finished, or a new state, draws it anew.
+  const mark = (x) => [x.running, x.state.last_run, x.state.last_error, x.snapshots.length, x.snapshots[0]?.time].join("|");
+  let shown = "";
+  const show = (x) => { shown = mark(x); linuxDetailDraw(el, x, back, started); };
+  const started = async () => {
+    noteStarted("linux"); noteStarted("linux:" + id);
+    const x = await load();
+    if (token === pageToken && x) show(x);
+  };
+  const first = await load();
   if (token !== pageToken) return;
-  const v = r.servers.find((x) => x.id === id);
-  if (!v) { el.innerHTML = pageHead("Linux-Server", "", "", back) + empty("Server nicht gefunden", "", "", "server"); return; }
+  if (!first) { el.innerHTML = pageHead("Linux-Server", "", "", back) + empty("Server nicht gefunden", "", "", "server"); return; }
+  show(first);
+  every(4000, token, async () => {
+    if (!shown.startsWith("true") && !startedLately("linux:" + id)) return;
+    const x = await load();
+    if (token === pageToken && x && mark(x) !== shown) show(x);
+  });
+}
+
+function linuxDetailDraw(el, v, back, started) {
   const cl = state.clusters[0];
   let sel = v.snapshots[0]?.time || null, browse = null;
   const queryAt = (tm) => `cluster=${enc(cl ? cl.id : "")}&pbs=${enc(v.server)}&store=${enc(v.store)}&ns=${enc(v.ns || "")}&type=host&bid=${enc(v.id)}&time=${tm}`;
   const ver = { times: () => v.snapshots.map((s) => s.time), queryAt,
     pick: (tm) => { const x = qs(`[name="snap"][value="${tm}"]`, el); if (x) { x.checked = true; sel = tm; drawRight(); } } };
   el.innerHTML = pageHead(esc(v.name), `${v.pbs ? "SSH von " + esc(v.ssh_from) : esc(v.addr)} · ${linuxTarget(v)} · host/${esc(v.id)}`,
-    can("operator") ? `<button class="btn gray" type="button" data-lxrun>${icon("play")} Jetzt sichern</button>` : "", back) +
-    (v.state.last_error ? callout("red", "Letzte Sicherung fehlgeschlagen", esc(v.state.last_error)) : "") +
+    can("operator") && !v.running ? `<button class="btn gray" type="button" data-lxrun>${icon("play")} Jetzt sichern</button>` : "", back) +
+    (v.running ? callout("", "Sicherung läuft …", "Die Seite zeigt den neuen Stand, sobald sie fertig ist.") : "") +
+    (!v.running && v.state.last_error ? callout("red", "Letzte Sicherung fehlgeschlagen", esc(v.state.last_error)) : "") +
     (v.state.skipped?.length ? callout("", "Nicht vorhanden, übersprungen", v.state.skipped.map(esc).join(", ")) : "") +
     `<div class="grid grid-restore">
       <div class="panel flush"><div class="panel-head"><div class="panel-title">Stände</div></div>
@@ -6266,7 +6292,7 @@ async function linuxDetail(el, token, id) {
               <div class="t-sub">${fmtAgo(s.time)} · ${fmtBytes(s.size)}</div></div></label>`).join("") || `<div class="row muted">Noch keine Sicherung.</div>`}</div></div>
       <div data-right></div></div>`;
   const runBtn = qs("[data-lxrun]", el);
-  if (runBtn) runBtn.onclick = () => run(runBtn, async () => { await POST(`/api/linuxservers/${enc(v.id)}/run`, {}); go("/linux-server"); }, "Gestartet.");
+  if (runBtn) runBtn.onclick = () => run(runBtn, async () => { await POST(`/api/linuxservers/${enc(v.id)}/run`, {}); await started(); }, "Gestartet.");
   qsa('[name="snap"]', el).forEach((x) => x.onchange = () => { sel = +x.value; drawRight(); });
   const drawRight = () => {
     const right = qs("[data-right]", el);
