@@ -350,8 +350,8 @@ func (c *Core) LocalPBSRemovalCheck(ctx context.Context) (RemovalCheck, error) {
 		// every namespace: backups of a cluster in its own namespace are lost just the same
 		if groups, err := pbs.AllGroups(ctx, d.Name); err == nil {
 			for _, g := range groups {
-				// the appliance's own configuration backups (root namespace, written by it)
-				if g.NS == "" && g.Type == selfBackupType && g.ID == selfBackupID && !foreignConfigOwner(g.Owner) {
+				// the appliance's own configuration backups (own or root namespace, written by it)
+				if (g.NS == "" || IsSelfBackupNS(g.NS)) && g.Type == selfBackupType && g.ID == selfBackupID && !foreignConfigOwner(g.Owner) {
 					continue
 				}
 				chk.Groups++
