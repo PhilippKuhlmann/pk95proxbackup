@@ -1052,6 +1052,12 @@ function bindRunning() {
   pollRunning();
 }
 
+// drawTitle names the browser tab: the app first, because a tab cuts off the end, then the page.
+// Rule of PK95 Design: every app writes its title this way.
+function drawTitle(page) {
+  document.title = ["PK95 ProxBackup", page].filter(Boolean).join(" - ");
+}
+
 function pageHead(title, sub = "", actions = "", back = null) {
   return `<div class="page-head"><div style="min-width:0">${back ? `<a class="back" href="${back[0]}" data-go>${icon("back")}${esc(back[1])}</a>` : ""}<h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ""}</div>${actions ? `<div class="actions">${actions}</div>` : ""}</div>`;
 }
@@ -1091,6 +1097,8 @@ async function render() {
   // Encryption and delete protection used to be tabs of the settings (links in older mails).
   const moved = { "/einstellungen/verschluesselung": "/verschluesselung", "/einstellungen/loeschschutz": "/loeschschutz" }[location.pathname];
   if (moved) history.replaceState({}, "", moved + location.search);
+  const here = NAV.find((n) => n.path && (n.path === location.pathname || (n.path !== "/" && location.pathname.startsWith(n.path + "/"))));
+  drawTitle(here ? here.label : "Übersicht");
   const sub = Object.keys(PAGES).find((k) => k !== "/" && location.pathname.startsWith(k + "/"));
   const page = PAGES[location.pathname] || PAGES[sub] || PAGES["/"];
   // A fresh container per page: a page that is still loading when the next one is opened
@@ -1132,6 +1140,7 @@ const serverName = (id) => (state.servers.find((s) => s.id === id) || {}).name |
 // (and on small screens both) is not loaded.
 const PLAN = ["light", "dark"].map((t) => `<img class="sheet-plan ${t}" src="/plans/proxbackup${t === "dark" ? "-dark" : ""}.svg" alt="" loading="lazy" width="760" height="596">`).join("");
 function sheet(kopf, body, foot) {
+  drawTitle(kopf);
   return `<div class="sheet-page"><div class="sheet-grid"></div>
     <button class="bar-btn sheet-theme" type="button" data-theme-icon aria-label="Erscheinungsbild wechseln">${themeIcon()}</button>
     <div class="sheet"><div class="sheet-strip"><span>${esc(kopf)}</span><span>v${esc(state.version)}</span></div>
@@ -4159,6 +4168,7 @@ async function restoreGuest(el, token, g, source) {
   // browse is the open folder path of the file browser; it survives switching to another backup.
   let src = 0, snaps = [], sel = null, browse = null, odd = new Map(); // odd: time → finding of an unusual backup
   const where = g.node ? `${kind} auf ${esc(g.node)} (${esc(g.cluster_name)})` : `${kind}, in keinem verbundenen Proxmox VE – wird in ${esc(g.cluster_name)} wiederhergestellt`;
+  if (token === pageToken) drawTitle(`${g.vmid} ${g.name || ""} wiederherstellen`);
   el.innerHTML = pageHead(`${g.vmid} ${esc(g.name || "")} wiederherstellen`, where + (source ? ` · Quelle: ${esc(source.label)}` : ""), "",
     source ? [srcHref(source), "Zurück zu „" + source.label + "“"] : ["/wiederherstellen", "Anderen Server wählen"]) +
     `<div class="grid grid-restore">
@@ -6025,6 +6035,7 @@ function hostForm(v, key, done) {
 }
 
 async function hostDetail(el, token, clusterID, node) {
+  if (token === pageToken) drawTitle(`Host ${node}`);
   el.innerHTML = pageHead(`Host ${esc(node)}`, "Lade …", "", ["/hosts", "Alle Hosts"]);
   const r = await GET("/api/hostbackup");
   if (token !== pageToken) return;
@@ -6265,6 +6276,7 @@ async function linuxDetail(el, token, id) {
   const first = await load();
   if (token !== pageToken) return;
   if (!first) { el.innerHTML = pageHead("Linux-Server", "", "", back) + empty("Server nicht gefunden", "", "", "server"); return; }
+  drawTitle(first.name);
   show(first);
   every(4000, token, async () => {
     if (!shown.startsWith("true") && !startedLately("linux:" + id)) return;
