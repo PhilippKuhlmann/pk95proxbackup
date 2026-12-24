@@ -30,7 +30,8 @@ jobs:
       # The check of a removable disk's folder runs its real shell script only on Linux: make
       # sure it ran here and was not skipped.
       - name: folder check of removable disks ran
-        run: go test -count=1 -run 'TestStoreDirScript' -v ./internal/core | tee /dev/stderr | grep -q -- '--- PASS: TestStoreDirScript'
+        run: |
+          go test -count=1 -run 'TestStoreDirScript' -v ./internal/core | tee /dev/stderr | grep -q -- '--- PASS: TestStoreDirScript'
 
   release:
     needs: test
