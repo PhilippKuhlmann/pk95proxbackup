@@ -765,7 +765,7 @@ async function sysUpdatesPanel(box) {
     list.filter((s) => s.upgrade.state === "running").forEach((s) => follow(s.server_id));
   };
   const reboot = async (s, btn) => {
-    const what = s.local ? "Die Appliance" : s.name;
+    const what = s.local ? "Die Appliance" : esc(s.name);
     if (!await confirmDialog({ title: s.local ? "Appliance neu starten?" : `${s.name} neu starten?`, tone: "", button: "Neu starten",
       text: `${what} ist ein bis zwei Minuten nicht erreichbar.${s.local ? " Diese Oberfläche lädt danach von selbst neu." : ""}` })) return;
     const goNow = async (force) => { await POST(`/api/pbs/${enc(s.server_id)}/reboot`, { force }); };
@@ -773,7 +773,7 @@ async function sysUpdatesPanel(box) {
     catch (e) {
       if (e.status !== 409 || !e.data?.busy) { toastErr(e); return; }
       if (!await confirmDialog({ title: "Es läuft gerade noch etwas", button: "Trotzdem neu starten", tone: "",
-        text: `${e.data.busy.join(", ")} würde abgebrochen. Besser warten, bis es fertig ist.` })) return;
+        text: `${e.data.busy.map(esc).join(", ")} würde abgebrochen. Besser warten, bis es fertig ist.` })) return;
       try { await goNow(true); } catch (e2) { toastErr(e2); return; }
     }
     if (s.local) return waitForRestart("Die Appliance startet neu …", null, true);
@@ -1228,7 +1228,7 @@ SET_PAGES.loeschschutz = async (box) => {
   rb.onclick = () => run(rb, async () => { await POST("/api/protect/run"); reload(); }, "Angewandt.");
   const guard = async (g, on) => {
     if (on && g.retention.length && !(await confirmDialog({ title: `${g.storage}: Proxmox VE räumt selbst auf`, tone: "", button: "Trotzdem schützen",
-      text: `Eingestellt ist: ${g.retention.join("; ")}. Mit Löschschutz schlägt dieses Aufräumen fehl (die Sicherung selbst gelingt). Besser: die Aufbewahrung im Datastore einstellen und im Job auf „vom Speicher“ stellen.` }))) return false;
+      text: `Eingestellt ist: ${g.retention.map(esc).join("; ")}. Mit Löschschutz schlägt dieses Aufräumen fehl (die Sicherung selbst gelingt). Besser: die Aufbewahrung im Datastore einstellen und im Job auf „vom Speicher“ stellen.` }))) return false;
     if (!on && !(await confirmDialog({ title: `Löschschutz für ${g.storage} aufheben?`, tone: "", button: "Freigeben",
       text: "Proxmox VE darf danach wieder Sicherungen auf dem Backup-Server löschen – auch jemand, der Proxmox VE übernimmt." }))) return false;
     await PUT(`/api/protect/storages/${enc(g.cluster)}/${enc(g.storage)}`, { protected: on });

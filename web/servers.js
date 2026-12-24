@@ -1,6 +1,9 @@
 // PK95 ProxBackup web UI: Proxmox VE, Backup Servers, datastores, cloud, sync jobs and bandwidth.
 "use strict";
 
+// srvPath: a path that breaks after its slashes before it breaks inside a folder name.
+const srvPath = (p) => esc(p).replace(/\//g, "/<wbr>");
+
 // ---------- blocks of these pages ----------
 // srvRowBtn: an action of a table row as a symbol; label names the action and the object.
 const srvRowBtn = (ic, label, attrs, red = false) => `<button class="pk-iconbtn${red ? " pk-iconbtn--red" : ""}" type="button" ${tip(label)} ${attrs}>${icon(ic)}</button>`;
@@ -279,8 +282,8 @@ PAGES["/datastores"] = async (el, token) => {
     const dis = mounted ? "" : "disabled";
     const tags = [d.removable ? `<span class="pk-tag">USB</span> ${mounted ? pill("Eingehängt", "green") : pill("Ausgehängt")}` : "", d.share ? '<span class="pk-tag">Freigabe</span>' : "", s3 ? '<span class="pk-tag">Cloud (S3)</span>' : "", d["maintenance-mode"] ? pill("Wartung", "yellow") : ""].filter(Boolean).join(" ");
     return `<tr${mounted ? "" : ' class="pk-table__off"'}>
-      <td class="pk-break--any" data-value="${esc(n)}"><b>${esc(n)}</b>${tags ? " " + tags : ""}
-        ${s3 ? `<small>Bucket <b>${esc(s3.bucket)}</b> · S3-Ziel ${esc(s3.client)} · Cache <span class="pk-mono">${esc(d.path)}</span></small>` : `<small class="pk-mono">${esc(d.path)}</small>`}${d.comment ? `<small>${esc(d.comment)}</small>` : ""}${d.rotation ? `<small>Wechselplatte: ${esc(d.rotation)}</small>` : ""}${d.share ? `<small>auf „${esc(d.share)}“</small>` : ""}${pveCell(srv, d)}
+      <td class="pk-break--any pb-min-8" data-value="${esc(n)}"><b>${esc(n)}</b>${tags ? " " + tags : ""}
+        ${s3 ? `<small>Bucket <b>${esc(s3.bucket)}</b> · S3-Ziel ${esc(s3.client)} · Cache <span class="pk-mono">${srvPath(d.path)}</span></small>` : `<small class="pk-mono">${srvPath(d.path)}</small>`}${d.comment ? `<small>${esc(d.comment)}</small>` : ""}${d.rotation ? `<small>Wechselplatte: ${esc(d.rotation)}</small>` : ""}${d.share ? `<small>auf „${esc(d.share)}“</small>` : ""}${pveCell(srv, d)}
         <span class="pk-alt-1280"><small>Aufbewahrung: ${keepCell(d)}</small></span><span class="pk-alt-1440">${plansCell(d)}</span></td>
       <td data-label="Belegung" class="pb-usecol" data-value="${d.total ? pct(d.used, d.total) : -1}">${d.total ? usageBar(d.used, d.total) + `<small>${fmtBytes(d.used)} von ${fmtBytes(d.total)}</small>` : `<span class="pk-muted">${esc(d.error || (mounted ? "—" : "Platte nicht eingehängt"))}</span>`}
         ${fcLine(d.forecast, n)}</td>

@@ -7,6 +7,9 @@
 .pb-page > * { min-width: 0; }
 .pb-page > :empty { display: none; }
 .pb-page > .pk-tabs { justify-self: start; }
+/* a column that breaks names anywhere keeps room for ordinary words: only a name longer than
+   the whole column breaks (min-width counts the cell padding too) */
+@media (min-width: 641px) { .pk-table td.pb-min-8 { min-width: 8rem; } }
 /* long names in notes break */
 .pb-page .pk-note > div { overflow-wrap: anywhere; }
 tr[data-href] { cursor: pointer; }
@@ -170,7 +173,7 @@ tr[data-ev] { cursor: pointer; }
 .pb-gs-head > p { margin-top: 2px; overflow-wrap: anywhere; }
 .pb-gs-grow small { display: block; }
 /* the name column of a wide table keeps room for a short name in one line */
-.pk-table td.pb-name { min-width: 8.5rem; }
+.pk-table td.pb-name { min-width: 10rem; }
 @media (max-width: 640px) { .pk-table td.pb-name { min-width: 0; } }
 .pb-info { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 10px 16px; border-bottom: 1px solid var(--pk-line-soft); }
 .pb-info:empty { display: none; }

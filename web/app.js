@@ -98,6 +98,9 @@ async function api(method, path, body, headers = {}) {
   }
   if (res.status === 403 && data.totp_required && !state.totpRequired) { state.totpRequired = true; go("/einstellungen/konto"); }
   if (!res.ok) throw apiError(res, data);
+  // signed in again (in another tab): the note "Du bist abgemeldet" goes at once, checkSession
+  // also notices whether somebody else signed in meanwhile
+  if (state.lost && path !== "/api/session") checkSession();
   return data;
 }
 // apiError is the error for a failed answer. In the public demo a locked request answers 403:
@@ -128,6 +131,7 @@ async function upload(path, fd) {
   let data = {};
   try { data = await res.json(); } catch (e) { /* empty */ }
   if (!res.ok) throw apiError(res, data);
+  if (state.lost) checkSession();
   return data;
 }
 

@@ -436,7 +436,7 @@ PAGES["/jobs"] = async (el, token) => {
       return `<tr${j.enabled === 0 ? ' class="pk-table__off"' : ""}><td class="pk-break--any">${esc(name)}${j.enabled === 0 ? ` ${pill("Deaktiviert")}` : ""}<small class="pk-mono">${esc(j.id)}</small></td>
         <td data-label="Zeitplan" class="pk-break--any" data-value="${int(j["next-run"])}"><span class="pk-mono">${esc(j.schedule)}</span>${j["next-run"] ? `<small class="pk-nowrap">nächster: ${fmtTime(j["next-run"])}</small>` : ""}</td>
         <td data-label="Was" class="pk-break--any">${j.all ? (j.exclude ? "alle außer " + list : "alle VMs & Container") : list}${j.node ? `<small>nur Knoten ${esc(j.node)}</small>` : ""}${(j.test_guests || []).length ? `<small data-pk-tip="Stehen gelassene Kopien aus Restore-Tests – die Appliance nimmt sie aus und trägt sie wieder aus, wenn sie gelöscht werden.">ohne Test-Gäste ${j.test_guests.map(esc).join(", ")}</small>` : ""}</td>
-        <td data-label="Ziel" class="pk-break--any">${esc(j.storage)}<small>${esc(MODES[j.mode] || j.mode || "Snapshot")}</small><small class="pk-alt-1280">Aufbewahrung: ${keep}</small></td>
+        <td data-label="Ziel" class="pk-break--any pb-min-8">${esc(j.storage)}<small>${esc(MODES[j.mode] || j.mode || "Snapshot")}</small><small class="pk-alt-1280">Aufbewahrung: ${keep}</small></td>
         <td data-label="Aufbewahrung" class="pk-col-1280 pk-break--any">${keep}</td>
         <td class="pk-table__act"><button class="pk-iconbtn" type="button" data-run="${key}" ${tip(`„${name}“ jetzt sichern`)}>${icon("play")}</button><button class="pk-iconbtn" type="button" data-edit="${key}" ${tip(`„${name}“ bearbeiten`)}>${icon("pencil")}</button><button class="pk-iconbtn pk-iconbtn--red" type="button" data-del="${key}" ${tip(`„${name}“ löschen`)}>${icon("trash")}</button></td></tr>`;
     }).join("");
@@ -836,7 +836,7 @@ PAGES["/linux-server"] = async (el, token) => {
     qsa("[data-lxrun]", el).forEach((b) => b.onclick = () => run(b, async () => { await POST(`/api/linuxservers/${enc(b.dataset.lxrun)}/run`, {}); noteStarted("linux"); await draw(); }, "Gestartet."));
     qsa("[data-lxdel]", el).forEach((b) => b.onclick = async () => {
       const v = find(b.dataset.lxdel);
-      if (!await confirmDialog({ title: `„${v.name}“ entfernen?`, text: `Die Appliance sichert den Server nicht mehr und widerruft seinen Zugang auf ${v.server_name}. Die vorhandenen Sicherungen bleiben im Datastore ${v.store}.`, button: "Entfernen" })) return;
+      if (!await confirmDialog({ title: `„${v.name}“ entfernen?`, text: `Die Appliance sichert den Server nicht mehr und widerruft seinen Zugang auf ${esc(v.server_name)}. Die vorhandenen Sicherungen bleiben im Datastore ${esc(v.store)}.`, button: "Entfernen" })) return;
       await run(b, async () => { await DEL(`/api/linuxservers/${enc(v.id)}`); await draw(); }, "Entfernt.");
     });
   };
@@ -1259,7 +1259,7 @@ PAGES["/aufgaben"] = async (el, token) => {
   };
   el.innerHTML = pageHead("Aufgaben", `Was auf den Backup-Servern und in Proxmox VE gelaufen ist${can("admin") ? " und wer hier etwas geändert hat" : ""}. Oben auswählen, was du sehen willst; ein Klick auf eine Zeile zeigt das Protokoll.`,
     `<button class="pk-btn pk-btn--plain" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
-    `<div class="pk-grid pk-grid--xs" role="group" aria-label="Art" data-tiles></div>
+    `<div class="pk-grid pk-grid--s" role="group" aria-label="Art" data-tiles></div>
     <section class="pk-panel pk-panel--flush" data-tkpanel><div class="pk-panel__head"><div class="pk-actions">
         <span data-notchanges>${jbSegs("Zustand", TASK_STATES.map(([k, , l]) => [k, l]), f.state, "state")}</span>
         ${jbSegs("Zeitraum", TASK_DAYS, f.days, "days")}</div>
