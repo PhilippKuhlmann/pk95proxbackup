@@ -50,6 +50,58 @@ tr[data-href] { cursor: pointer; }
 /* ---------- servers.js ---------- */
 
 /* ---------- storage.js ---------- */
+/* words in the colour of their state: the word says it, the colour helps (missing block: coloured text) */
+.pk .pb-red { color: var(--pk-red-text); }
+.pk .pb-yellow { color: var(--pk-yellow-text); }
+.pk .pb-green { color: var(--pk-green-text); }
+.pb-block { display: block; }
+.pb-grow { flex: 1 1 320px; min-width: 0; }
+.pb-push { display: inline-flex; flex-wrap: wrap; gap: 2px; margin-left: auto; }
+/* heading of a part of a dialog form (missing block: section heading in a form) */
+.pb-formhead { font-weight: 600; }
+/* numbered steps (missing block: numbered list) */
+.pb-steps { display: grid; gap: var(--pk-space-3); padding-left: 20px; list-style: decimal; }
+.pb-steps > li::marker { color: var(--pk-muted); }
+/* the notes of a rotation set; the box of the space estimate is empty until it is known */
+.pb-notes > :empty, .pb-notes:not(:has(> :not(:empty))) { display: none; }
+/* a line with a symbol in front, e.g. the space one disk of a set needs */
+.pb-iconline { display: flex; align-items: flex-start; gap: 8px; }
+.pb-iconline > .pk-icon { margin-top: 1px; color: var(--pk-muted); }
+.pb-iconline > div { min-width: 0; }
+.pb-iconline small { color: var(--pk-muted); font-size: var(--pk-text-small); }
+/* live progress of a copy, below the usage of its disk, and of a scrub */
+.pb-live { display: grid; gap: 4px; margin-top: 6px; }
+.pb-live__top { display: flex; justify-content: space-between; gap: 8px; }
+.pb-live__top > span { min-width: 0; overflow-wrap: anywhere; }
+.pb-live__top > b { flex: none; }
+.pb-usecell { min-width: 140px; }
+/* archive disks and ZFS pools: parts of the panel of their kind or server, divided by a line (no card in a card) */
+.pb-arch { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 12px 32px; padding: var(--pk-space-4); border-top: 1px solid var(--pk-line); }
+.pk-panel__head + .pb-arch { border-top: 0; }
+.pb-arch__head { display: flex; align-items: flex-start; gap: 10px; }
+.pb-arch__head > .pk-icon { margin-top: 2px; color: var(--pk-muted); }
+.pb-arch__head small { display: block; }
+.pb-arch__name { font-weight: 600; }
+.pb-pool { border-top: 1px solid var(--pk-line); }
+.pk-panel__head + .pb-pool { border-top: 0; }
+.pb-pool > .pk-tablewrap { border-top: 1px solid var(--pk-line-soft); }
+/* missing block: tree rows (devices of a ZFS pool under their vdev) */
+.pb-zgroup td, .pb-zgroup td.pk-table__act { background: var(--pk-panel-2); }
+.pb-depth-1 { padding-left: 16px; } .pb-depth-2 { padding-left: 32px; } .pb-depth-3 { padding-left: 48px; }
+.pb-depth-4 { padding-left: 64px; } .pb-depth-5 { padding-left: 80px; }
+@media (max-width: 640px) { .pb-depth-1, .pb-depth-2, .pb-depth-3, .pb-depth-4, .pb-depth-5 { padding-left: 0; } }
+/* list of choices in a dialog that may grow (servers of a datastore) */
+.pb-picklist { max-height: 260px; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+.pb-plan .pk-input { min-width: 120px; }
+.pk-table--stack.pb-plan td:first-child { padding-right: 0; }
+.pb-more { background: var(--pk-panel); }
+.pb-more > summary > span { min-width: 0; overflow-wrap: anywhere; }
+/* the disk column of the SMART table keeps room for a model name when Befund is long */
+@media (min-width: 641px) { .pb-health td:first-child { min-width: 170px; } }
+/* long names in the title of a note break (general; could move to the frame section) */
+.pb-page .pk-note > div { overflow-wrap: anywhere; }
+/* buttons in the notes of a set carry the name of a disk: they break instead of being cut off */
+.pb-notes .pk-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 
 /* ---------- guests.js ---------- */
 
