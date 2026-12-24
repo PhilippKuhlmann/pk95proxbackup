@@ -104,6 +104,104 @@ tr[data-href] { cursor: pointer; }
 .pb-notes .pk-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 
 /* ---------- guests.js ---------- */
+/* a word in the colour of its state, next to the dot or the number (never colour alone) */
+.pk .pb-warn { color: var(--pk-yellow-text); }
+.pk .pb-bad { color: var(--pk-red-text); }
+.pk .pb-ok { color: var(--pk-green-text); }
+.pb-head, .pb-grow { flex: 1 1 240px; min-width: 0; }
+.pb-head > p { margin-top: 2px; overflow-wrap: anywhere; }
+.pb-grow small { display: block; }
+/* the name column of a wide table keeps room for a short name in one line */
+.pk-table td.pb-name { min-width: 8.5rem; }
+@media (max-width: 640px) { .pk-table td.pb-name { min-width: 0; } }
+.pb-info { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 10px 16px; border-bottom: 1px solid var(--pk-line-soft); }
+.pb-info:empty { display: none; }
+.pb-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.pb-clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.pb-rowlink { cursor: pointer; }
+/* the views over the guests wrap on a phone instead of scrolling sideways */
+@media (max-width: 640px) { .pk-segments.pb-views { flex-wrap: wrap; } }
+.pb-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+/* a table inside a dialog gets a frame (in a page the panel is the frame) */
+.pb-boxed { border: 1px solid var(--pk-line); border-radius: var(--pk-radius); overflow: hidden; }
+/* missing block: dialog wider than pk-dialog--wide, for tables with many columns */
+.pk-dialog.pb-dialog--xl { width: min(1200px, calc(100vw - 32px)); }
+/* a value in a table cell that opens its setting */
+.pb-cellbtn { display: block; text-align: left; }
+.pb-cellbtn small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); font-weight: 400; }
+.pk .pb-cellbtn small.pb-warn { color: var(--pk-yellow-text); }
+/* missing block: sparkline – a small line of the last values next to the number */
+.pb-speed { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.pb-spark { flex: none; color: var(--pk-blue); }
+.pb-speed.pb-warn .pb-spark { color: var(--pk-yellow); }
+/* missing block: card to pick that holds more than a tile (state, bar, button); one is chosen */
+.pb-srcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--pk-space-3); }
+.pb-src { position: relative; display: grid; align-content: start; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel); box-shadow: var(--pk-shadow); transition: border-color .15s; }
+.pb-src:hover, .pb-src--on { border-color: var(--pk-blue); }
+.pb-src--on { background: var(--pk-blue-bg); }
+.pb-src--off:not(.pb-src--on) { opacity: .6; }
+.pb-src:has(.pb-src__pick:focus-visible) { outline: 2px solid var(--pk-blue); outline-offset: 2px; }
+.pb-src__top { display: flex; align-items: flex-start; gap: 10px; }
+.pb-src__top > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pb-src__top small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.pb-src__pick { max-width: 100%; padding: 0; border: 0; background: none; color: var(--pk-ink); font: inherit; font-weight: 700; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.pb-src__pick::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.pk .pb-src__pick:focus-visible { outline: none; }
+.pb-src .pk-btn { position: relative; z-index: 1; justify-self: start; }
+.pb-src__on { visibility: hidden; color: var(--pk-blue-text); }
+.pb-src--on .pb-src__on { visibility: visible; }
+.pb-srclist { scroll-margin-top: 80px; }
+.pb-srclist [data-act]:empty { display: none; }
+/* restore of one guest: the backups on the left, what to restore on the right */
+.pb-restore { display: grid; gap: var(--pk-space-3); align-items: start; }
+.pb-restore > * { min-width: 0; }
+.pb-restore [data-browser]:empty { display: none; }
+@media (min-width: 900px) { .pb-restore { grid-template-columns: minmax(260px, min(33%, 400px)) minmax(0, 1fr); } }
+/* missing block: list to pick one entry, with an action per row */
+.pb-snaps { max-height: 62vh; overflow-y: auto; }
+.pb-snaps > li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 10px 8px 10px 16px; border-top: 1px solid var(--pk-line-soft); }
+.pb-snaps > li:first-child { border-top: 0; }
+.pb-snaps > li:has(input:checked) { background: var(--pk-blue-soft); }
+.pb-snaps .pk-check { flex: 1; min-width: 0; }
+.pb-snaps .pk-check > span { min-width: 0; }
+.pb-snaps .pk-iconbtn { margin-top: -6px; }
+.pb-snap__title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pk-tile.pb-choice { align-items: flex-start; }
+.pk-tile.pb-choice b { font-size: var(--pk-text); line-height: 1.4; }
+/* missing block: file list with a path bar (crumbs and a field to type a path) */
+.pb-path { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--pk-line-soft); }
+.pb-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; overflow-wrap: anywhere; }
+.pb-crumbs > span { color: var(--pk-faint); }
+.pb-crumbs .pk-link, .pb-files > li > div > .pk-link { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.pb-path__go { flex: 1 1 260px; max-width: 440px; }
+.pb-files__note { border-bottom: 1px solid var(--pk-line-soft); }
+.pb-files > li { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 8px 6px 16px; border-top: 1px solid var(--pk-line-soft); }
+.pb-files > li:first-child { border-top: 0; }
+.pb-files > li > .pk-icon { color: var(--pk-muted); }
+.pb-files > li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pb-files small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.pb-files__act { display: flex; flex: none; gap: 2px; }
+.pb-files > .pb-files__label { min-height: 0; padding: 14px 16px 4px; border-top: 0; color: var(--pk-muted); font-size: var(--pk-text-badge); font-weight: 600; letter-spacing: .025em; text-transform: uppercase; }
+.pb-files > .pb-files__hit { background: var(--pk-blue-soft); box-shadow: inset 3px 0 0 var(--pk-blue); }
+.pb-files__up { display: inline-flex; align-items: center; gap: 6px; }
+.pb-files__up .pk-icon { width: 16px; height: 16px; }
+/* steps of a job that runs in the background */
+.pb-steps { border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+.pb-steps > li > span { display: inline-flex; flex: none; }
+/* missing block: heading of a part of a long form */
+.pb-formhead { padding-top: var(--pk-space-4); border-top: 1px solid var(--pk-line); font-size: var(--pk-text-section); font-weight: 700; }
+.pb-sched { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel-2); }
+.pb-sched:empty { display: none; }
+.pb-sched small { color: var(--pk-muted); font-size: var(--pk-text-small); }
+.pb-ports { display: grid; gap: 8px; max-height: 340px; overflow-y: auto; padding: 2px; }
+.pb-port { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 4px 12px; }
+.pb-port small { color: var(--pk-muted); font-size: var(--pk-text-small); }
+.pb-port .pk-error { grid-column: 1 / -1; }
+.pk .pb-port .pk-input { min-height: 36px; padding-block: 5px; }
+.pb-picklist { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+.pb-form3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.pb-stage { min-width: 120px; }
+.pb-shot { display: block; width: 160px; max-width: 100%; height: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
 
 /* ---------- jobs.js ---------- */
 /* left part of a panel head: title with a line below */
