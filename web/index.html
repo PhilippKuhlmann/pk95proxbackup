@@ -3,23 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
   <title>PK95 ProxBackup</title>
-  <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/SpaceGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <script src="/theme.js"></script>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="/ui/logos/proxbackup.svg" type="image/svg+xml">
+  <script src="/ui/theme.js?v=0"></script>
+  <link rel="stylesheet" href="/ui/fonts.css?v=0">
+  <link rel="stylesheet" href="/ui/tokens.css?v=0">
+  <link rel="stylesheet" href="/ui/components.css?v=0">
+  <link rel="stylesheet" href="/proxbackup.css?v=0">
 </head>
-<body>
-  <div id="app"></div>
-  <div class="toasts" id="toasts" aria-live="polite"></div>
-  <noscript><p style="padding:24px">PK95 ProxBackup braucht JavaScript.</p></noscript>
-  <script src="/app.js"></script>
-  <script src="/overview.js"></script>
-  <script src="/servers.js"></script>
-  <script src="/storage.js"></script>
-  <script src="/guests.js"></script>
-  <script src="/jobs.js"></script>
-  <script src="/settings.js"></script>
+<body class="pk" id="app">
+  <noscript><p class="pk-pad">PK95 ProxBackup braucht JavaScript.</p></noscript>
+  <script src="/ui/pk95-ui.js?v=0"></script>
+  <script src="/helpers.js?v=0"></script>
+  <script src="/app.js?v=0"></script>
+  <script src="/overview.js?v=0"></script>
+  <script src="/servers.js?v=0"></script>
+  <script src="/storage.js?v=0"></script>
+  <script src="/guests.js?v=0"></script>
+  <script src="/jobs.js?v=0"></script>
+  <script src="/settings.js?v=0"></script>
 </body>
 </html>

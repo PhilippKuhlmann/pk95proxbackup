@@ -100,16 +100,6 @@ function permCallout(c, missing) {
     <div class="cb mt">Kontrolle: <code>pveum user permissions ${esc(shq(c.token_id))} --path /</code> – danach diese Seite neu laden.</div></div></div>`;
 }
 
-function codeBlock(text) {
-  return `<div class="code"><pre>${esc(text)}</pre><button class="ib" type="button" title="Kopieren" aria-label="Kopieren" data-copy="${esc(text)}">${icon("copy")}</button></div>`;
-}
-function bindCopy(root) {
-  qsa("[data-copy]", root).forEach((b) => b.onclick = async () => {
-    try { await navigator.clipboard.writeText(b.dataset.copy); toast("Kopiert."); }
-    catch (e) { toast("Kopieren nicht möglich – bitte markieren und kopieren.", "error"); }
-  });
-}
-
 function probeButton(d, hostName, portName, fpName, defPort) {
   const btn = qs(`[data-fbtn="${fpName}"]`, d);
   if (!btn) return;

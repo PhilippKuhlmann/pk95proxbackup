@@ -1,0 +1,58 @@
+/* PK95 ProxBackup: only what PK95 Design (web/ui) has no block for. Colours are its variables.
+   Marked "missing block": proposed to PK95 Design; the rules go away once it has the block.
+   One section per file of the pages, so that they can be changed apart. */
+
+/* ---------- frame (app.js) ---------- */
+.pb-page { display: grid; gap: var(--pk-space-3); align-content: start; }
+.pb-page > * { min-width: 0; }
+.pb-page > :empty { display: none; }
+.pb-page > .pk-tabs { justify-self: start; }
+tr[data-href] { cursor: pointer; }
+.pb-list { display: grid; gap: 4px; padding-left: 20px; list-style: disc; }
+.pb-pre { white-space: pre-wrap; }
+/* the title of a note stands on its own line, bold words in its text do not */
+.pk-note .pb-note-text b { display: inline; }
+/* buttons at the left end of a dialog foot (the foot puts its buttons to the right) */
+.pb-foot-left { margin-right: auto; }
+/* maintenance mode in the top bar: yellow with its end while it runs */
+.pk-topbar .pb-maint { gap: 6px; }
+.pk-topbar .pb-maint[hidden] { display: none; }
+.pk-topbar .pb-maint--on { border-color: var(--pk-yellow-line); background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
+.pk-topbar .pb-maint:not(.pb-maint--on) [data-maint-text] { display: none; }
+@media (max-width: 639px) { .pk-topbar .pb-maint [data-maint-text] { display: none; } }
+/* running tasks in the top bar: their number is not an error, so blue */
+.pb-run > summary { position: relative; list-style: none; }
+.pb-run > summary::-webkit-details-marker { display: none; }
+.pb-run .pk-count { position: absolute; top: 2px; right: 0; min-width: 18px; height: 18px; padding: 0 4px; background: var(--pk-blue-bg); color: var(--pk-blue-ink); }
+.pb-run--on > .pk-icon { color: var(--pk-blue-text); }
+.pb-run__box { width: min(400px, calc(100vw - 24px)); max-height: min(70vh, 560px); overflow: auto; }
+.pk .pb-run__box .pb-run__item { display: grid; gap: 4px; align-items: start; padding: 10px 16px; }
+.pb-run__item:disabled { cursor: default; }
+.pb-run__top { display: flex; justify-content: space-between; gap: 12px; color: var(--pk-ink); }
+.pb-run__item small { color: var(--pk-muted); }
+
+/* missing block: progress bar without thresholds; without a number it moves to and fro */
+.pb-progress { flex: none; width: 100%; }
+.pb-progress--busy > span { width: 35%; animation: pb-busy 1.4s ease-in-out infinite alternate; }
+@keyframes pb-busy { from { margin-left: 0; } to { margin-left: 65%; } }
+@media (prefers-reduced-motion: reduce) { .pb-progress--busy > span { animation: none; width: 100%; opacity: .5; } }
+
+/* missing block: log box of a task */
+.pb-log { max-height: min(60vh, 520px); min-height: 200px; overflow: auto; margin: 0; padding: 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-gray-bg); color: var(--pk-ink); font: 13px/1.5 var(--pk-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.pb-log__bad { color: var(--pk-red-text); }
+.pb-log__ok { color: var(--pk-green-text); }
+
+/* missing block: checkboxes in a row (weekdays) */
+.pb-days { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+
+/* ---------- overview.js ---------- */
+
+/* ---------- servers.js ---------- */
+
+/* ---------- storage.js ---------- */
+
+/* ---------- guests.js ---------- */
+
+/* ---------- jobs.js ---------- */
+
+/* ---------- settings.js ---------- */
