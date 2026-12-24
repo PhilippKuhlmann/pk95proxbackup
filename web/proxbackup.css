@@ -12,8 +12,6 @@
 tr[data-href] { cursor: pointer; }
 .pb-list { display: grid; gap: 4px; padding-left: 20px; list-style: disc; }
 .pb-pre { white-space: pre-wrap; }
-/* the title of a note stands on its own line, bold words in its text do not */
-.pk-note .pb-note-text b { display: inline; }
 /* buttons at the left end of a dialog foot (the foot puts its buttons to the right) */
 .pb-foot-left { margin-right: auto; }
 /* the top bar has four buttons on the right: on a phone the name gives way, the logo stays */

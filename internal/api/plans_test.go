@@ -11,7 +11,7 @@ import (
 func TestSignInPicturesWithoutLogin(t *testing.T) {
 	cl, _ := setup(t)
 	for name, base := range map[string]string{"appliance": cl.base, "demo": publicDemo(t).base} {
-		for _, path := range []string{"/plans/proxbackup.svg", "/plans/proxbackup-dark.svg"} {
+		for _, path := range []string{"/ui/plans/proxbackup.svg", "/ui/plans/proxbackup-dark.svg"} {
 			resp, err := http.Get(base + path)
 			if err != nil {
 				t.Fatal(err)

@@ -949,10 +949,10 @@ const APP_LINE = "Backup-Appliance für Proxmox VE und Proxmox Backup Server.";
 function loginPage() {
   mount(sheet("Anmeldung", `<form class="pk-stack" novalidate>
       ${state.expired ? callout("yellow", "Deine Anmeldung ist abgelaufen", "Nach dem Anmelden geht es auf dieser Seite weiter.") : ""}
-      ${state.demo ? `<div data-demo-banner>${callout("", "Demo", `Benutzer <b class="pk-mono">${esc(state.demo.username)}</b>, Passwort <b class="pk-mono">${esc(state.demo.password)}</b>. Alle Daten sind Beispieldaten.`)}</div>` : ""}
+      ${state.demo ? `<div class="pk-note" role="note" data-demo-login data-demo-banner><div><b>Demo</b>Alle Daten sind Beispieldaten. Die Felder sind schon ausgefüllt.<dl class="pk-note__list"><dt>Benutzer</dt><dd>${esc(state.demo.username)}</dd><dt>Passwort</dt><dd>${esc(state.demo.password)}</dd></dl></div></div>` : ""}
       ${formError()}
-      ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
-      ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
+      ${field({ name: "username", label: "Benutzername", autocomplete: "username", value: state.demo ? state.demo.username : "" })}
+      ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password", value: state.demo ? state.demo.password : "" })}
       <button class="pk-btn pk-btn--wide" type="submit">Anmelden</button>
       ${state.passkeys && passkeysWork() ? `<div class="pk-or">oder</div><button class="pk-btn pk-btn--plain pk-btn--wide" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button>` : ""}</form>`, APP_LINE));
   const form = sheetForm(async (v) => {
@@ -960,6 +960,8 @@ function loginPage() {
     if (r.totp) return totpStep(r.ticket);
     loggedIn(r);
   });
+  // in the demo the fields are filled: the focus on the button keeps a phone's keyboard closed
+  if (state.demo) qs("[type=submit]", form).focus();
   const pk = qs("[data-passkey]", form);
   if (pk) pk.onclick = async () => {
     showErrors(form, null);

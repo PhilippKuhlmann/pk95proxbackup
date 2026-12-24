@@ -53,7 +53,7 @@ function mailStrip(c, m) {
   if (m.appliance && m.pve_sends) notes.push(`${int(m.pve_sends)} ${m.pve_sends === 1 ? "Job meldet" : "Jobs melden"} sich noch selbst und ${m.pve_sends === 1 ? "wird" : "werden"} in Kürze umgestellt.`);
   if (m.appliance && !m.success_mail) notes.push(`Erfolgreiche Läufe bekommt niemand per Mail – unter <a href="/benachrichtigungen/auswahl" data-go>Was wohin</a> steht „Sicherungen“ bei keinem E-Mail-Empfänger auf „Alles“.`);
   if (!m.appliance && !m.appliance_mail) notes.push(`Damit die Appliance übernehmen kann, zuerst unter <a href="/benachrichtigungen" data-go>Benachrichtigungen</a> E-Mail einrichten.`);
-  return `<div class="pk-note pb-mail"><div class="pb-mail__text">${icon("bell")}<div class="pb-note-text">Mails zu diesen Sicherungsjobs ${who}.${notes.map((n) => `<small>${n}</small>`).join("")}</div></div>
+  return `<div class="pk-note pb-mail"><div class="pb-mail__text">${icon("bell")}<div>Mails zu diesen Sicherungsjobs ${who}.${notes.map((n) => `<small>${n}</small>`).join("")}</div></div>
     <div class="pk-actions"><a class="pk-btn pk-btn--plain pk-btn--small" href="/api/settings/preview?status=ok" target="_blank" rel="noopener">${icon("eye")} So sieht unsere Mail aus</a>
     ${m.appliance ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-pvemail="${esc(c.id)}|0">Wieder Proxmox VE</button>`
       : `<button class="pk-btn pk-btn--small" type="button" data-pvemail="${esc(c.id)}|1" ${m.appliance_mail ? "" : "disabled"}>Appliance übernimmt</button>`}</div></div>`;

@@ -231,7 +231,7 @@ const pageHead = (title, sub = "", actions = "", back = null) => `<div class="pk
 // empty says what belongs here and offers the first step (text and action are HTML).
 const empty = (title, text = "", action = "", ic = "archive") => `<div class="pk-empty">${icon(ic)}<div>${title ? `<b>${esc(title)}</b>` : ""}${text ? `<p>${text}</p>` : ""}</div>${action}</div>`;
 // callout: a note on the page (text and actions are HTML); red ones are announced.
-const callout = (t, title, text, actions = "") => `<div class="${tone("pk-note", t)}"${(TONES[t] ?? t) === "red" ? ' role="alert"' : ""}><div>${title ? `<b>${esc(title)}</b>` : ""}<div class="pb-note-text">${text}</div></div>${actions ? `<div class="pk-actions">${actions}</div>` : ""}</div>`;
+const callout = (t, title, text, actions = "") => `<div class="${tone("pk-note", t)}"${(TONES[t] ?? t) === "red" ? ' role="alert"' : ""}><div>${title ? `<b>${esc(title)}</b>` : ""}${text}</div>${actions ? `<div class="pk-actions">${actions}</div>` : ""}</div>`;
 const loadingPanel = (text = "Wird geladen") => `<div class="pk-panel"><div class="pk-actions" role="status"><span class="pk-spinner"></span> ${esc(text)}</div></div>`;
 const codeBlock = (text) => `<div class="pk-command"><pre>${esc(text)}</pre><button class="pk-iconbtn" type="button" data-pk-copy ${tip("Kopieren")}>${icon("copy")}</button></div>`;
 const copyValue = (text, mono = true) => `<span class="pk-copyvalue"><span${mono ? ' class="pk-mono"' : ""}>${esc(text)}</span><button class="pk-iconbtn" type="button" data-pk-copy="${esc(text)}" data-pk-tip="Kopieren" aria-label="${esc(text)} kopieren">${icon("copy")}</button></span>`;
