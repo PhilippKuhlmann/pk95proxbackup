@@ -46,8 +46,61 @@ tr[data-href] { cursor: pointer; }
 .pb-days { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 
 /* ---------- overview.js ---------- */
+/* words in red or yellow beside a state, next to a word that says it */
+.pk .pb-bad { color: var(--pk-red-text); }
+.pk .pb-warn { color: var(--pk-yellow-text); }
+.pb-inline { display: inline; }
+/* key figures: three in a row (two on a phone), all nine in one row once there is room */
+.pb-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 641px) { .pb-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1700px) { .pb-tiles { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
+/* the rest of the overview: jobs on the left, USB disks and what comes next on the right */
+.pb-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-items: start; }
+@media (min-width: 1200px) { .pb-cols { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } }
+/* the text of a list row takes the room, the badge and the strip stand beside it */
+.pb-grow { flex: 1 1 0; min-width: min(100%, 200px); }
+.pb-grow > small { display: block; }
+.pk-list > li > .pk-badge, .pk-list > li > .pk-tag { flex: none; margin-top: 1px; }
+/* missing block (history strip of a fixed number of runs): 14 marks of 8 px each */
+.pk-history.pb-runs { flex: none; width: 138px; margin-top: 2px; }
+.pb-disk { margin-top: 4px; }
+.pb-steps { display: grid; gap: 12px; padding-left: 20px; list-style: decimal; }
+.pb-steps b { display: block; }
+.pb-swacts { margin-top: 4px; }
+tr[data-ev] { cursor: pointer; }
 
 /* ---------- servers.js ---------- */
+/* a heading inside a form, its hint below */
+.pb-formhead { display: grid; gap: 4px; }
+/* the block of one Backup Server: its name and its notes break, however long the names are */
+.pb-srv :is(.pk-panel__title, .pk-note) { min-width: 0; overflow-wrap: anywhere; }
+/* short values that may break anywhere keep a column width of their own */
+.pk-table td.pb-minw { min-width: 7rem; }
+/* symbols in small lines and small links are as high as their text */
+.pk-table small .pk-icon, .pk-link.pk-small .pk-icon { width: 14px; height: 14px; vertical-align: -2px; }
+/* an introduction above the table of a flush panel */
+.pk-pad.pb-intro { padding-bottom: 0; }
+/* the usage bar needs some width beside the names */
+.pk-table td.pb-usecol { min-width: 150px; }
+.pb-fc { margin-top: 2px; gap: 6px; }
+.pb-tags { gap: 6px; }
+.pb-line { display: block; }
+/* missing block (table row with many actions): on a phone the symbols get a line of their own
+   below the values instead of standing over the name */
+@media (max-width: 640px) {
+  .pk-table--stack.pb-manyacts td.pk-table__act { position: static; margin-top: 8px; text-align: left; white-space: normal; }
+  .pk-table--stack.pb-manyacts tr > td:first-child { padding-right: 0; }
+}
+/* levels of namespaces */
+.pb-ns-1 { padding-left: 18px; } .pb-ns-2 { padding-left: 36px; } .pb-ns-3 { padding-left: 54px; }
+.pb-ns-4 { padding-left: 72px; } .pb-ns-5 { padding-left: 90px; } .pb-ns-6 { padding-left: 108px; }
+@media (max-width: 640px) { .pb-ns { padding-left: 0; } }
+/* a long list in a dialog scrolls in itself, the head and the foot stay */
+.pb-scroll { max-height: 60dvh; overflow-y: auto; }
+/* missing block (history strip that wraps, one mark per backup, newest left) */
+.pk-history.pb-ppstrip { flex: 0 1 auto; flex-wrap: wrap; row-gap: 2px; height: auto; max-width: 100%; }
+.pk-history.pb-ppstrip > span { flex: 0 0 8px; height: 20px; }
+.pk-legend li.pb-nomark::before { display: none; }
 
 /* ---------- storage.js ---------- */
 
