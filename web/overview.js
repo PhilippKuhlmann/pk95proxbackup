@@ -2,12 +2,13 @@
 "use strict";
 
 // ---------- Übersicht ----------
-// OV_RUN_TONE: the colour of a past run in a history strip (pk-history: the worse, the higher).
+// OV_RUN_TONE: the colour of a past run in the dots of a job.
 const OV_RUN_TONE = { ok: "green", warning: "yellow", error: "red", running: "blue" };
 const OV_RUN_WORD = { ok: "erfolgreich", warning: "teilweise", error: "fehlgeschlagen", running: "wird ausgeführt" };
 
 // jobRows shows every backup job, copy job and rotation set with its last runs: the name
-// leads to where it is set up, the strip tells how each run went (the words in its hint).
+// leads to where it is set up, the dots tell how each run went (the words in their hints).
+const OV_JOB_ICON = { pve: "calendar", sync: "sync", usb: "disk" };
 function jobRows(cards) {
   const runText = (x) => {
     const parts = [fmtTime(x.start, true), OV_RUN_WORD[x.status] || x.status];
@@ -22,18 +23,15 @@ function jobRows(cards) {
     const last = (c.runs || []).slice(-14);
     const n = (k) => last.filter((x) => x.status === k).length;
     const sum = [[n("ok"), "erfolgreich"], [n("warning"), "teilweise"], [n("error"), "fehlgeschlagen"]].filter(([k]) => k).map(([k, l]) => `${k} ${l}`).join(", ");
-    return `<span class="pk-history pb-runs" role="img" aria-label="${esc(`Letzte Läufe von ${c.title}: ${sum || "noch keine"}`)}">${Array(14 - last.length).fill("<span></span>").join("")}${last.map((x) => `<span class="${OV_RUN_TONE[x.status] || ""}" data-pk-tip="${esc(runText(x))}"></span>`).join("")}</span>`;
+    return `<span class="pk-history pk-history--dots" role="img" aria-label="${esc(`Letzte Läufe von ${c.title}: ${sum || "noch keine"}`)}">${Array(14 - last.length).fill("<span></span>").join("")}${last.map((x) => `<span class="${OV_RUN_TONE[x.status] || ""}" data-pk-tip="${esc(runText(x))}"></span>`).join("")}</span>`;
   };
-  const lastLine = (c) => {
-    const x = (c.runs || []).slice(-1)[0];
-    return x ? `Zuletzt ${OV_RUN_WORD[x.status] || x.status}, ${fmtTime(x.start, true)}` : "Noch kein Lauf";
-  };
-  const body = cards.length ? `<ul class="pk-list">${cards.map((c) => `<li>
-      <span class="pb-ov-grow pk-break--any"><a href="${esc(c.link)}" data-go><b>${esc(c.title)}</b></a><small>${esc(c.sub)}</small><small>${esc(lastLine(c))}</small></span>
+  const body = cards.length ? `<ul class="pk-list pk-list--icons">${cards.map((c) => `<li>
+      <span class="pk-list__icon">${icon(OV_JOB_ICON[c.kind] || "archive")}</span>
+      <a class="pk-list__name" href="${esc(c.link)}" data-go data-pk-tip="${esc(c.sub)}">${esc(c.title)}</a>
       ${c.status === "running" ? pill("Wird ausgeführt", "blue", false, true) : c.status === "off" ? pill("Deaktiviert") : ""}
       ${strip(c)}</li>`).join("")}</ul>`
     : `<div class="pk-pad">${empty("Noch nichts eingerichtet", "Hier stehen die Sicherungsjobs, Kopierjobs und Wechselplatten-Sätze mit ihren letzten Läufen.", `<a class="pk-btn" href="/jobs" data-go>${icon("plus")} Sicherungsjob anlegen</a>`, "calendar")}</div>`;
-  return panel("Sicherungen", body, { flush: true, actions: `<span class="pk-muted pk-small">letzte 14 Läufe, neueste rechts</span>` });
+  return panel("Sicherungen", body, { flush: true, actions: `<span class="pk-muted pk-small">letzte Läufe</span>` });
 }
 
 // nextWhen: "22:00" with "heute", "morgen" or "Mo., 07.12." and "in 3 Std.".

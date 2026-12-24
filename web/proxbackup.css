@@ -78,8 +78,6 @@ tr[data-href] { cursor: pointer; }
 .pb-ov-grow { flex: 1 1 0; min-width: min(100%, 200px); }
 .pb-ov-grow > small { display: block; }
 .pk-list > li > .pk-badge, .pk-list > li > .pk-tag { flex: none; margin-top: 1px; }
-/* missing block (history strip of a fixed number of runs): 14 marks of 8 px each */
-.pk-history.pb-runs { flex: none; width: 138px; margin-top: 2px; }
 .pb-disk { margin-top: 4px; }
 .pb-ov-steps { display: grid; gap: 12px; padding-left: 20px; list-style: decimal; }
 .pb-ov-steps b { display: block; }
@@ -395,6 +393,4 @@ tr[data-ev] { cursor: pointer; }
 /* the logo of the monthly report on paper */
 .pb-logo { padding: 8px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: light-dark(var(--pk-panel), var(--pk-ink)); }
 .pb-logo img { display: block; max-width: 220px; max-height: 64px; }
-/* the tabs of a page with many of them wrap instead of hiding some */
-.pb-tabs > .pk-tabs { flex-wrap: wrap; }
 .pb-hide-empty:empty { display: none; }
