@@ -872,19 +872,31 @@ func (c *Core) aftercare(ctx context.Context, pbs *prox.PBS, r Rotation, d RotDi
 	c.EventDetails("info", rotationSource, title, msg, det)
 }
 
+// storeRoot is the folder of a datastore on its server. PBS binds the folder of a removable
+// datastore (its path, relative to the disk) to /mnt/datastore/<name>: that mount point is the
+// datastore, the path must not be added to it again.
+func storeRoot(cfg prox.DatastoreConfig) string {
+	if cfg.BackingDevice != "" {
+		return "/mnt/datastore/" + cfg.Name
+	}
+	return cfg.Path
+}
+
 // storeDirScript checks that the folder of a removable datastore lies on the disk itself: the
 // folder and its chunk store are real directories on the disk's filesystem, nothing else is
 // mounted below it and nothing in its backup tree is a symbolic link. Whoever holds a disk
 // away from the appliance can change its filesystem; a link could otherwise send the cleanup
 // (prune, GC) or a backup into another datastore of the server. Arguments: mount point,
-// folder relative to it. Exit 3 with the reason when something is wrong.
+// folder of the datastore relative to the disk. Exit 3 with the reason when something is wrong.
 const storeDirScript = `# pk95-store-dir
 mp=$1 rel=$2
 fail() { echo "$1"; exit 3; }
 findmnt -rn --mountpoint "$mp" >/dev/null 2>&1 || fail "nicht eingehängt"
 [ "$(realpath -e -- "$mp")" = "$mp" ] || fail "der Einhängepunkt ist ein Verweis"
+# PBS 4 binds the datastore folder of the disk to the mount point: the mount point is the
+# datastore (it has .chunks). Otherwise the whole disk is mounted and the datastore is its folder.
 dir=$mp
-[ -z "$rel" ] || dir=$mp/$rel
+if [ -n "$rel" ] && [ ! -e "$mp/.chunks" ] && [ ! -L "$mp/.chunks" ]; then dir=$mp/$rel; fi
 [ -d "$dir" ] && [ ! -L "$dir" ] || fail "der Datastore-Ordner fehlt oder ist ein Verweis"
 [ "$(realpath -e -- "$dir")" = "$dir" ] || fail "der Datastore-Ordner führt über einen Verweis woandershin"
 dev=$(stat -c %d -- "$mp")
