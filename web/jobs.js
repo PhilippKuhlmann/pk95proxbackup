@@ -1,6 +1,48 @@
 // PK95 ProxBackup web UI: backup jobs, time plan, hosts, Linux servers, network, emergency manual, tasks and events.
 "use strict";
 
+// ---------- blocks of this file (prefix jb: the page files share one scope) ----------
+// jbSegs: a pk-segments switch; list = [[value, label]], attr = the data attribute of each button.
+const jbSegs = (label, list, cur, attr, cls = "") => `<div class="pk-segments${cls ? " " + cls : ""}" role="group" aria-label="${esc(label)}">${list.map(([k, l, aria]) =>
+  `<button type="button" value="${esc(k)}" data-${attr}="${esc(k)}" aria-pressed="${String(k) === String(cur)}"${aria ? ` aria-label="${esc(aria)}"` : ""}>${l}</button>`).join("")}</div>`;
+// jbSearch filters the rows of a table on this page (pk95-ui.js, data-pk-filter).
+const jbSearch = (table, placeholder) => `<label class="pk-search">${icon("search")}<input class="pk-input" type="search" data-pk-filter="${esc(table)}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"></label>`;
+// jbNone: what a search that finds nothing says, with the way back.
+const jbNone = (what) => `<div class="pk-pad" data-jb-none hidden>${empty(`Kein ${what} passt dazu`, "Ändere den Suchbegriff oder zeige wieder alle.", `<button class="pk-btn pk-btn--plain" type="button" data-jb-clear>Alle zeigen</button>`, "search")}</div>`;
+document.addEventListener("pk-filtered", (e) => {
+  const box = e.target.closest(".pk-panel"), none = box && qs("[data-jb-none]", box);
+  if (!none) return;
+  none.hidden = e.detail.shown > 0;
+  e.target.hidden = e.detail.shown === 0;
+});
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-jb-clear]");
+  const input = b && qs("[data-pk-filter]", b.closest(".pk-panel"));
+  if (!input) return;
+  input.value = "";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
+});
+// jbRedraw replaces the content of box and keeps focus, cursor, opened parts, the order of the
+// tables and what was typed into their search fields.
+function jbRedraw(box, html, after) {
+  const typed = new Map(qsa("[data-pk-filter]", box).map((i) => [i.dataset.pkFilter, i.value]));
+  keepView(box, () => {
+    box.innerHTML = html;
+    if (after) after();
+    qsa("[data-pk-filter]", box).forEach((i) => {
+      const v = typed.get(i.dataset.pkFilter);
+      if (v) { i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); }
+    });
+  });
+}
+// jbBad: a short red line below a value (the words say what is wrong).
+const jbBad = (text) => `<small class="pb-bad">${esc(text)}</small>`;
+const jbPad = (html) => (html ? `<div class="pk-pad pk-stack">${html}</div>` : "");
+// jbSection: a panel with a title; flush for tables and lists.
+const jbSection = (title, body, { sub = "", actions = "", flush = false, attrs = "" } = {}) => `<section class="pk-panel${flush ? " pk-panel--flush" : ""}"${attrs ? " " + attrs : ""}>
+  <div class="pk-panel__head"><div class="pb-head"><h2 class="pk-panel__title pk-break--any">${esc(title)}</h2>${sub ? `<p class="pk-muted pk-small pk-break--any">${sub}</p>` : ""}</div>${actions}</div>${body}</section>`;
+
 // ---------- Sicherungsjobs ----------
 // mailStrip says who mails about the backup jobs of a Proxmox VE and switches it.
 function mailStrip(c, m) {
@@ -8,13 +50,13 @@ function mailStrip(c, m) {
     ? `<b>von der Appliance</b> – im eigenen Design mit allen Servern, Dauer und Datenmenge${m.appliance_to ? `, an ${esc(m.appliance_to)}` : ""}`
     : `<b>von Proxmox VE</b> – die schlichte Proxmox-Mail`;
   const notes = [];
-  if (m.appliance && m.pve_sends) notes.push(`${m.pve_sends} ${m.pve_sends === 1 ? "Job meldet" : "Jobs melden"} sich noch selbst und ${m.pve_sends === 1 ? "wird" : "werden"} in Kürze umgestellt.`);
+  if (m.appliance && m.pve_sends) notes.push(`${int(m.pve_sends)} ${m.pve_sends === 1 ? "Job meldet" : "Jobs melden"} sich noch selbst und ${m.pve_sends === 1 ? "wird" : "werden"} in Kürze umgestellt.`);
   if (m.appliance && !m.success_mail) notes.push(`Erfolgreiche Läufe bekommt niemand per Mail – unter <a href="/benachrichtigungen/auswahl" data-go>Was wohin</a> steht „Sicherungen“ bei keinem E-Mail-Empfänger auf „Alles“.`);
   if (!m.appliance && !m.appliance_mail) notes.push(`Damit die Appliance übernehmen kann, zuerst unter <a href="/benachrichtigungen" data-go>Benachrichtigungen</a> E-Mail einrichten.`);
-  return `<div class="mail-strip"><span class="ms-ic">${icon("bell")}</span><div class="grow"><div>Mails zu diesen Sicherungsjobs ${who}.</div>${notes.map((n) => `<div class="t-sub">${n}</div>`).join("")}</div>
-    <div class="flex"><a class="btn gray sm" href="/api/settings/preview?status=ok" target="_blank" rel="noopener">${icon("eye")} So sieht unsere Mail aus</a>
-    ${m.appliance ? `<button class="btn gray sm" type="button" data-pvemail="${c.id}|0">Wieder Proxmox VE</button>`
-      : `<button class="btn sm" type="button" data-pvemail="${c.id}|1" ${m.appliance_mail ? "" : "disabled"}>Appliance übernimmt</button>`}</div></div>`;
+  return `<div class="pk-note pb-mail"><div class="pb-mail__text">${icon("bell")}<div class="pb-note-text">Mails zu diesen Sicherungsjobs ${who}.${notes.map((n) => `<small>${n}</small>`).join("")}</div></div>
+    <div class="pk-actions"><a class="pk-btn pk-btn--plain pk-btn--small" href="/api/settings/preview?status=ok" target="_blank" rel="noopener">${icon("eye")} So sieht unsere Mail aus</a>
+    ${m.appliance ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-pvemail="${esc(c.id)}|0">Wieder Proxmox VE</button>`
+      : `<button class="pk-btn pk-btn--small" type="button" data-pvemail="${esc(c.id)}|1" ${m.appliance_mail ? "" : "disabled"}>Appliance übernimmt</button>`}</div></div>`;
 }
 
 // bindPveMail wires the buttons of mailStrip (mails of the backup jobs from the appliance or PVE).
@@ -22,7 +64,7 @@ function bindPveMail(root, redraw) {
   qsa("[data-pvemail]", root).forEach((b) => b.onclick = async () => {
     const [cid, on] = b.dataset.pvemail.split("|");
     if (on === "1") {
-      const ok = await confirmDialog({ title: "Mails zu Sicherungsjobs von der Appliance?", tone: "", ic: "bell", button: "Umstellen",
+      const ok = await confirmDialog({ title: "Mails zu Sicherungsjobs von der Appliance?", tone: "", button: "Umstellen",
         text: "Die Sicherungsjobs in Proxmox VE schicken dann keine eigene Mail mehr; stattdessen meldet die Appliance jeden Lauf in ihrem Design – mit allen Servern, Ergebnis, Dauer und Datenmenge. Alle anderen Meldungen von Proxmox VE bleiben wie sie sind. Zurückstellen geht jederzeit." });
       if (!ok) return;
     }
@@ -34,12 +76,26 @@ function bindPveMail(root, redraw) {
 // What runs when: per job a 24-hour track with its runs on the chosen day, each as long as the
 // last run took. Runs on the same datastore at the same time are marked; administrators move
 // times of Proxmox VE and Backup Server jobs right here.
+// MISSING BLOCK (time plan: runs as bars on a 24-hour axis): .pb-tl in proxbackup.css. The exact
+// values stand in the table below it.
 const TL_GROUPS = [
   ["maint", "Wartung", "maint"], ["backup", "Sicherungen", "save"], ["copy", "Kopien", "copy"], ["usb", "Wechselplatten", "copy"],
   ["verify", "Prüfungen", "verify"], ["prune", "Aufräumen", "clean"], ["gc", "Speicher freigeben", "clean"],
   ["restoretest", "Restore-Tests", "verify"], ["host", "Host-Sicherungen", "save"], ["update", "Updates", "update"],
 ];
 const TL_TONES = [["save", "Sichern"], ["copy", "Kopieren"], ["verify", "Prüfen"], ["clean", "Aufräumen"], ["update", "Updates"], ["maint", "Wartung"]];
+// tlAt: where a node of the time plan stands; jbPlace turns it into custom properties (no style attributes).
+const tlAt = (o) => Object.entries(o).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => ` data-tl-${k}="${Number(v).toFixed(2)}"`).join("");
+function jbPlace(root) {
+  const units = { x: "%", w: "%", r: "%", m: "%", y: "px", h: "px" };
+  qsa("[data-tl-x], [data-tl-w], [data-tl-r], [data-tl-m], [data-tl-y], [data-tl-h]", root).forEach((n) => {
+    for (const [k, u] of Object.entries(units)) {
+      const v = n.getAttribute("data-tl-" + k);
+      if (v !== null) n.style.setProperty("--pb-" + k, v + u);
+    }
+  });
+}
+const tlDay = (t) => { const d = new Date(t * 1000); return `${DAY_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}.${d.getMonth() + 1}.`; };
 
 PAGES["/zeitplan"] = async (el, token) => {
   let data = null, day = 0; // 0 = today … 6
@@ -50,9 +106,10 @@ PAGES["/zeitplan"] = async (el, token) => {
   try { view = localStorage.getItem("pk95pb-tl-view") || "one"; } catch (e) { /* ignore */ }
   const dayStart = (n) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + n); return d.getTime() / 1000; };
   const tone = Object.fromEntries(TL_GROUPS.map(([g, , t]) => [g, t]));
+  const groupName = Object.fromEntries(TL_GROUPS.map(([g, l]) => [g, l]));
   // bars of one item on the chosen day: runs that start that day or reach into it
   const barsOf = (it, from, to) => (it.starts || []).map((s) => ({ s, e: s + Math.max(it.duration, 60) })).filter((b) => b.e > from && b.s < to);
-  const draw = () => {
+  const page = () => {
     const from = dayStart(day), to = dayStart(day + 1);
     const after = suggestion ? Object.fromEntries(suggestion.after.items.map((it) => [it.key, it])) : {};
     const items = data.items.map((it) => picked.has(it.key) && after[it.key] ? after[it.key] : it).filter((it) => !it.problem);
@@ -74,19 +131,18 @@ PAGES["/zeitplan"] = async (el, token) => {
     const now = Date.now() / 1000;
     // today: what is over is dimmed, the line marks now (and the axis names the time)
     const isToday = now >= from && now < to;
-    const nowLine = isToday ? `<span class="tl-past" style="width:${pos(now)}%"></span><span class="tl-now" style="left:${pos(now)}%" title="Jetzt ${hmOf(now)}"></span>` : "";
+    const nowLine = isToday ? `<span class="pb-tl__past"${tlAt({ w: pos(now) })}></span><span class="pb-tl__now"${tlAt({ x: pos(now) })}></span>` : "";
     // ticks next to the "jetzt" label are hidden (not removed, the phone layout counts them)
     const nearPct = 80 / Math.max(300, (el.clientWidth || 800) - 64) * 100; // about the width of the label
     const near = (x) => isToday && Math.abs(x - pos(now)) < nearPct;
-    const axis = () => hours.map((hr) => `<span class="tl-tick${near(hr / 24 * 100) ? " near" : ""}" style="left:${hr / 24 * 100}%">${String(hr).padStart(2, "0")}:00</span>`).join("") +
-      `<span class="tl-tick end${near(100) ? " near" : ""}">24:00</span>` +
-      (isToday ? `<span class="tl-now-tick" style="left:${pos(now)}%">jetzt ${hmOf(now)}</span>` : "");
+    const axis = () => hours.map((hr) => `<span class="pb-tl__tick${near(hr / 24 * 100) ? " pb-tl__tick--near" : ""}"${tlAt({ x: hr / 24 * 100 })}>${String(hr).padStart(2, "0")}:00</span>`).join("") +
+      `<span class="pb-tl__tick pb-tl__tick--end${near(100) ? " pb-tl__tick--near" : ""}">24:00</span>` +
+      (isToday ? `<span class="pb-tl__nowtick"${tlAt({ x: pos(now) })}>jetzt ${hmOf(now)}</span>` : "");
     // when a job does not run on the chosen day: its next start
     const nextText = (it) => {
       const s = (it.starts || []).find((x) => x >= to);
       if (!s) return "in den nächsten Tagen nicht geplant";
-      const d = new Date(s * 1000);
-      return `an diesem Tag nicht – nächster Lauf ${DAY_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}.${d.getMonth() + 1}. ${hmOf(s)}`;
+      return `an diesem Tag nicht – nächster Lauf ${tlDay(s)} ${hmOf(s)}`;
     };
     // working hours of the chosen day as bands behind the bars; a night shift that started the
     // day before reaches into it
@@ -94,25 +150,25 @@ PAGES["/zeitplan"] = async (el, token) => {
     const hm = (x) => { const [h, m] = String(x || "0:0").split(":").map(Number); return h * 60 + m; };
     const shifts = !work.enabled ? [] : [dayStart(day - 1), from].filter((d) => (work.weekdays || []).includes((new Date(d * 1000).getDay() + 6) % 7 + 1))
       .map((d) => ({ s: d + hm(work.from) * 60, e: d + (hm(work.to) + (hm(work.to) < hm(work.from) ? 1440 : 0)) * 60 })).filter((w) => w.e > from && w.s < to);
-    const grid = hours.map((h) => `<span class="tl-hour" style="left:${h / 24 * 100}%"></span>`).join("") +
-      shifts.map((w) => `<span class="tl-work" style="left:${pos(w.s)}%;width:${pos(w.e) - pos(w.s)}%" title="Arbeitszeit ${esc(work.from)}–${esc(work.to)}"></span>`).join("");
+    const grid = hours.map((h) => `<span class="pb-tl__hour"${tlAt({ x: h / 24 * 100 })}></span>`).join("") +
+      shifts.map((w) => `<span class="pb-tl__work"${tlAt({ x: pos(w.s), w: pos(w.e) - pos(w.s) })}></span>`).join("");
     const atWork = bars.filter((b) => b.it.enabled && shifts.some((w) => b.s < w.e && b.e > w.s));
+    const barTip = (b, clash) => `${b.it.title}: ${b.s < from ? "seit Vortag " : ""}${hmOf(b.s)}–${hmOf(b.e)} (${b.it.estimated ? "geschätzt" : "dauerte zuletzt"} ${fmtSecs(b.it.duration)})${clash ? " – gleichzeitig mit einem anderen Job auf demselben Datastore" : ""}`;
+    const barCls = (it, b, clash) => `pb-tl__bar pb-tl--${tone[it.group]}${it.estimated ? " pb-tl--est" : ""}${clash ? " pb-tl--clash" : ""}${b.e <= now ? " pb-tl--past" : ""}`;
     const row = (it) => {
       const own = barsOf(it, from, to);
       const dur = it.estimated ? `geschätzt ${fmtSecs(it.duration)}` : `zuletzt ${fmtSecs(it.duration)}${it.typical && it.runs.length >= 3 && Math.abs(it.typical - it.duration) > 60 ? ` · üblich ${fmtSecs(it.typical)}` : ""}`;
-      return `<div class="tl-row${it.enabled ? "" : " off"}" data-key="${esc(it.key)}">
-        <button class="tl-label" type="button" data-open="${esc(it.key)}"><span class="tl-dot ${tone[it.group]}"></span><span class="grow" style="min-width:0"><b>${esc(it.title)}</b>
+      return `<div class="pb-tl__row${it.enabled ? "" : " pb-tl__row--off"}" data-key="${esc(it.key)}">
+        <button class="pb-tl__label" type="button" data-open="${esc(it.key)}"><span class="pb-tl__key pb-tl--${tone[it.group]}"></span><span><b>${esc(it.title)}</b>
           <small>${esc(it.text || it.schedule)}${it.enabled ? "" : " · ausgeschaltet"} · ${esc(dur)}</small></span></button>
-        <div class="tl-track">${grid}${nowLine}${own.map((b) => {
-          const clash = clashAt.has(it.key + "@" + b.s);
-          const tip = `${it.title}: ${b.s < from ? "seit Vortag " : ""}${hmOf(b.s)}–${hmOf(b.e)} (${it.estimated ? "geschätzt" : "dauerte zuletzt"} ${fmtSecs(it.duration)})${clash ? " – gleichzeitig mit einem anderen Job auf demselben Datastore" : ""}`;
-          const w = pos(b.e) - pos(b.s);
-          return `<button type="button" class="tl-bar ${tone[it.group]}${it.estimated ? " est" : ""}${clash ? " clash" : ""}${b.e <= now ? " past" : ""}" data-open="${esc(it.key)}" style="left:${pos(b.s)}%;width:${w}%" title="${esc(tip)}" aria-label="${esc(tip)}">${w > 7 ? `<span>${hmOf(Math.max(b.s, from))}</span>` : ""}</button>`;
-        }).join("")}${own.length || !it.enabled ? "" : `<span class="tl-none"><span>${esc(nextText(it))}</span></span>`}</div></div>`;
+        <div class="pb-tl__track">${grid}${nowLine}${own.map((b) => {
+          const clash = clashAt.has(it.key + "@" + b.s), w = pos(b.e) - pos(b.s);
+          return `<button type="button" class="${barCls(it, b, clash)}" data-open="${esc(it.key)}"${tlAt({ x: pos(b.s), w })} ${tip(barTip({ ...b, it }, clash))}>${w > 7 ? `<span>${hmOf(Math.max(b.s, from))}</span>` : ""}</button>`;
+        }).join("")}${own.length || !it.enabled ? "" : `<span class="pb-tl__none"><span>${esc(nextText(it))}</span></span>`}</div></div>`;
     };
     const groups = TL_GROUPS.map(([g, label]) => {
       const list = items.filter((it) => it.group === g);
-      return list.length ? `<div class="tl-group">${esc(label)}</div>${list.map(row).join("")}` : "";
+      return list.length ? `<div class="pb-tl__group">${esc(label)}</div>${list.map(row).join("")}` : "";
     }).join("");
     // One timeline: every run a bar with its name beside it; runs that overlap (or whose names
     // would) go to the next lane, so what runs at the same time stands on top of each other.
@@ -137,60 +193,80 @@ PAGES["/zeitplan"] = async (el, token) => {
         p.lane = i;
       }
       const h = Math.max(1, ends.length) * lane + 8;
-      return `<div class="tl-one"><div class="tl-track tl-one-axis">${axis()}</div>
-        <div class="tl-track tl-one-track" style="height:${h}px">${grid}${nowLine}${placed.map((p) => {
+      return `<div class="pb-tl pb-tl--one"><div class="pb-tl__track pb-tl__axis">${axis()}</div>
+        <div class="pb-tl__track pb-tl__lanes"${tlAt({ h })}>${grid}${nowLine}${placed.map((p) => {
           const clash = clashAt.has(p.it.key + "@" + p.s);
-          const tip = `${p.it.title}: ${p.s < from ? "seit Vortag " : ""}${hmOf(p.s)}–${hmOf(p.e)} (${p.it.estimated ? "geschätzt" : "dauerte zuletzt"} ${fmtSecs(p.it.duration)})${clash ? " – gleichzeitig mit einem anderen Job auf demselben Datastore" : ""}`;
-          const top = p.lane * lane + 4;
-          return `<button type="button" class="tl-bar ${tone[p.it.group]}${p.it.estimated ? " est" : ""}${clash ? " clash" : ""}${p.e <= now ? " past" : ""}" data-open="${esc(p.it.key)}" style="left:${p.x0}%;width:${p.x1 - p.x0}%;top:${top}px;bottom:auto;height:${lane - 8}px" title="${esc(tip)}" aria-label="${esc(tip)}">${p.inside ? `<span class="tl-in">${esc(p.label)}</span>` : ""}</button>
-            ${p.inside ? "" : `<button type="button" class="tl-tag${clash ? " clash" : ""}${p.e <= now ? " past" : ""}" data-open="${esc(p.it.key)}" tabindex="-1" style="${p.right ? `left:calc(${p.x1}% + 7px);max-width:calc(${100 - p.x1}% - 7px)` : `right:calc(${100 - p.x0}% + 7px)`};top:${top}px">${esc(p.label)}</button>`}`;
+          const y = p.lane * lane + 4;
+          return `<button type="button" class="${barCls(p.it, p, clash)}" data-open="${esc(p.it.key)}"${tlAt({ x: p.x0, w: p.x1 - p.x0, y })} ${tip(barTip(p, clash))}>${p.inside ? `<span>${esc(p.label)}</span>` : ""}</button>
+            ${p.inside ? "" : `<button type="button" class="pb-tl__name${p.right ? "" : " pb-tl__name--left"}${clash ? " pb-tl--clash" : ""}${p.e <= now ? " pb-tl--past" : ""}" data-open="${esc(p.it.key)}" tabindex="-1" aria-hidden="true"${p.right ? tlAt({ x: p.x1, m: 100 - p.x1, y }) : tlAt({ r: 100 - p.x0, y })}>${esc(p.label)}</button>`}`;
         }).join("")}</div></div>`;
+    };
+    // the exact values of the chosen day, for reading and for screen readers
+    const table = () => {
+      const list = bars.slice().sort((a, b) => a.s - b.s || String(a.it.title).localeCompare(b.it.title, "de"));
+      if (!list.length) return "";
+      return `<details class="pk-more" data-keep="tl-table"><summary>${icon("chevron-down")} Als Tabelle</summary><div>${tableWrap(
+        sortTh("Job") + sortTh("Art") + sortTh("Beginn") + sortTh("Ende") + sortTh("Dauer", "pk-table__num") + th("Hinweis", "pk-col-800"),
+        list.map((b) => {
+          const clash = clashAt.has(b.it.key + "@" + b.s);
+          const note = [b.it.enabled ? "" : "ausgeschaltet", b.it.estimated ? "geschätzt" : "", clash ? "gleichzeitig auf demselben Datastore" : ""].filter(Boolean).join(" · ");
+          return `<tr${b.it.enabled ? "" : ' class="pk-table__off"'}><td class="pk-break--any">${esc(b.it.title)}${note ? `<small class="pk-alt-800">${esc(note)}</small>` : ""}</td>
+            <td data-label="Art">${esc(groupName[b.it.group] || "")}</td>
+            <td data-label="Beginn" class="pk-nowrap" data-value="${int(b.s)}">${b.s < from ? "Vortag " : ""}${hmOf(b.s)}</td>
+            <td data-label="Ende" class="pk-nowrap" data-value="${int(b.e)}">${b.e > to ? tlDay(b.e) + " " : ""}${hmOf(b.e)}</td>
+            <td data-label="Dauer" class="pk-table__num" data-value="${int(b.e - b.s)}">${esc(fmtSecs(b.e - b.s))}</td>
+            <td data-label="Hinweis" class="pk-col-800">${note ? esc(note) : NONE}</td></tr>`;
+        }).join(""), "", 'data-table="tl-runs"')}</div></details>`;
     };
     const tabs = Array.from({ length: 7 }, (_, n) => {
       const d = new Date(dayStart(n) * 1000);
       // phones show the weekday only, so all seven days fit
-      const name = n === 0 ? "Heute" : n === 1 ? "Morgen" : `${DAY_SHORT[(d.getDay() + 6) % 7]}<span class="tl-date"> ${d.getDate()}.${d.getMonth() + 1}.</span>`;
-      return `<button type="button" data-day="${n}" aria-pressed="${n === day}" aria-label="${n > 1 ? `${DAY_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}.${d.getMonth() + 1}.` : name}">${name}</button>`;
-    }).join("");
+      const name = n === 0 ? "Heute" : n === 1 ? "Morgen" : `${DAY_SHORT[(d.getDay() + 6) % 7]}<span class="pb-tl__date"> ${d.getDate()}.${d.getMonth() + 1}.</span>`;
+      return [n, name, n > 1 ? tlDay(dayStart(n)) : ""];
+    });
     const unplanned = data.items.filter((it) => it.problem);
-    const proposal = suggestion ? `<div class="panel tl-proposal"><div class="panel-head"><div><div class="panel-title">Vorschlag – noch nicht gespeichert</div>
-        <div class="muted small">Sicherungen, Kopien und Wechselplatten bleiben, wo sie sind. Aufräumen, Speicher freigeben und Prüfen rücken je Datastore dahinter – darunter siehst du den Plan, wie er dann aussieht.</div></div></div>
-      <div class="rows">${suggestion.changes.map((c) => `<label class="row check tl-change"><input type="checkbox" data-pick="${esc(c.key)}" ${picked.has(c.key) ? "checked" : ""}>
-        <span class="grow"><b>${esc(c.title)}</b>: ${esc(c.from)} → <b>${esc(c.to_text)}</b><small>${esc(c.reason)}</small></span></label>`).join("")}</div>
-      ${suggestion.notes.length ? `<div class="mt">${callout("yellow", "Nicht alles passt", esc(suggestion.notes.join(" · ")))}</div>` : ""}
-      <div class="flex mt" style="gap:8px;flex-wrap:wrap">${can("admin") ? `<button class="btn" type="button" data-apply ${picked.size ? "" : "disabled"}>${picked.size === 1 ? "1 Änderung übernehmen" : `${picked.size} Änderungen übernehmen`}</button>` : `<span class="small muted">Übernehmen kann ein Administrator.</span>`}
-        <button class="btn gray" type="button" data-discard>Verwerfen</button></div></div>` : "";
-    el.innerHTML = pageHead("Zeitplan", "Was wann läuft und wie lange es zuletzt gedauert hat. Ein Klick auf einen Eintrag zeigt die letzten Läufe" + (can("admin") ? " und ändert die Uhrzeit." : "."),
-      (can("admin") ? `<button class="btn gray" type="button" data-work>${icon("clock")} Arbeitszeit</button>` : "") +
-      `<button class="btn gray" type="button" data-suggest>${icon("sparkles")} Plan vorschlagen</button><button class="btn gray" type="button" data-reload>${icon("refresh")} Aktualisieren</button>`) +
+    const proposal = suggestion ? jbSection("Vorschlag – noch nicht gespeichert", `<div class="pk-stack">
+        <ul class="pk-stack">${suggestion.changes.map((c) => `<li><label class="pk-check"><input type="checkbox" data-pick="${esc(c.key)}" ${picked.has(c.key) ? "checked" : ""}>
+          <span class="pk-break--any"><b class="pb-inline">${esc(c.title)}</b>: ${esc(c.from)} → <b class="pb-inline">${esc(c.to_text)}</b><small>${esc(c.reason)}</small></span></label></li>`).join("")}</ul>
+        ${suggestion.notes.length ? callout("yellow", "Nicht alles passt", esc(suggestion.notes.join(" · "))) : ""}
+        <div class="pk-actions pk-actions--end"><button class="pk-btn pk-btn--plain" type="button" data-discard>Verwerfen</button>${can("admin") ? `<button class="pk-btn" type="button" data-apply ${picked.size ? "" : "disabled"}>${picked.size === 1 ? "1 Änderung übernehmen" : `${picked.size} Änderungen übernehmen`}</button>` : `<span class="pk-muted pk-small">Übernehmen kann ein Administrator.</span>`}</div></div>`,
+    { sub: "Sicherungen, Kopien und Wechselplatten bleiben, wo sie sind. Aufräumen, Speicher freigeben und Prüfen rücken je Datastore dahinter – darunter siehst du den Plan, wie er dann aussieht.", attrs: 'data-proposal' }) : "";
+    const notes = [
+      clashes.length ? callout("yellow", `${clashes.length} ${clashes.length === 1 ? "Überschneidung" : "Überschneidungen"} auf demselben Datastore`,
+        `Das klappt, macht aber beides langsamer. Besser nacheinander legen.<ul class="pk-bullets">${clashes.slice(0, 8).map(({ a, b, store }) =>
+          `<li><b class="pb-inline">${esc(a.it.title)}</b> ${hmOf(a.s)}–${hmOf(a.e)} und <b class="pb-inline">${esc(b.it.title)}</b> ${hmOf(b.s)}–${hmOf(b.e)} auf ${esc(storeName(store))}</li>`).join("")}</ul>`,
+        suggestion ? "" : `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-suggest>${icon("sparkles")} Plan vorschlagen</button>`) : "",
+      atWork.length ? callout("", `${atWork.length === 1 ? "1 Job läuft" : `${atWork.length} Jobs laufen`} in der Arbeitszeit (${esc(work.from)}–${esc(work.to)})`,
+        `${atWork.slice(0, 8).map((b) => `<b class="pb-inline">${esc(b.it.title)}</b> ${hmOf(b.s)}–${hmOf(b.e)}`).join(" · ")}. Sicherungen dürfen das, sie stören kaum; Aufräumen, Freigeben und Prüfen legt „Plan vorschlagen“ davor oder dahinter.`) : "",
+    ].join("");
+    const legend = `<ul class="pb-tl__legend" aria-label="Farben">${TL_TONES.filter(([t]) => items.some((it) => tone[it.group] === t && (it.starts || []).length)).map(([t, l]) => `<li class="pb-tl--${t}">${l}</li>`).join("")}${items.some((it) => it.estimated) ? `<li class="pb-tl--est">geschätzt</li>` : ""}${work.enabled ? `<li class="pb-tl--work">Arbeitszeit</li>` : ""}</ul>`;
+    const chart = view === "one"
+      ? (bars.length ? together() : `<p class="pk-muted">An diesem Tag ist nichts geplant.</p>`)
+      : `<div class="pb-tl pb-tl--rows"><div class="pb-tl__row pb-tl__row--axis"><span class="pb-tl__label"></span><div class="pb-tl__track pb-tl__axis">${axis()}</div></div>
+          ${groups || `<p class="pk-muted">Nichts geplant.</p>`}</div>`;
+    return pageHead("Zeitplan", "Was wann läuft und wie lange es zuletzt gedauert hat. Ein Klick auf einen Eintrag zeigt die letzten Läufe" + (can("admin") ? " und ändert die Uhrzeit." : "."),
+      (can("admin") ? `<button class="pk-btn pk-btn--plain" type="button" data-work>${icon("clock")} Arbeitszeit</button>` : "") +
+      `<button class="pk-btn pk-btn--plain" type="button" data-suggest>${icon("sparkles")} Plan vorschlagen</button><button class="pk-btn pk-btn--plain" type="button" data-reload>${icon("refresh")} Aktualisieren</button>`) +
       proposal +
-      (data.errors.length ? `<div class="panel">${callout("yellow", "Nicht alles erreichbar", esc(data.errors.join(" · ")))}</div>` : "") +
-      `<div class="panel flush"><div class="panel-head"><div class="flex" style="gap:8px;flex-wrap:wrap;min-width:0"><div class="seg tl-days" role="group" aria-label="Tag">${tabs}</div>
-        <div class="seg" role="group" aria-label="Ansicht"><button type="button" data-view="one" aria-pressed="${view === "one"}">Eine Zeitleiste</button><button type="button" data-view="rows" aria-pressed="${view === "rows"}">Je Job</button></div></div>
-        <div class="tl-legend">${TL_TONES.filter(([t]) => items.some((it) => tone[it.group] === t && (it.starts || []).length)).map(([t, l]) => `<span><span class="tl-dot ${t}"></span>${l}</span>`).join("")}${items.some((it) => it.estimated) ? `<span><span class="tl-dot est"></span>geschätzt</span>` : ""}${work.enabled ? `<span><span class="tl-dot work"></span>Arbeitszeit</span>` : ""}</div></div>
-        ${clashes.length ? `<div style="padding:0 16px 12px">${callout("yellow", `${clashes.length} ${clashes.length === 1 ? "Überschneidung" : "Überschneidungen"} auf demselben Datastore`,
-          `Das klappt, macht aber beides langsamer. Besser nacheinander legen.<ul class="tl-clashes">${clashes.slice(0, 8).map(({ a, b, store }) =>
-            `<li><b>${esc(a.it.title)}</b> ${hmOf(a.s)}–${hmOf(a.e)} und <b>${esc(b.it.title)}</b> ${hmOf(b.s)}–${hmOf(b.e)} auf ${esc(storeName(store))}</li>`).join("")}</ul>`,
-          suggestion ? "" : `<button class="btn sm" type="button" data-suggest>${icon("sparkles")} Plan vorschlagen</button>`)}</div>` : ""}
-        ${atWork.length ? `<div style="padding:0 16px 12px">${callout("", `${atWork.length === 1 ? "1 Job läuft" : `${atWork.length} Jobs laufen`} in der Arbeitszeit (${esc(work.from)}–${esc(work.to)})`,
-          `${atWork.slice(0, 8).map((b) => `<b>${esc(b.it.title)}</b> ${hmOf(b.s)}–${hmOf(b.e)}`).join(" · ")}. Sicherungen dürfen das, sie stören kaum; Aufräumen, Freigeben und Prüfen legt „Plan vorschlagen“ davor oder dahinter.`)}</div>` : ""}
-        ${view === "one" ? (bars.length ? together() : `<div class="row muted" style="padding:0 16px 16px">An diesem Tag ist nichts geplant.</div>`) : `<div class="tl-scroll"><div class="tl">
-          <div class="tl-row tl-axis"><span class="tl-label"></span><div class="tl-track">${axis()}</div></div>
-          ${groups || `<div class="row muted">Nichts geplant.</div>`}
-        </div></div>`}</div>` +
-      (unplanned.length ? `<div class="panel"><div class="panel-head"><div class="panel-title">Nicht im Plan</div></div>${unplanned.map((it) => `<div class="small">${esc(it.title)}: ${esc(it.problem)}</div>`).join("")}</div>` : "");
+      (data.errors.length ? callout("yellow", "Nicht alles erreichbar", esc(data.errors.join(" · "))) : "") +
+      `<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><div class="pk-actions pb-tl__tools">${jbSegs("Tag", tabs, day, "day", "pb-tl__days")}
+        ${jbSegs("Ansicht", [["one", "Eine Zeitleiste"], ["rows", "Je Job"]], view, "view")}</div>${legend}</div>
+        ${jbPad(notes)}<div class="pk-pad pk-stack">${chart}${table()}</div></section>` +
+      (unplanned.length ? jbSection("Nicht im Plan", `<ul class="pk-bullets">${unplanned.map((it) => `<li class="pk-break--any"><b class="pb-inline">${esc(it.title)}</b>: ${esc(it.problem)}</li>`).join("")}</ul>`) : "");
+  };
+  const draw = () => {
+    jbRedraw(el, page(), () => jbPlace(el));
     qsa("[data-day]", el).forEach((b) => b.onclick = () => { day = +b.dataset.day; draw(); });
     qsa("[data-view]", el).forEach((b) => b.onclick = () => {
       view = b.dataset.view;
       try { localStorage.setItem("pk95pb-tl-view", view); } catch (e) { /* ignore */ }
       draw();
     });
-    qs("[data-reload]", el).onclick = async () => { await load(); draw(); };
+    qs("[data-reload]", el).onclick = (e) => run(e.currentTarget, async () => { await load(); if (token === pageToken) draw(); });
     const wbtn = qs("[data-work]", el);
-    if (wbtn) wbtn.onclick = () => workHoursDialog(work, async () => { await load(); if (token === pageToken) draw(); });
+    if (wbtn) wbtn.onclick = () => workHoursDialog(data.work || {}, async () => { await load(); if (token === pageToken) draw(); });
     // in the head and in the overlap note; the proposal appears at the top of the page
-    qsa("[data-suggest]", el).forEach((sb) => sb.onclick = async (e) => {
-      e.currentTarget.disabled = true;
+    qsa("[data-suggest]", el).forEach((sb) => sb.onclick = (e) => busy(e.currentTarget, async () => {
       try {
         const r = await GET("/api/zeitplan/vorschlag");
         if (!r.changes.length) {
@@ -201,142 +277,171 @@ PAGES["/zeitplan"] = async (el, token) => {
           picked = new Set(r.changes.map((c) => c.key));
         }
       } catch (err) { toastErr(err); }
+      if (token !== pageToken) return;
       draw();
-      qs(".tl-proposal", el)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    });
+      qs("[data-proposal]", el)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    }));
     qsa("[data-pick]", el).forEach((c) => c.onchange = () => { c.checked ? picked.add(c.dataset.pick) : picked.delete(c.dataset.pick); draw(); });
     const discard = qs("[data-discard]", el);
     if (discard) discard.onclick = () => { suggestion = null; picked = new Set(); draw(); };
     const apply = qs("[data-apply]", el);
-    if (apply) apply.onclick = async () => {
-      apply.disabled = true;
+    if (apply) apply.onclick = () => busy(apply, async () => {
       const chosen = suggestion.changes.filter((c) => picked.has(c.key));
       const failed = [];
       for (const c of chosen) {
         try { await PUT("/api/zeitplan", { key: c.key, schedule: c.to }); }
-        catch (err) { failed.push(`${c.title}: ${err.message}`); }
+        catch (err) { if (!err.demo) failed.push(`${c.title}: ${err.message}`); }
       }
       if (failed.length) toast(failed.join(" · "), "error");
       else toast(chosen.length === 1 ? `${chosen[0].title} läuft jetzt ${chosen[0].to_text}.` : `${chosen.length} Zeiten geändert.`);
       suggestion = null; picked = new Set();
       await load();
       if (token === pageToken) draw();
-    };
+    });
     qsa("[data-open]", el).forEach((b) => b.onclick = () => timelineDialog(data.items.find((x) => x.key === b.dataset.open), async () => { await load(); if (token === pageToken) draw(); }));
   };
   const load = async () => { data = await GET("/api/zeitplan"); };
-  el.innerHTML = pageHead("Zeitplan") + `<div class="panel flex"><span class="spinner"></span> Lade …</div>`;
+  el.innerHTML = pageHead("Zeitplan") + loadingPanel();
   await loadConn();
-  try { await load(); } catch (e) { if (token === pageToken) el.innerHTML = pageHead("Zeitplan") + `<div class="panel"><div class="form-error">${esc(e.message)}</div></div>`; return; }
+  try { await load(); } catch (e) { if (token === pageToken) el.innerHTML = pageHead("Zeitplan") + callout("red", "Nicht geladen", esc(e.message)); return; }
   if (token === pageToken) draw();
+  // the bars and labels are placed for the width of the page
+  let wide = el.clientWidth;
+  const onResize = () => {
+    if (token !== pageToken) { removeEventListener("resize", onResize); return; }
+    if (Math.abs(el.clientWidth - wide) > 40 && !pageBusy()) { wide = el.clientWidth; draw(); }
+  };
+  addEventListener("resize", onResize);
 };
 
 // workHoursDialog sets the working hours the time plan keeps housekeeping out of.
-function workHoursDialog(work, saved) {
+function workHoursDialog(work, done) {
   const days = work.weekdays || [1, 2, 3, 4, 5];
-  const dlg = openDialog(`${dlgHead({ ic: "clock", title: "Arbeitszeit", text: "Wann bei euch gearbeitet wird. Der Zeitplan zeigt sie grau, und „Plan vorschlagen“ legt Aufräumen, Speicher freigeben und Prüfen außerhalb davon." })}
-    <form class="dlg-body" data-form novalidate>
-      <label class="check"><input type="checkbox" data-on ${work.enabled ? "checked" : ""}><span>Arbeitszeit bei der Planung berücksichtigen</span></label>
-      <div class="flex" style="gap:12px;flex-wrap:wrap;align-items:center"><span class="small">von</span><input type="time" data-from value="${esc(work.from || "07:00")}" style="width:130px" aria-label="Beginn">
-        <span class="small">bis</span><input type="time" data-to value="${esc(work.to || "18:00")}" style="width:130px" aria-label="Ende"></div>
-      <div class="tl-wd" role="group" aria-label="Arbeitstage">${DAY_SHORT.map((d, i) => `<label class="check"><input type="checkbox" data-wd="${i + 1}" ${days.includes(i + 1) ? "checked" : ""}><span>${d}</span></label>`).join("")}</div>
-      <div class="small muted" data-hint aria-live="polite"></div>
-      <div class="small" data-err aria-live="polite"></div>
-    </form>
-    <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Abbrechen</button><button class="btn" type="button" data-save>Speichern</button></div>`, "wide");
-  qs("[data-form]", dlg).addEventListener("submit", (e) => e.preventDefault());
-  // Over midnight is allowed (night shift), but easily the backup window entered by mistake:
-  // say what it means and offer the other way round.
-  const hint = () => {
-    const from = qs("[data-from]", dlg), to = qs("[data-to]", dlg), a = from.value, b = to.value;
-    const first = qsa("[data-wd]", dlg).findIndex((c) => c.checked);
-    qs("[data-err]", dlg).textContent = "";
-    qs("[data-hint]", dlg).innerHTML = !a || !b || b >= a ? "" : `Geht über Mitternacht${first < 0 ? "" : `, zum Beispiel ${DAY_SHORT[first]} ${esc(a)} bis ${DAY_SHORT[(first + 1) % 7]} ${esc(b)}`}. Aufräumen, Speicher freigeben und Prüfen kommen dann tagsüber dran, zwischen ${esc(b)} und ${esc(a)} Uhr. <button class="link-btn" type="button" data-swap>Andersherum gemeint? Zeiten tauschen</button>`;
-    const swap = qs("[data-swap]", dlg);
-    if (swap) swap.onclick = () => { from.value = b; to.value = a; hint(); from.focus(); };
-  };
-  qsa("input", dlg).forEach((i) => i.addEventListener("input", hint));
-  hint();
-  qs("[data-save]", dlg).onclick = async () => {
-    const btn = qs("[data-save]", dlg);
-    btn.disabled = true;
-    try {
-      await PUT("/api/zeitplan/arbeitszeit", { enabled: qs("[data-on]", dlg).checked, from: qs("[data-from]", dlg).value, to: qs("[data-to]", dlg).value,
-        weekdays: qsa("[data-wd]", dlg).filter((c) => c.checked).map((c) => +c.dataset.wd) });
+  formDialog({
+    title: "Arbeitszeit", cls: "",
+    text: "Wann bei euch gearbeitet wird. Der Zeitplan zeigt sie grau, und „Plan vorschlagen“ legt Aufräumen, Speicher freigeben und Prüfen außerhalb davon.",
+    fields: [
+      { name: "enabled", label: "Arbeitszeit bei der Planung berücksichtigen", type: "checkbox", value: !!work.enabled, wide: true },
+      { name: "from", label: "Von", type: "time", value: work.from || "07:00", required: true },
+      { name: "to", label: "Bis", type: "time", value: work.to || "18:00", required: true },
+      { type: "html", name: "weekdays", wide: true, html: `<span class="pk-label">Arbeitstage</span>${dayPick(days, 'aria-label="Arbeitstage"')}` },
+      { type: "html", name: "hint", wide: true, html: `<p class="pk-help" data-hint aria-live="polite"></p>` },
+    ],
+    onMount: (d) => {
+      const from = qs('[name="from"]', d), to = qs('[name="to"]', d);
+      // Over midnight is allowed (night shift), but easily the backup window entered by mistake:
+      // say what it means and offer the other way round.
+      const hint = () => {
+        const a = from.value, b = to.value;
+        const first = qsa(".pb-days input", d).findIndex((c) => c.checked);
+        qs("[data-hint]", d).innerHTML = !a || !b || b >= a ? "" : `Geht über Mitternacht${first < 0 ? "" : `, zum Beispiel ${DAY_SHORT[first]} ${esc(a)} bis ${DAY_SHORT[(first + 1) % 7]} ${esc(b)}`}. Aufräumen, Speicher freigeben und Prüfen kommen dann tagsüber dran, zwischen ${esc(b)} und ${esc(a)} Uhr. <button class="pk-link" type="button" data-swap>Andersherum gemeint? Zeiten tauschen</button>`;
+        const swap = qs("[data-swap]", d);
+        if (swap) swap.onclick = () => { from.value = b; to.value = a; d.dataset.dirty = "1"; hint(); from.focus(); };
+      };
+      qs("form", d).addEventListener("input", hint);
+      qs("form", d).addEventListener("change", hint);
+      hint();
+    },
+    submit: async (v, d) => {
+      await PUT("/api/zeitplan/arbeitszeit", { enabled: v.enabled, from: v.from, to: v.to, weekdays: pickedDays(d) });
       toast("Arbeitszeit gespeichert.");
-      dlg.close();
-      saved();
-    } catch (e) { btn.disabled = false; qs("[data-err]", dlg).innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
-  };
+      done();
+    },
+  });
 }
 
 // timelineDialog shows the last runs of a planned job; administrators change its time (weekdays
 // and time, or a Proxmox calendar event), with the next runs as a preview.
-function timelineDialog(it, saved) {
+function timelineDialog(it, done) {
   if (!it) return;
   const runs = (it.runs || []).slice().reverse();
   const edit = it.editable && can("admin");
   const simple = it.simple || null;
-  const dlg = openDialog(`${dlgHead({ ic: "clock", title: esc(it.title), text: `${esc(it.sub)} · ${esc(it.text || it.schedule)}` })}
-    <form class="dlg-body" data-form novalidate>
-      <div class="small">${it.estimated ? `Noch kein Lauf bekannt – im Plan mit geschätzten ${fmtSecs(it.duration)} eingezeichnet.`
-        : `Der letzte Lauf dauerte <b>${fmtSecs(it.duration)}</b>${it.typical && runs.length >= 3 ? `, üblich sind ${fmtSecs(it.typical)} (Mittel der letzten ${runs.length} Läufe)` : ""}.`}</div>
-      ${runs.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Start</th><th>Ende</th><th class="num">Dauer</th><th>Ergebnis</th></tr></thead><tbody>
-        ${runs.map((r) => `<tr><td data-l="Start">${fmtTime(r.start)}</td><td data-l="Ende">${fmtTime(r.end)}</td><td data-l="Dauer" class="num">${fmtDur(r.start, r.end)}</td>
-          <td data-l="Ergebnis">${pill(r.status === "ok" ? "OK" : r.status === "warning" ? "Hinweise" : "Fehler", r.status === "ok" ? "green" : r.status === "warning" ? "amber" : "rose")}</td></tr>`).join("")}</tbody></table></div>` : ""}
-      ${edit ? `<fieldset class="tl-edit"><legend>Uhrzeit ändern</legend>
-        <div data-simple ${simple ? "" : "hidden"}><div class="flex" style="gap:12px;flex-wrap:wrap;align-items:center">
-          <input type="time" data-time value="${esc(simple ? simple.time : "02:00")}" style="width:130px" aria-label="Uhrzeit">
-          <div class="tl-wd" role="group" aria-label="Wochentage">${DAY_SHORT.map((d, i) => `<label class="check"><input type="checkbox" data-wd="${i + 1}" ${!simple || simple.weekdays.includes(i + 1) ? "checked" : ""}><span>${d}</span></label>`).join("")}</div></div></div>
-        <div data-cal ${simple ? "hidden" : ""}><input type="text" class="mono" data-spec value="${esc(it.schedule)}" aria-label="Zeitplan im Proxmox-Format" spellcheck="false">
-          <div class="hint small muted" style="margin-top:6px">Proxmox-Format, z. B. <code>mon..fri 21:00</code>, <code>sat 04:00</code> oder <code>*-*-01 03:00</code>.</div></div>
-        <button class="link-btn small" type="button" data-mode>${simple ? "Eigener Zeitplan im Proxmox-Format" : "Einfach: Uhrzeit und Wochentage"}</button>
-        <div class="small" data-preview aria-live="polite"></div></fieldset>`
-      : it.editable ? "" : `<div class="small muted">Diese Zeit wird auf ihrer eigenen Seite eingestellt.</div>`}
-    </form>
-    <div class="dlg-foot"><a class="btn gray" href="${esc(it.link)}" data-go data-close>Zur Seite</a><span class="spacer"></span><button class="btn gray" type="button" data-close>Schließen</button>${edit ? `<button class="btn" type="button" data-save>Speichern</button>` : ""}</div>`, "wide");
-  if (!edit) return;
-  let mode = simple ? "simple" : "cal";
-  const body = () => mode === "simple"
-    ? { key: it.key, time: qs("[data-time]", dlg).value, weekdays: qsa("[data-wd]", dlg).filter((c) => c.checked).map((c) => +c.dataset.wd) }
-    : { key: it.key, schedule: qs("[data-spec]", dlg).value };
-  let seq = 0;
-  const preview = async () => {
-    const b = body(), my = ++seq, box = qs("[data-preview]", dlg);
-    const q = b.schedule !== undefined ? `schedule=${enc(b.schedule)}` : `time=${enc(b.time)}&weekdays=${b.weekdays.join(",")}`;
-    try {
-      const r = await GET(`/api/zeitplan/preview?${q}`);
-      if (my === seq) box.innerHTML = `<b>${esc(r.text)}</b> – nächste Läufe: ${r.next.map((t) => { const d = new Date(t * 1000); return `${DAY_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}.${d.getMonth() + 1}. ${hmOf(t)}`; }).join(", ") || "keine"}`;
-    } catch (e) { if (my === seq) box.innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
-  };
-  qs("[data-mode]", dlg).onclick = () => {
-    mode = mode === "simple" ? "cal" : "simple";
-    qs("[data-simple]", dlg).hidden = mode !== "simple";
-    qs("[data-cal]", dlg).hidden = mode !== "cal";
-    qs("[data-mode]", dlg).textContent = mode === "simple" ? "Eigener Zeitplan im Proxmox-Format" : "Einfach: Uhrzeit und Wochentage";
-    preview();
-  };
-  qs("[data-form]", dlg).addEventListener("input", preview);
-  qs("[data-form]", dlg).addEventListener("submit", (e) => e.preventDefault());
-  preview();
-  qs("[data-save]", dlg).onclick = async () => {
-    const btn = qs("[data-save]", dlg);
-    btn.disabled = true;
-    try {
-      const r = await PUT("/api/zeitplan", body());
-      toast(`${it.title} läuft jetzt ${r.text}.`);
-      dlg.close();
-      saved();
-    } catch (e) { btn.disabled = false; qs("[data-preview]", dlg).innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
-  };
-}
-
-PAGES["/jobs"] = async (el, token) => {
-  await loadConn();
-  if (!state.clusters.length) {
-    el.innerHTML = pageHead("Sicherungsjobs") + empty("Kein Proxmox VE verbunden", "Sicherungsjobs laufen in Proxmox VE. Zuerst eine Verbindung eintragen.", `<a class="btn" href="/proxmox-ve" data-go>Proxmox VE</a>`, "calendar");
+  const RESULT = { ok: ["Erfolgreich", "green"], warning: ["Warnung", "yellow"] };
+  const info = `<p>${it.estimated ? `Noch kein Lauf bekannt – im Plan mit geschätzten ${fmtSecs(it.duration)} eingezeichnet.`
+    : `Der letzte Lauf dauerte <b class="pb-inline">${fmtSecs(it.duration)}</b>${it.typical && runs.length >= 3 ? `, üblich sind ${fmtSecs(it.typical)} (Mittel der letzten ${runs.length} Läufe)` : ""}.`}</p>
+    ${runs.length ? tableWrap(th("Start") + th("Ende") + th("Dauer", "pk-table__num") + th("Ergebnis"), runs.map((r) => `<tr><td class="pk-nowrap">${fmtTime(r.start)}</td><td data-label="Ende" class="pk-nowrap">${fmtTime(r.end)}</td>
+      <td data-label="Dauer" class="pk-table__num">${fmtDur(r.start, r.end)}</td><td data-label="Ergebnis">${pill(...(RESULT[r.status] || ["Fehlgeschlagen", "red"]))}</td></tr>`).join("")) : ""}`;
+  const toPage = `<a class="pk-btn pk-btn--plain" href="${esc(it.link)}" data-go>${icon("arrow-right")} Zur Seite</a>`;
+  const sub = `${esc(it.sub)} · ${esc(it.text || it.schedule)}`;
+  if (!edit) {
+    openDialog(dialogHTML({
+      title: it.title,
+      body: `<p class="pk-muted">${sub}</p>${info}${it.editable ? "" : `<p class="pk-muted">Diese Zeit wird auf ihrer eigenen Seite eingestellt.</p>`}`,
+      foot: `<div class="pk-actions pb-foot-left">${toPage}</div><button class="pk-btn pk-btn--plain" type="button" data-pk-close>Schließen</button>`,
+    }), "pk-dialog--wide");
     return;
   }
+  let mode = simple ? "simple" : "cal";
+  formDialog({
+    title: it.title, text: sub, extraButtons: toPage,
+    fields: [
+      { type: "html", name: "runs", wide: true, html: info },
+      { type: "html", name: "sep", wide: true, html: `<b>Uhrzeit ändern</b>` },
+      { name: "time", label: "Uhrzeit", type: "time", value: simple ? simple.time : "02:00" },
+      { type: "html", name: "weekdays", wide: true, html: `<span class="pk-label">Wochentage</span>${dayPick(simple ? simple.weekdays : [1, 2, 3, 4, 5, 6, 7])}` },
+      { name: "schedule", label: "Zeitplan im Proxmox-Format", value: it.schedule, mono: true, wide: true, hintHTML: true,
+        hint: "Zum Beispiel <code>mon..fri 21:00</code>, <code>sat 04:00</code> oder <code>*-*-01 03:00</code>." },
+      { type: "html", name: "mode", wide: true, html: `<button class="pk-link" type="button" data-mode></button><p class="pk-help" data-preview aria-live="polite"></p>` },
+    ],
+    onMount: (d) => {
+      const v = () => formValues(qs("form", d));
+      const body = () => mode === "simple" ? { key: it.key, time: v().time, weekdays: pickedDays(d) } : { key: it.key, schedule: v().schedule };
+      let seq = 0;
+      const preview = async () => {
+        const b = body(), my = ++seq, box = qs("[data-preview]", d);
+        const q = b.schedule !== undefined ? `schedule=${enc(b.schedule)}` : `time=${enc(b.time)}&weekdays=${b.weekdays.join(",")}`;
+        try {
+          const r = await GET(`/api/zeitplan/preview?${q}`);
+          if (my === seq) box.innerHTML = `<b class="pb-inline">${esc(r.text)}</b> – nächste Läufe: ${r.next.map((t) => `${tlDay(t)} ${hmOf(t)}`).join(", ") || "keine"}`;
+        } catch (e) { if (my === seq) box.innerHTML = `<span class="pb-bad">${esc(e.message)}</span>`; }
+      };
+      const show = () => {
+        qs('[data-field="time"]', d).hidden = qs('[data-field="weekdays"]', d).hidden = mode !== "simple";
+        qs('[data-field="schedule"]', d).hidden = mode !== "cal";
+        qs("[data-mode]", d).textContent = mode === "simple" ? "Eigener Zeitplan im Proxmox-Format" : "Einfach: Uhrzeit und Wochentage";
+      };
+      qs("[data-mode]", d).onclick = () => { mode = mode === "simple" ? "cal" : "simple"; show(); preview(); };
+      qs("form", d).addEventListener("input", preview);
+      qs("form", d).addEventListener("change", preview);
+      d._body = body;
+      show();
+      preview();
+    },
+    submit: async (_v, d) => {
+      const r = await PUT("/api/zeitplan", d._body());
+      toast(`${it.title} läuft jetzt ${r.text}.`);
+      done();
+    },
+  });
+}
+
+// ---------- Sicherungsjobs ----------
+PAGES["/jobs"] = async (el, token) => {
+  el.innerHTML = pageHead("Sicherungsjobs") + loadingPanel();
+  await loadConn();
+  if (token !== pageToken) return;
+  if (!state.clusters.length) {
+    el.innerHTML = pageHead("Sicherungsjobs") + empty("Kein Proxmox VE verbunden", "Sicherungsjobs laufen in Proxmox VE. Zuerst eine Verbindung eintragen.", `<a class="pk-btn" href="/proxmox-ve" data-go>${icon("plus")} Proxmox VE verbinden</a>`, "calendar");
+    return;
+  }
+  const MODES = { snapshot: "Snapshot", suspend: "Anhalten", stop: "Stopp" };
+  const jobTable = (c, r, i) => {
+    const names = Object.fromEntries(r.guests.map((g) => [String(g.vmid), g.name]));
+    const rows = r.jobs.map((j) => {
+      const name = j.comment || j.id, ids = (j.vmid || j.exclude || "").split(",").filter(Boolean);
+      const list = ids.map((x) => `${esc(x)} ${esc(names[x] || "")}`).join(", ");
+      const keep = esc((j["prune-backups"] || "").replace(/keep-/g, "").replace(/,/g, ", ")) || '<span class="pk-muted">vom Speicher</span>';
+      const key = `${esc(c.id)}|${esc(j.id)}`;
+      return `<tr${j.enabled === 0 ? ' class="pk-table__off"' : ""}><td class="pk-break--any">${esc(name)}${j.enabled === 0 ? ` ${pill("Deaktiviert")}` : ""}<small class="pk-mono">${esc(j.id)}</small></td>
+        <td data-label="Zeitplan" class="pk-break--any" data-value="${int(j["next-run"])}"><span class="pk-mono">${esc(j.schedule)}</span>${j["next-run"] ? `<small class="pk-nowrap">nächster: ${fmtTime(j["next-run"])}</small>` : ""}</td>
+        <td data-label="Was" class="pk-break--any">${j.all ? (j.exclude ? "alle außer " + list : "alle VMs & Container") : list}${j.node ? `<small>nur Knoten ${esc(j.node)}</small>` : ""}${(j.test_guests || []).length ? `<small data-pk-tip="Stehen gelassene Kopien aus Restore-Tests – die Appliance nimmt sie aus und trägt sie wieder aus, wenn sie gelöscht werden.">ohne Test-Gäste ${j.test_guests.map(esc).join(", ")}</small>` : ""}</td>
+        <td data-label="Ziel" class="pk-break--any">${esc(j.storage)}<small>${esc(MODES[j.mode] || j.mode || "Snapshot")}</small><small class="pk-alt-1280">Aufbewahrung: ${keep}</small></td>
+        <td data-label="Aufbewahrung" class="pk-col-1280 pk-break--any">${keep}</td>
+        <td class="pk-table__act"><button class="pk-iconbtn" type="button" data-run="${key}" ${tip(`„${name}“ jetzt sichern`)}>${icon("play")}</button><button class="pk-iconbtn" type="button" data-edit="${key}" ${tip(`„${name}“ bearbeiten`)}>${icon("pencil")}</button><button class="pk-iconbtn pk-iconbtn--red" type="button" data-del="${key}" ${tip(`„${name}“ löschen`)}>${icon("trash")}</button></td></tr>`;
+    }).join("");
+    return tableWrap(sortTh("Job") + sortTh("Zeitplan") + sortTh("Was") + sortTh("Ziel") + sortTh("Aufbewahrung", "pk-col-1280") + th('<span class="pk-sr">Aktionen</span>'), rows, "", `id="jb-jobs-${i}" data-table="jobs-${esc(c.id)}"`) + jbNone("Sicherungsjob");
+  };
   const draw = async () => {
     const all = await Promise.all(state.clusters.map(async (c) => {
       try {
@@ -345,22 +450,14 @@ PAGES["/jobs"] = async (el, token) => {
       } catch (e) { return { c, err: e.message }; }
     }));
     if (token !== pageToken) return;
-    el.innerHTML = pageHead("Sicherungsjobs", "Zeitgesteuerte Sicherungen in Proxmox VE (Rechenzentrum → Backup). Ziel ist ein Backup-Speicher, z. B. ein Datastore dieser Appliance.") +
-      all.map(({ c, r, err, mail }) => `<div class="panel flush"><div class="panel-head"><div class="panel-title">${esc(c.name)}</div><div class="actions"><button class="btn" type="button" data-add="${c.id}">${icon("plus")} Job anlegen</button></div></div>
-        ${mail && r && r.jobs.length ? mailStrip(c, mail) : ""}
-        ${err ? `<div class="flush-pad">${err.includes("fehlen Rechte") ? permCallout(c, (err.match(/\(([^)]*)\)/) || ["", ""])[1].split(", ").filter(Boolean)) : callout("red", "Nicht erreichbar", esc(err))}</div>` : r.jobs.length ? `<div class="table-wrap"><table class="resp"><thead><tr><th>Job</th><th>Zeitplan</th><th>Was</th><th>Ziel</th><th>Aufbewahrung</th><th></th></tr></thead><tbody>
-        ${r.jobs.map((j) => { const names = Object.fromEntries(r.guests.map((g) => [String(g.vmid), g.name])); const ids = (j.vmid || j.exclude || "").split(",").filter(Boolean);
-          return `<tr class="${j.enabled === 0 ? "off" : ""}"><td data-l="Job"><div class="t-main">${esc(j.comment || j.id)} ${j.enabled === 0 ? pill("aus") : ""}</div><div class="t-sub mono">${esc(j.id)}</div></td>
-          <td data-l="Zeitplan"><span class="mono">${esc(j.schedule)}</span>${j["next-run"] ? `<div class="t-sub">nächster: ${fmtTime(j["next-run"])}</div>` : ""}</td>
-          <td data-l="Was" class="small">${j.all ? (j.exclude ? "alle außer " + ids.map((i) => `${i} ${esc(names[i] || "")}`).join(", ") : "alle VMs & Container") : ids.map((i) => `${i} ${esc(names[i] || "")}`).join(", ")}${j.node ? `<div class="t-sub">nur Knoten ${esc(j.node)}</div>` : ""}${(j.test_guests || []).length ? `<div class="t-sub" title="Stehen gelassene Kopien aus Restore-Tests – die Appliance nimmt sie aus und trägt sie wieder aus, wenn sie gelöscht werden.">ohne Test-Gäste ${j.test_guests.map(esc).join(", ")}</div>` : ""}</td>
-          <td data-l="Ziel"><b>${esc(j.storage)}</b><div class="t-sub">${esc({ snapshot: "Snapshot", suspend: "Anhalten", stop: "Stopp" }[j.mode] || j.mode || "Snapshot")}</div></td>
-          <td data-l="Aufbewahrung" class="small">${esc((j["prune-backups"] || "").replace(/keep-/g, "").replace(/,/g, ", ")) || '<span class="muted">vom Speicher</span>'}</td>
-          <td class="act"><div class="row-actions"><button class="btn gray sm" type="button" data-run="${c.id}|${esc(j.id)}">${icon("play")} Jetzt</button>
-            <button class="ib" type="button" title="Bearbeiten" aria-label="Bearbeiten" data-edit="${c.id}|${esc(j.id)}">${icon("pencil")}</button>
-            <button class="ib red" type="button" title="Löschen" aria-label="Löschen" data-del="${c.id}|${esc(j.id)}">${icon("trash")}</button></div></td></tr>`; }).join("")}</tbody></table></div>` :
-          `<div class="flush-pad">${empty("Noch kein Sicherungsjob", "Zum Beispiel jede Nacht um 21:00 alle VMs auf den Backup-Server.", "", "calendar")}</div>`}</div>`).join("");
+    jbRedraw(el, pageHead("Sicherungsjobs", "Zeitgesteuerte Sicherungen in Proxmox VE (Rechenzentrum → Backup). Ziel ist ein Backup-Speicher, z. B. ein Datastore dieser Appliance.") +
+      all.map(({ c, r, err, mail }, i) => `<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><h2 class="pk-panel__title pk-break--any">${esc(c.name)}</h2>
+          <div class="pk-filters">${r && r.jobs.length > 1 ? jbSearch(`#jb-jobs-${i}`, "Job, Gast oder Ziel suchen") : ""}<button class="pk-btn" type="button" data-add="${esc(c.id)}">${icon("plus")} Job anlegen</button></div></div>
+        ${mail && r && r.jobs.length ? jbPad(mailStrip(c, mail)) : ""}
+        ${err ? jbPad(err.includes("fehlen Rechte") ? permCallout(c, (err.match(/\(([^)]*)\)/) || ["", ""])[1].split(", ").filter(Boolean)) : callout("red", "Nicht erreichbar", esc(err)))
+          : r.jobs.length ? jobTable(c, r, i)
+          : jbPad(empty("Noch kein Sicherungsjob", "Zum Beispiel jede Nacht um 21:00 alle VMs auf den Backup-Server.", `<button class="pk-btn" type="button" data-add="${esc(c.id)}">${icon("plus")} Job anlegen</button>`, "calendar"))}</section>`).join(""));
     bindPveMail(el, draw);
-    bindCopy(el);
     const find = (v) => { const [cid, jid] = v.split("|"); const x = all.find((a) => a.c.id === cid); return { x, job: x.r?.jobs.find((j) => j.id === jid), jid }; };
     qsa("[data-add]", el).forEach((b) => b.onclick = () => jobForm(all.find((a) => a.c.id === b.dataset.add), null, draw));
     qsa("[data-edit]", el).forEach((b) => b.onclick = () => { const f = find(b.dataset.edit); jobForm(f.x, f.job, draw); });
@@ -372,11 +469,10 @@ PAGES["/jobs"] = async (el, token) => {
     }));
     qsa("[data-del]", el).forEach((b) => b.onclick = async () => {
       const f = find(b.dataset.del);
-      if (await confirmDialog({ title: `Sicherungsjob ${f.job.comment || f.jid} löschen?`, text: "Vorhandene Sicherungen bleiben erhalten.", button: "Löschen" }))
+      if (await confirmDialog({ title: `Sicherungsjob „${f.job.comment || f.jid}“ löschen?`, text: "Vorhandene Sicherungen bleiben erhalten.", button: "Löschen" }))
         run(b, async () => { await DEL(`/api/pve/${f.x.c.id}/jobs/${enc(f.jid)}`); await draw(); }, "Gelöscht.");
     });
   };
-  el.innerHTML = pageHead("Sicherungsjobs", "Lade …");
   await draw();
 };
 
@@ -384,12 +480,13 @@ PAGES["/jobs"] = async (el, token) => {
 // dialog as the html field "vmids"; guestPick() runs it: set(rows, missing) shows { vmid, name, type, sub },
 // note(text) shows a text instead, value() is "100,101". Chosen guests the rows do not contain stay
 // chosen and are listed at the end with the text missing. onPick runs after each change by hand.
-const guestPickHTML = (search = "Name, ID oder Knoten") => `<span class="fl">VMs & Container <span class="muted small" data-gcount></span></span>
-    <div class="guest-tools"><input type="search" data-gsearch placeholder="Suchen: ${search}" aria-label="VMs und Container suchen" autocomplete="off">
-      <div class="seg" role="group" aria-label="Art">${[["", "Alle"], ["qemu", "VMs"], ["lxc", "Container"], ["sel", "Ausgewählt"]].map(([k, l]) => `<button type="button" data-gtype="${k}" aria-pressed="${k === ""}">${l}</button>`).join("")}</div>
-      <button class="btn gray sm" type="button" data-gall title="Alle angezeigten auswählen">Alle an</button><button class="btn gray sm" type="button" data-gnone title="Alle angezeigten abwählen">Alle aus</button></div>
-    <div class="hint" data-ghint hidden></div>
-    <div class="section guest-list" style="max-height:240px;overflow:auto;gap:6px" data-glist></div><span class="err" hidden></span>`;
+// MISSING BLOCK (list of checkboxes with search): .pb-guests in proxbackup.css.
+const guestPickHTML = (search = "Name, ID oder Knoten") => `<span class="pk-label">VMs & Container <span class="pk-muted" data-gcount></span></span>
+    <div class="pb-guests__tools"><label class="pk-search">${icon("search")}<input class="pk-input" type="search" data-gsearch placeholder="Suchen: ${esc(search)}" aria-label="VMs und Container suchen" autocomplete="off"></label>
+      ${jbSegs("Art", [["", "Alle"], ["qemu", "VMs"], ["lxc", "Container"], ["sel", "Ausgewählt"]], "", "gtype")}
+      <div class="pk-actions"><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-gall ${tip("Alle angezeigten auswählen")}>Alle an</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-gnone ${tip("Alle angezeigten abwählen")}>Alle aus</button></div></div>
+    <p class="pk-help" data-ghint hidden></p>
+    <div class="pb-guests" data-glist></div>`;
 
 function guestPick(d, ids, onPick = () => {}) {
   const chosen = new Set((ids || "").split(",").map((x) => x.trim()).filter(Boolean));
@@ -404,25 +501,26 @@ function guestPick(d, ids, onPick = () => {}) {
       row.hidden = !ok;
       if (ok) shown++;
     });
-    const empty = qs("[data-gempty]", list);
-    if (empty) empty.hidden = shown > 0;
+    const none = qs("[data-gempty]", list);
+    if (none) none.hidden = shown > 0;
     qs("[data-gcount]", d).textContent = rows.length ? `· ${chosen.size} von ${rows.length} gewählt` : chosen.size ? `· ${chosen.size} gewählt` : "";
   };
   const mark = (row, on) => { qs("input", row).checked = on; on ? chosen.add(row.dataset.vm) : chosen.delete(row.dataset.vm); };
-  search.addEventListener("input", filter);
+  // searching changes nothing that would have to be saved: the dialog does not count it as input
+  search.addEventListener("input", (e) => { e.stopPropagation(); filter(); });
   search.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
   qsa("[data-gtype]", d).forEach((b) => b.onclick = () => { gtype = b.dataset.gtype; qsa("[data-gtype]", d).forEach((x) => x.setAttribute("aria-pressed", x === b)); filter(); });
-  const setShown = (on) => { rows.filter((row) => !row.hidden).forEach((row) => mark(row, on)); filter(); onPick(); };
+  const setShown = (on) => { rows.filter((row) => !row.hidden).forEach((row) => mark(row, on)); d.dataset.dirty = "1"; filter(); onPick(); };
   qs("[data-gall]", d).onclick = () => setShown(true);
   qs("[data-gnone]", d).onclick = () => setShown(false);
   return {
     value: () => [...chosen].sort((a, b) => a - b).join(","),
     has: (id) => chosen.has(String(id)),
-    note: (text) => { rows = []; list.innerHTML = `<div class="muted small">${esc(text)}</div>`; hint.hidden = true; filter(); },
+    note: (text) => { rows = []; list.innerHTML = `<p class="pk-muted">${esc(text)}</p>`; hint.hidden = true; filter(); },
     set: (guests, missing, hintText = "") => {
       const seen = new Set(guests.map((g) => String(g.vmid)));
       const all = guests.concat([...chosen].filter((id) => !seen.has(id)).map((id) => ({ vmid: id, name: "", sub: missing })));
-      list.innerHTML = all.map((g) => `<label class="check" data-vm="${esc(g.vmid)}" data-g="${esc((g.vmid + " " + g.name + " " + g.sub + " " + (g.type === "lxc" ? "ct container" : g.type ? "vm" : "")).toLowerCase())}" data-gt="${g.type === "lxc" ? "lxc" : g.type ? "qemu" : ""}"><input type="checkbox" class="plain" ${chosen.has(String(g.vmid)) ? "checked" : ""}><span>${esc(g.vmid)} ${esc(g.name)} <span class="muted small">${[g.type ? guestKind(g.type) : "", g.sub].filter(Boolean).map(esc).join(" · ")}</span></span></label>`).join("") + `<div class="muted small" data-gempty hidden>Nichts gefunden.</div>`;
+      list.innerHTML = all.map((g) => `<label class="pk-check" data-vm="${esc(g.vmid)}" data-g="${esc((g.vmid + " " + g.name + " " + g.sub + " " + (g.type === "lxc" ? "ct container" : g.type ? "vm" : "")).toLowerCase())}" data-gt="${g.type === "lxc" ? "lxc" : g.type ? "qemu" : ""}"><input type="checkbox" ${chosen.has(String(g.vmid)) ? "checked" : ""}><span class="pk-break--any">${esc(g.vmid)} ${esc(g.name)} ${g.type ? `<span class="pk-tag">${guestKind(g.type)}</span>` : ""}${g.sub ? ` <span class="pk-muted pk-small">${esc(g.sub)}</span>` : ""}</span></label>`).join("") + `<p class="pk-muted" data-gempty hidden>Nichts gefunden.</p>`;
       rows = qsa("[data-vm]", list);
       rows.forEach((row) => qs("input", row).addEventListener("change", (e) => { mark(row, e.target.checked); filter(); onPick(); }));
       hint.textContent = hintText; hint.hidden = !hintText;
@@ -439,11 +537,11 @@ function jobForm(x, j, done) {
   const guests = r.guests.filter((g) => !g.template).sort((a, b) => a.vmid - b.vmid);
   let pick;
   formDialog({
-    title: edit ? "Sicherungsjob bearbeiten" : `Sicherungsjob in ${c.name}`, ic: "calendar",
+    title: edit ? "Sicherungsjob bearbeiten" : `Sicherungsjob in ${c.name}`,
     fields: [
       { name: "comment", label: "Beschreibung", value: j?.comment || "", wide: true, placeholder: "Jede Nacht alles" },
       { name: "schedule", label: "Zeitplan", value: j?.schedule || "21:00", required: true, mono: true, hint: "z. B. 21:00 · mon..fri 22:30 · sat 02:00 · */4:00" },
-      { name: "storage", label: "Ziel", type: "select", value: j?.storage, options: targets.map((s) => [s.storage, `${s.storage} (${s.type === "pbs" ? "Backup-Server" : s.type})`]) },
+      { name: "storage", label: "Ziel", type: "select", value: j?.storage, required: true, options: targets.map((s) => [s.storage, `${s.storage} (${s.type === "pbs" ? "Backup-Server" : s.type})`]) },
       { name: "mode", label: "Modus", type: "select", value: j?.mode || "snapshot", options: [["snapshot", "Snapshot (läuft weiter)"], ["suspend", "Anhalten"], ["stop", "Herunterfahren"]] },
       { name: "node", label: "Nur auf Knoten", type: "select", value: j?.node || "", options: [["", "alle Knoten"], ...(r.nodes || []).map((n) => [n.node, n.node])] },
       { name: "selection", type: "radio", label: "Was sichern?", value: sel, options: [["all", "Alles", "Auch künftige VMs"], ["exclude", "Alles außer …", "Auswahl ausnehmen"], ["include", "Nur …", "Nur die Auswahl"]] },
@@ -455,12 +553,12 @@ function jobForm(x, j, done) {
     onMount: (d) => {
       const form = qs("form", d);
       const show = () => { qs('[data-field="vmids"]', d).hidden = formValues(form).selection === "all"; };
-      qsa('[name="selection"]', d).forEach((x2) => x2.onchange = show);
+      qsa('[name="selection"]', d).forEach((x2) => x2.addEventListener("change", show));
       show();
       pick = guestPick(d, j?.vmid || j?.exclude);
       pick.set(guests.map((g) => ({ vmid: g.vmid, name: g.name, type: g.type, sub: g.node })), "gibt es nicht mehr");
     },
-    submit: async (v, d) => {
+    submit: async (v) => {
       v.vmids = pick.value();
       if (edit) await PUT(`/api/pve/${c.id}/jobs/${enc(j.id)}`, v); else await POST(`/api/pve/${c.id}/jobs`, v);
       toast("Gespeichert."); done();
@@ -468,36 +566,48 @@ function jobForm(x, j, done) {
   });
 }
 
+// ---------- shared by hosts and Linux servers ----------
+// jbSnaps: the backups of one host to choose from (the newest is chosen).
+const jbSnaps = (snaps, emptyText) => snaps.length ? `<ul class="pk-list pb-snaps">${snaps.map((s, i) => `<li><label class="pk-check"><input type="radio" name="snap" value="${int(s.time)}" ${i === 0 ? "checked" : ""}>
+    <span><b class="pk-nowrap pb-inline">${fmtTime(s.time, true)}</b> ${i === 0 ? '<span class="pk-tag">neueste</span>' : ""}${s.protected ? ' <span class="pk-tag">geschützt</span>' : ""}${s.encrypted ? ` <span class="pk-tag">${icon("lock")}verschlüsselt</span>` : ""}
+      <small>${esc(fmtAgo(s.time))} · ${fmtBytes(s.size)}</small></span></label></li>`).join("")}</ul>` : jbPad(empty("Noch keine Sicherung", emptyText, "", "archive"));
+// jbLast: when a host was last backed up, with its error.
+const jbLast = (st, extra = "") => `${st.last_ok ? `${esc(fmtAgo(st.last_ok))}<small class="pk-nowrap">${fmtTime(st.last_ok, true)}${st.duration ? " · " + int(st.duration) + " s" : ""}</small>` : NONE}${st.last_error ? jbBad(st.last_error) : ""}${extra}`;
+const jbCount = (snaps, enc) => snaps.length ? `${snaps.length} ${snaps.length === 1 ? "Stand" : "Stände"}<small>neuester ${fmtBytes(snaps[0].size)}${enc && snaps[0].encrypted ? " · verschlüsselt" : ""}</small>` : '<span class="pk-muted">keine</span>';
+// A backup counts as stale after two days.
+const jbStale = (st) => Date.now() / 1000 - st.last_ok > 2 * 86400;
+
 // ---------- Proxmox-VE-Hosts ----------
 // Proxmox VE does not back up its own nodes: the appliance logs in over SSH and runs
 // proxmox-backup-client there with the login of the PVE storage (see core/hostbackup.go).
 const sshAddCmd = (key) => `mkdir -p /root/.ssh && grep -qxF '${key}' /root/.ssh/authorized_keys 2>/dev/null || echo '${key}' >> /root/.ssh/authorized_keys`;
-const hostTarget = (t) => t ? `${esc(t.storage)} <span class="muted">→ ${t.server_name ? esc(t.server_name) : esc(t.server)} / ${esc(t.datastore)}${t.ns ? " / " + esc(t.ns) : ""}</span>` : '<span class="muted">kein Ziel</span>';
+const hostTarget = (t) => t ? `${esc(t.storage)} <span class="pk-muted">→ ${t.server_name ? esc(t.server_name) : esc(t.server)} / ${esc(t.datastore)}${t.ns ? " / " + esc(t.ns) : ""}</span>` : '<span class="pk-muted">kein Ziel</span>';
 
 function hostState(n, enabled) {
-  if (n.running) return pill("läuft …", "blue", true, true);
-  if (!n.online) return pill("offline");
-  if (n.state.last_error) return pill("Fehler", "rose", true);
-  if (!n.state.last_ok) return enabled ? pill("noch nie", "amber") : pill("aus");
-  if (Date.now() / 1000 - n.state.last_ok > 2 * 86400 && enabled) return pill("veraltet", "amber", true);
-  return pill("OK", "green", true);
+  if (n.running) return pill("Wird ausgeführt", "blue", false, true);
+  if (!n.online) return pill("Offline", "red");
+  if (n.state.last_error) return pill("Fehlgeschlagen", "red");
+  if (!n.state.last_ok) return enabled ? pill("Noch nie", "yellow") : pill("Deaktiviert");
+  if (jbStale(n.state) && enabled) return pill("Veraltet", "yellow");
+  return pill("Aktuell", "green");
 }
 
 PAGES["/hosts"] = async (el, token) => {
+  el.innerHTML = pageHead("Proxmox-VE-Hosts") + loadingPanel();
   await loadConn();
+  if (token !== pageToken) return;
   const p = new URLSearchParams(location.search);
   if (p.get("node")) return hostDetail(el, token, p.get("cluster"), p.get("node"));
   const head = pageHead("Proxmox-VE-Hosts", "Proxmox VE sichert seine Knoten nicht selbst. Die Appliance sichert jede Nacht /etc samt /etc/pve, /root und alles für den Neuaufbau (Netzwerk, Platten, Pools, Pakete) auf den Backup-Server – von dort wandert es mit auf die Wechselplatten.");
-  if (!state.clusters.length) { el.innerHTML = head + empty("Kein Proxmox VE verbunden", "Zuerst eine Verbindung eintragen.", `<a class="btn" href="/proxmox-ve" data-go>Proxmox VE</a>`, "server"); return; }
-  el.innerHTML = head + `<div class="panel"><div class="row flex"><span class="spinner"></span> Lade …</div></div>`;
+  if (!state.clusters.length) { el.innerHTML = head + empty("Kein Proxmox VE verbunden", "Zuerst eine Verbindung eintragen.", `<a class="pk-btn" href="/proxmox-ve" data-go>${icon("plus")} Proxmox VE verbinden</a>`, "server"); return; }
+  el.innerHTML = head + loadingPanel();
   let data = null;
   const checked = new Map(); // "cluster|node" → result of the SSH check on this page
   const draw = async () => {
     const r = await GET("/api/hostbackup");
     if (token !== pageToken) return;
     data = r;
-    el.innerHTML = head + r.clusters.map((v) => hostPanel(v, r.ssh_key, checked)).join("");
-    bindCopy(el);
+    jbRedraw(el, head + r.clusters.map((v, i) => hostPanel(v, r.ssh_key, checked, i)).join(""));
     const cl = (id) => data.clusters.find((v) => v.cluster === id);
     qsa("[data-hsetup]", el).forEach((b) => b.onclick = () => hostForm(cl(b.dataset.hsetup), data.ssh_key, draw));
     qsa("[data-hssh]", el).forEach((b) => b.onclick = () => hostSSHForm(cl(b.dataset.hssh), data.ssh_key, checked, draw));
@@ -513,10 +623,6 @@ PAGES["/hosts"] = async (el, token) => {
       toast(`${node}: ${r2.text}`, r2.ok ? undefined : "error");
       await draw();
     }));
-    qsa("[data-hopen]", el).forEach((row) => row.onclick = (e) => {
-      if (e.target.closest("button, a")) return;
-      go(`/hosts?cluster=${enc(row.dataset.hc)}&node=${enc(row.dataset.hopen)}`);
-    });
   };
   try { await draw(); } catch (e) { if (token === pageToken) el.innerHTML = head + callout("red", "Nicht geladen", esc(e.message)); return; }
   if (token !== pageToken) return;
@@ -541,32 +647,34 @@ async function hostSSHCheck(cluster, node, checked) {
   return res;
 }
 
+const hostHref = (v, n) => `/hosts?cluster=${enc(v.cluster)}&node=${enc(n.node)}`;
+
 // hostSSHPanel: only the SSH access is set up, no host backup.
 function hostSSHPanel(v, checked) {
   const admin = can("admin");
-  return `<div class="panel flush"><div class="panel-head"><div><div class="panel-title">${esc(v.cluster_name)}</div><div class="muted small">Nur SSH-Zugang, für die Dienstprüfung in Containern bei Restore-Tests · keine Host-Sicherung</div></div>
-      ${admin ? `<div class="actions"><button class="btn gray" type="button" data-hsetup="${esc(v.cluster)}">${icon("plus")} Host-Sicherung einrichten</button><button class="btn gray" type="button" data-hssh="${esc(v.cluster)}">${icon("cog")} SSH-Zugang</button></div>` : ""}</div>
-    <div class="table-wrap"><table class="resp"><thead><tr><th>Knoten</th><th>SSH-Adresse</th><th>SSH-Zugang</th><th></th></tr></thead><tbody>
-    ${v.nodes.map((n) => { const s = checked.get(v.cluster + "|" + n.node); return `<tr><td data-l="Knoten"><div class="t-main">${icon("server", "sm")} ${esc(n.node)}</div></td>
-      <td data-l="SSH-Adresse" class="mono small">${esc(n.addr || "keine Adresse")}</td>
-      <td data-l="SSH-Zugang">${!n.online ? pill("Knoten aus", "amber") : s ? `${pill(s.ok ? "Funktioniert" : "Fehler", s.ok ? "green" : "rose")}${s.ok ? "" : `<div class="t-sub bad">${esc(s.text)}</div>`}` : '<span class="muted small">noch nicht geprüft</span>'}</td>
-      <td class="act">${admin ? `<button class="btn gray sm" type="button" data-hcheck="${esc(v.cluster)}|${esc(n.node)}">${icon("terminal")} SSH prüfen</button>` : ""}</td></tr>`; }).join("")}
-    </tbody></table></div></div>`;
+  const rows = v.nodes.map((n) => {
+    const s = checked.get(v.cluster + "|" + n.node);
+    return `<tr><td class="pk-break--any">${esc(n.node)}</td>
+      <td data-label="SSH-Adresse" class="pk-mono pk-break--any">${esc(n.addr || "keine Adresse")}</td>
+      <td data-label="SSH-Zugang">${!n.online ? pill("Offline", "red") : s ? `${pill(s.ok ? "Funktioniert" : "Fehler", s.ok ? "green" : "red")}${s.ok ? "" : jbBad(s.text)}` : '<span class="pk-muted">noch nicht geprüft</span>'}</td>
+      <td class="pk-table__act">${admin ? `<button class="pk-iconbtn" type="button" data-hcheck="${esc(v.cluster)}|${esc(n.node)}" ${tip(`SSH zu ${n.node} prüfen`)}>${icon("terminal")}</button>` : ""}</td></tr>`;
+  }).join("");
+  return jbSection(v.cluster_name, tableWrap(sortTh("Knoten") + sortTh("SSH-Adresse") + sortTh("SSH-Zugang") + th('<span class="pk-sr">Aktionen</span>'), rows, "", `data-table="hostssh-${esc(v.cluster)}"`),
+    { flush: true, sub: "Nur SSH-Zugang, für die Dienstprüfung in Containern bei Restore-Tests · keine Host-Sicherung",
+      actions: admin ? `<div class="pk-actions"><button class="pk-btn pk-btn--plain" type="button" data-hssh="${esc(v.cluster)}">${icon("cog")} SSH-Zugang</button><button class="pk-btn" type="button" data-hsetup="${esc(v.cluster)}">${icon("plus")} Host-Sicherung einrichten</button></div>` : "" });
 }
 
-function hostPanel(v, key, checked) {
+function hostPanel(v, key, checked, i) {
   if (v.ssh_only && !v.error) return hostSSHPanel(v, checked);
   const c = v.conf, t = v.target;
   const admin = can("admin"), op = can("operator");
-  const head = `<div class="panel-head"><div><div class="panel-title">${esc(v.cluster_name)}</div>
-      ${v.configured || c.enabled ? `<div class="muted small">${c.enabled ? `Täglich um ${esc(c.time)} · nächste ${fmtTime(v.next, true)}` : "Ausgeschaltet"} · ${hostTarget(t)} · ${c.keep} Stände je Knoten</div>` : ""}</div>
-    <div class="actions">${op && c.enabled && v.nodes.length ? `<button class="btn gray" type="button" data-hrun="${esc(v.cluster)}|">${icon("play")} Alle jetzt sichern</button>` : ""}
-      ${admin && (v.configured || c.enabled) ? `<button class="btn gray" type="button" data-hsetup="${esc(v.cluster)}">${icon("cog")} Einstellungen</button>` : ""}</div></div>`;
-  if (v.error) return `<div class="panel">${head}${callout("red", "Nicht erreichbar", esc(v.error))}</div>`;
+  const sub = v.configured || c.enabled ? `${c.enabled ? `Täglich um ${esc(c.time)} · nächste ${fmtTime(v.next, true)}` : "Ausgeschaltet"} · ${hostTarget(t)} · ${int(c.keep)} Stände je Knoten` : "";
+  const actions = `<div class="pk-actions">${op && c.enabled && v.nodes.length ? `<button class="pk-btn pk-btn--plain" type="button" data-hrun="${esc(v.cluster)}|">${icon("play")} Alle jetzt sichern</button>` : ""}
+      ${admin && (v.configured || c.enabled) ? `<button class="pk-btn pk-btn--plain" type="button" data-hsetup="${esc(v.cluster)}">${icon("cog")} Einstellungen</button>` : ""}</div>`;
+  if (v.error) return jbSection(v.cluster_name, callout("red", "Nicht erreichbar", esc(v.error)), { sub, actions });
   if (!v.configured && !c.enabled) {
-    return `<div class="panel">${head}${empty("Host-Sicherung noch nicht eingerichtet", `Die Appliance meldet sich dafür per SSH als root an den Knoten an und schreibt mit dem Zugang des Speichers ${t ? `„${esc(t.storage)}“` : ""} von Proxmox VE – ein vorhandener Schlüssel verschlüsselt auch diese Sicherung. Kein Kennwort verlässt den Knoten.`,
-      admin ? `<div class="flex" style="justify-content:center"><button class="btn" type="button" data-hsetup="${esc(v.cluster)}">Host-Sicherung einrichten</button><button class="btn gray" type="button" data-hssh="${esc(v.cluster)}">Nur SSH-Zugang einrichten</button></div>
-        <p>Der SSH-Zugang allein reicht, damit Restore-Tests auch die Dienste in Containern prüfen.</p>` : "", "server")}</div>`;
+    return jbSection(v.cluster_name, empty("Host-Sicherung noch nicht eingerichtet", `Die Appliance meldet sich dafür per SSH als root an den Knoten an und schreibt mit dem Zugang des Speichers ${t ? `„${esc(t.storage)}“` : ""} von Proxmox VE – ein vorhandener Schlüssel verschlüsselt auch diese Sicherung. Kein Kennwort verlässt den Knoten.${admin ? " Der SSH-Zugang allein reicht, damit Restore-Tests auch die Dienste in Containern prüfen." : ""}`,
+      admin ? `<div class="pk-actions"><button class="pk-btn pk-btn--plain" type="button" data-hssh="${esc(v.cluster)}">Nur SSH-Zugang einrichten</button><button class="pk-btn" type="button" data-hsetup="${esc(v.cluster)}">${icon("plus")} Host-Sicherung einrichten</button></div>` : "", "server"), { sub, actions });
   }
   const notes = [];
   if (t && !t.server_id) notes.push(callout("yellow", "Ziel unbekannt", `Der Speicher „${esc(t.storage)}“ zeigt auf ${esc(t.server)}, den die Appliance nicht kennt. Die Sicherung läuft trotzdem; Stände und Aufräumen gibt es hier erst, wenn der Backup-Server unter „Backup-Server“ eingetragen ist.`));
@@ -574,26 +682,23 @@ function hostPanel(v, key, checked) {
   const sshFail = v.nodes.filter((n) => /SSH|Hostschlüssel|authenticate/i.test(n.state.last_error || ""));
   if (sshFail.length) notes.push(callout("red", `SSH-Zugang zu ${sshFail.map((n) => n.node).join(", ")} fehlt`, `Auf ${sshFail.length === 1 ? "dem Knoten" : "jedem dieser Knoten"} in der Shell ausführen, danach „SSH prüfen“:${codeBlock(sshAddCmd(key))}`));
   const rows = v.nodes.map((n) => {
-    const last = n.snapshots[0];
-    return `<tr style="cursor:pointer" data-hopen="${esc(n.node)}" data-hc="${esc(v.cluster)}">
-      <td data-l="Knoten"><div class="t-main">${icon("server", "sm")} ${esc(n.node)}</div><div class="t-sub mono">${esc(n.addr || "keine Adresse")}${n.addr && n.addr !== n.detected && n.detected ? ` <span class="muted">(Cluster: ${esc(n.detected)})</span>` : ""}</div></td>
-      <td data-l="Letzte Sicherung">${n.state.last_ok ? `<div>${esc(fmtAgo(n.state.last_ok))}</div><div class="t-sub">${fmtTime(n.state.last_ok, true)}${n.state.duration ? " · " + n.state.duration + " s" : ""}</div>` : '<span class="muted">—</span>'}
-        ${n.state.last_error ? `<div class="t-sub bad">${esc(n.state.last_error)}</div>` : ""}</td>
-      <td data-l="Stände" class="small">${n.snapshots.length ? `${n.snapshots.length} ${n.snapshots.length === 1 ? "Stand" : "Stände"}<div class="t-sub">neuester ${fmtBytes(last.size)}${last.encrypted ? " · verschlüsselt" : ""}</div>` : '<span class="muted">keine</span>'}</td>
-      <td data-l="Status">${hostState(n, c.enabled)}</td>
-      <td class="act"><div class="row-actions">
-        ${admin ? `<button class="btn gray sm" type="button" data-hcheck="${esc(v.cluster)}|${esc(n.node)}" title="Anmeldung per SSH und alles Nötige auf dem Knoten prüfen">${icon("terminal")} SSH prüfen</button>` : ""}
-        ${op && n.online && !n.running ? `<button class="btn gray sm" type="button" data-hrun="${esc(v.cluster)}|${esc(n.node)}">${icon("play")} Jetzt</button>` : ""}
-        <a class="ib" href="/hosts?cluster=${enc(v.cluster)}&node=${enc(n.node)}" data-go title="Stände und Dateien" aria-label="Stände und Dateien von ${esc(n.node)}">${icon("arrow-right")}</a></div></td></tr>`;
+    const href = hostHref(v, n);
+    return `<tr data-href="${esc(href)}">
+      <td class="pk-break--any"><a href="${esc(href)}" data-go>${esc(n.node)}</a><small class="pk-mono">${esc(n.addr || "keine Adresse")}${n.addr && n.addr !== n.detected && n.detected ? ` (Cluster: ${esc(n.detected)})` : ""}</small></td>
+      <td data-label="Letzte Sicherung" data-value="${int(n.state.last_ok)}">${jbLast(n.state, `<small class="pk-alt-800">${n.snapshots.length} ${n.snapshots.length === 1 ? "Stand" : "Stände"}</small>`)}</td>
+      <td data-label="Stände" class="pk-col-800" data-value="${n.snapshots.length}">${jbCount(n.snapshots, true)}</td>
+      <td data-label="Status">${hostState(n, c.enabled)}</td>
+      <td class="pk-table__act">${admin ? `<button class="pk-iconbtn" type="button" data-hcheck="${esc(v.cluster)}|${esc(n.node)}" ${tip(`SSH zu ${n.node} prüfen: Anmeldung und alles Nötige auf dem Knoten`)}>${icon("terminal")}</button>` : ""}${op && n.online && !n.running ? `<button class="pk-iconbtn" type="button" data-hrun="${esc(v.cluster)}|${esc(n.node)}" ${tip(`${n.node} jetzt sichern`)}>${icon("play")}</button>` : ""}</td></tr>`;
   }).join("");
-  return `<div class="panel flush">${head}${notes.length ? `<div style="padding:0 16px 12px;display:grid;gap:10px">${notes.join("")}</div>` : ""}
-    <div class="table-wrap"><table class="resp"><thead><tr><th>Knoten</th><th>Letzte Sicherung</th><th>Stände</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  return jbSection(v.cluster_name, jbPad(notes.join("")) +
+    tableWrap(sortTh("Knoten") + sortTh("Letzte Sicherung") + sortTh("Stände", "pk-col-800") + sortTh("Status") + th('<span class="pk-sr">Aktionen</span>'), rows, "", `id="jb-hosts-${i}" data-table="hosts-${esc(v.cluster)}"`),
+  { flush: true, sub, actions });
 }
 
 // The SSH part of both forms: the command for the nodes and their addresses.
 const hostSSHFields = (v, key) => [
-  { type: "html", name: "sshsep", wide: true, html: `<div class="section-title" style="margin-top:6px">SSH-Zugang zu den Knoten</div>
-    <div class="hint">Auf jedem Knoten einmal in der Shell ausführen (Rechenzentrum → Knoten → Shell). Der Hostschlüssel wird beim ersten Kontakt gemerkt.</div>${codeBlock(sshAddCmd(key))}` },
+  { type: "html", name: "sshsep", wide: true, html: `<b>SSH-Zugang zu den Knoten</b>
+    <span class="pk-help">Auf jedem Knoten einmal in der Shell ausführen (Rechenzentrum → Knoten → Shell). Der Hostschlüssel wird beim ersten Kontakt gemerkt.</span>${codeBlock(sshAddCmd(key))}` },
   ...v.nodes.map((n) => ({ name: "addr_" + n.node, label: `SSH-Adresse von ${n.node}`, value: (v.conf.addrs || {})[n.node] || "", mono: true, wide: true, placeholder: n.detected || "Adresse oder Name", hint: n.detected ? `Leer = ${n.detected} (Adresse im Cluster)` : "" })),
 ];
 const hostAddrValues = (v, vals) => Object.fromEntries(v.nodes.filter((n) => vals["addr_" + n.node]).map((n) => [n.node, vals["addr_" + n.node]]));
@@ -602,10 +707,9 @@ const hostAddrValues = (v, vals) => Object.fromEntries(v.nodes.filter((n) => val
 function hostSSHForm(v, key, checked, done) {
   const c = v.conf;
   formDialog({
-    title: `SSH-Zugang zu ${v.cluster_name}`, ic: "terminal", button: "Speichern und prüfen",
+    title: `SSH-Zugang zu ${v.cluster_name}`, button: "Speichern und prüfen",
     text: "Damit Restore-Tests nachsehen können, ob die Dienste in einem Container laufen. Die Appliance meldet sich dafür als root an den Knoten an. Eine Host-Sicherung wird nicht eingerichtet.",
     fields: [...hostSSHFields(v, key), { name: "port", label: "SSH-Port", type: "number", min: 1, value: c.port || 22 }],
-    onMount: (d) => bindCopy(d),
     submit: async (vals) => {
       await PUT(`/api/hostbackup/${enc(v.cluster)}`, { enabled: c.enabled, storage: v.configured && !v.ssh_only ? c.storage : "", time: c.time, keep: c.keep, port: Number(vals.port) || 22, user: "root", addrs: hostAddrValues(v, vals) });
       const nodes = v.nodes.filter((n) => n.online);
@@ -622,11 +726,11 @@ function hostForm(v, key, done) {
   const c = v.conf;
   const storages = v.storages.filter((s) => !s.disabled || s.storage === c.storage);
   formDialog({
-    title: `Host-Sicherung für ${v.cluster_name}`, ic: "server", grid: "cols-3",
+    title: `Host-Sicherung für ${v.cluster_name}`,
     text: "Jede Nacht meldet sich die Appliance per SSH als root an jedem Knoten an und ruft dort proxmox-backup-client auf – mit dem Zugang, den Proxmox VE für den gewählten Speicher hat.",
     fields: [
       { name: "enabled", label: "Host-Sicherung einschalten", type: "checkbox", value: v.configured && !v.ssh_only ? c.enabled : true, wide: true },
-      { name: "storage", label: "Ziel (Speicher in Proxmox VE)", type: "select", value: c.storage, wide: true,
+      { name: "storage", label: "Ziel (Speicher in Proxmox VE)", type: "select", value: c.storage, wide: true, required: true,
         options: storages.length ? storages.map((s) => [s.storage, `${s.storage} – ${s.server_name || s.server} / ${s.datastore}${s.ns ? " / " + s.ns : ""}${s.encrypted ? " · verschlüsselt" : ""}`]) : [["", "kein Backup-Server-Speicher in Proxmox VE"]],
         hint: "Am besten derselbe Speicher wie für die Gäste: dann gehen die Host-Sicherungen mit auf die Wechselplatten." },
       { name: "time", label: "Täglich um", value: c.time, mono: true, placeholder: "02:30" },
@@ -634,7 +738,6 @@ function hostForm(v, key, done) {
       { name: "port", label: "SSH-Port", type: "number", min: 1, value: c.port || 22, hint: "Als root – nur root liest /etc/pve/priv." },
       ...hostSSHFields(v, key),
     ],
-    onMount: (d) => bindCopy(d),
     submit: async (vals) => {
       await PUT(`/api/hostbackup/${enc(v.cluster)}`, { enabled: !!vals.enabled, storage: vals.storage, time: vals.time, keep: Number(vals.keep) || 0, port: Number(vals.port) || 22, user: "root", addrs: hostAddrValues(v, vals) });
       toast(vals.enabled && !c.enabled ? "Eingeschaltet – die erste Sicherung läuft gleich." : "Gespeichert.");
@@ -644,13 +747,14 @@ function hostForm(v, key, done) {
 }
 
 async function hostDetail(el, token, clusterID, node) {
-  if (token === pageToken) drawTitle(`Host ${node}`);
-  el.innerHTML = pageHead(`Host ${esc(node)}`, "Lade …", "", ["/hosts", "Alle Hosts"]);
+  const back = ["/hosts", "Alle Hosts"];
+  if (token === pageToken) drawTitle("Proxmox-VE-Hosts", node);
+  el.innerHTML = pageHead(`Host ${esc(node)}`, "", "", back) + loadingPanel();
   const r = await GET("/api/hostbackup");
   if (token !== pageToken) return;
   const v = r.clusters.find((x) => x.cluster === clusterID);
   const n = v && v.nodes.find((x) => x.node === node);
-  if (!n) { el.innerHTML = pageHead(`Host ${esc(node)}`, "", "", ["/hosts", "Alle Hosts"]) + empty("Knoten nicht gefunden", "", "", "server"); return; }
+  if (!n) { el.innerHTML = pageHead(`Host ${esc(node)}`, "", "", back) + empty("Knoten nicht gefunden", "Vielleicht wurde er aus dem Cluster genommen. Die Liste zeigt alle Knoten.", `<a class="pk-btn" href="/hosts" data-go>Alle Hosts</a>`, "server"); return; }
   const t = v.target;
   let sel = n.snapshots[0]?.time || null, browse = null;
   const queryAt = (tm) => `cluster=${enc(v.cluster)}&pbs=${enc(t.server_id)}&store=${enc(t.datastore)}&storage=${enc(t.storage)}&type=host&bid=${enc(node)}&time=${tm}`;
@@ -658,17 +762,13 @@ async function hostDetail(el, token, clusterID, node) {
     times: () => n.snapshots.map((s) => s.time), queryAt,
     pick: (tm) => { const x = qs(`[name="snap"][value="${tm}"]`, el); if (x) { x.checked = true; sel = tm; drawRight(); } },
   };
-  el.innerHTML = pageHead(`Host ${esc(node)}`, `${esc(v.cluster_name)} · ${hostTarget(t)}`,
-    can("operator") && n.online ? `<button class="btn gray" type="button" data-hrun>${icon("play")} Jetzt sichern</button>` : "", ["/hosts", "Alle Hosts"]) +
+  el.innerHTML = pageHead(`Host ${esc(node)} ${hostState(n, v.conf.enabled)}`, `${esc(v.cluster_name)} · ${hostTarget(t)}`,
+    can("operator") && n.online ? `<button class="pk-btn" type="button" data-hrun>${icon("play")} Jetzt sichern</button>` : "", back) +
     (n.state.last_error ? callout("red", "Letzte Sicherung fehlgeschlagen", esc(n.state.last_error)) : "") +
-    `<div class="grid grid-restore">
-      <div class="panel flush"><div class="panel-head"><div class="panel-title">Stände</div></div>
-        ${!t || !t.server_id ? `<div class="flush-pad">${empty("Stände hier nicht sichtbar", "Der Backup-Server des Ziels ist nicht unter „Backup-Server“ eingetragen.", "", "database")}</div>` :
-        `<div class="rows" style="max-height:62vh;overflow:auto">${n.snapshots.map((s, i) => `
-          <label class="row snap-row"><input type="radio" name="snap" value="${s.time}" ${i === 0 ? "checked" : ""} style="accent-color:var(--c600)">
-            <div class="grow"><div class="title"><b>${fmtTime(s.time, true)}</b>${i === 0 ? pill("neueste", "blue") : ""}${s.protected ? pill("geschützt", "blue") : ""}${s.encrypted ? pill("verschlüsselt", "green") : ""}</div>
-              <div class="t-sub">${fmtAgo(s.time)} · ${fmtBytes(s.size)}</div></div></label>`).join("") || `<div class="row muted">Noch keine Sicherung.</div>`}</div>`}</div>
-      <div data-right></div></div>`;
+    `<div class="pb-split">
+      ${jbSection("Stände", !t || !t.server_id ? jbPad(empty("Stände hier nicht sichtbar", "Der Backup-Server des Ziels ist nicht unter „Backup-Server“ eingetragen.", `<a class="pk-btn pk-btn--plain" href="/backup-server" data-go>Backup-Server</a>`, "database"))
+        : jbSnaps(n.snapshots, "Die erste Sicherung läuft zur eingestellten Zeit – oder gleich mit „Jetzt sichern“."), { flush: true })}
+      <div class="pk-stack" data-right></div></div>`;
   const runBtn = qs("[data-hrun]", el);
   if (runBtn) runBtn.onclick = () => run(runBtn, async () => { await POST(`/api/hostbackup/${enc(v.cluster)}/run`, { node }); noteStarted("hosts"); go("/hosts"); }, "Gestartet.");
   qsa('[name="snap"]', el).forEach((x) => x.onchange = () => { sel = +x.value; drawRight(); });
@@ -681,18 +781,16 @@ async function hostDetail(el, token, clusterID, node) {
     const cmds = t ? [`export PBS_REPOSITORY=${shq(repo)}`, `export PBS_PASSWORD="$(cat ${shq(`/etc/pve/priv/storage/${t.storage}.pw`)})"`,
       ...["etc", "root", "info"].map((a) => `proxmox-backup-client restore ${shq(`host/${node}/${stamp}`)} ${a}.pxar ${shq(`/root/wiederherstellung/${a}`)}${opts}`)].join("\n") : "";
     right.innerHTML = `<div data-browser></div>
-      <div class="panel"><div class="panel-head"><div class="panel-title">Knoten neu aufbauen</div></div>
-        <ol class="small" style="margin:0 0 12px;padding-left:20px;line-height:1.6">
+      ${jbSection("Knoten neu aufbauen", `<div class="pk-stack"><ol class="pb-steps">
           <li>Proxmox VE in derselben Version (Systeminfo → pveversion.txt) mit gleichem Namen und gleicher IP installieren.</li>
-          <li>/etc/network/interfaces und /etc/hosts übernehmen, ZFS-Pools mit <span class="mono">zpool import -f</span> einbinden.</li>
-          <li>Einzelner Knoten: Gäste aus /etc/pve/qemu-server und /etc/pve/lxc zurückkopieren, storage.cfg übernehmen. Im Cluster: mit <span class="mono">pvecm add</span> wieder aufnehmen – /etc/pve kommt von den anderen Knoten.</li>
+          <li>/etc/network/interfaces und /etc/hosts übernehmen, ZFS-Pools mit <span class="pk-mono">zpool import -f</span> einbinden.</li>
+          <li>Einzelner Knoten: Gäste aus /etc/pve/qemu-server und /etc/pve/lxc zurückkopieren, storage.cfg übernehmen. Im Cluster: mit <span class="pk-mono">pvecm add</span> wieder aufnehmen – /etc/pve kommt von den anderen Knoten.</li>
           <li>Ganzer Cluster verloren: config.db aus Systeminfo nach /var/lib/pve-cluster/ (bei gestopptem pve-cluster).</li></ol>
-        ${t ? `<div class="hint" style="margin-bottom:6px">Alles auf einmal zurückholen – auf einem anderen Knoten des Clusters (er kennt Kennwort${t.encrypted ? " und Schlüssel" : ""}):</div>${codeBlock(cmds)}
-        ${t.encrypted ? `<p class="muted small">Auf einem neu installierten Knoten fehlt der Schlüssel: Datei oder Papierschlüssel unter <a href="/verschluesselung" data-go>Verschlüsselung</a>.</p>` : ""}` : ""}</div>`;
-    bindCopy(right);
+        ${t ? `<p class="pk-help">Alles auf einmal zurückholen – auf einem anderen Knoten des Clusters (er kennt Kennwort${t.encrypted ? " und Schlüssel" : ""}):</p>${codeBlock(cmds)}
+        ${t.encrypted ? `<p class="pk-muted pk-small">Auf einem neu installierten Knoten fehlt der Schlüssel: Datei oder Papierschlüssel unter <a href="/verschluesselung" data-go>Verschlüsselung</a>.</p>` : ""}` : ""}</div>`)}`;
     // A wanted folder keeps the page from scrolling down to the browser.
     if (sel && t && t.server_id && can("admin")) browse = fileBrowser(qs("[data-browser]", right), queryAt(sel), null, "host", browse || { stack: [{ name: "Host", path: "" }] }, sel, ver, "Dateien");
-    else qs("[data-browser]", right).innerHTML = can("admin") ? "" : `<div class="panel">${callout("", "Nur für Administratoren", "Host-Sicherungen enthalten Kennwörter von Proxmox VE.")}</div>`;
+    else qs("[data-browser]", right).innerHTML = can("admin") ? "" : callout("", "Nur für Administratoren", "Host-Sicherungen enthalten Kennwörter von Proxmox VE.");
   };
   drawRight();
 }
@@ -705,29 +803,30 @@ const linuxArchive = (p) => p.replace(/^\/+|\/+$/g, "").replace(/\//g, "-").repl
 const linuxTarget = (v) => `${esc(v.server_name || v.server)} / ${esc(v.store)}${v.ns ? " / " + esc(v.ns) : ""}`;
 
 function linuxStatePill(v) {
-  if (v.running) return pill("läuft …", "blue", true, true);
-  if (v.state.last_error) return pill("Fehler", "rose", true);
-  if (!v.enabled) return pill("aus");
-  if (!v.state.last_ok) return pill("noch nie", "amber");
-  if (Date.now() / 1000 - v.state.last_ok > 2 * 86400) return pill("veraltet", "amber", true);
-  return pill("OK", "green", true);
+  if (v.running) return pill("Wird ausgeführt", "blue", false, true);
+  if (v.state.last_error) return pill("Fehlgeschlagen", "red");
+  if (!v.enabled) return pill("Deaktiviert");
+  if (!v.state.last_ok) return pill("Noch nie", "yellow");
+  if (jbStale(v.state)) return pill("Veraltet", "yellow");
+  return pill("Aktuell", "green");
 }
 
 PAGES["/linux-server"] = async (el, token) => {
+  el.innerHTML = pageHead("Linux-Server") + loadingPanel();
   await loadConn();
+  if (token !== pageToken) return;
   const p = new URLSearchParams(location.search);
   if (p.get("id")) return linuxDetail(el, token, p.get("id"));
-  const admin = can("admin"), op = can("operator");
+  const admin = can("admin");
   const head = pageHead("Linux-Server", "Physische Server, Root-Server und NAS mit Debian oder Ubuntu – und die Konfiguration verbundener Backup-Server. Die Appliance meldet sich jede Nacht per SSH als root an und sichert die gewählten Ordner samt Systeminfo. Jeder Server bekommt einen eigenen Zugang zum Backup-Server, der nur sichern darf und nichts anderes lesen kann.",
-    admin ? `<button class="btn gray" type="button" data-lxpreset>${icon("box")} Backup-Server sichern</button><button class="btn" type="button" data-lxadd>${icon("plus")} Linux-Server</button>` : "");
-  el.innerHTML = head + `<div class="panel"><div class="row flex"><span class="spinner"></span> Lade …</div></div>`;
+    admin ? `<button class="pk-btn pk-btn--plain" type="button" data-lxpreset>${icon("box")} Backup-Server sichern</button><button class="pk-btn" type="button" data-lxadd>${icon("plus")} Linux-Server</button>` : "");
+  el.innerHTML = head + loadingPanel();
   let data = null;
   const draw = async () => {
     const r = await GET("/api/linuxservers");
     if (token !== pageToken) return;
     data = r;
-    el.innerHTML = head + linuxPanel(r);
-    bindCopy(el);
+    jbRedraw(el, head + linuxPanel(r));
     const find = (id) => data.servers.find((v) => v.id === id);
     // the head and the empty list both have these buttons
     qsa("[data-lxadd]", el).forEach((b) => b.onclick = () => linuxForm(null, data, draw));
@@ -737,12 +836,8 @@ PAGES["/linux-server"] = async (el, token) => {
     qsa("[data-lxrun]", el).forEach((b) => b.onclick = () => run(b, async () => { await POST(`/api/linuxservers/${enc(b.dataset.lxrun)}/run`, {}); noteStarted("linux"); await draw(); }, "Gestartet."));
     qsa("[data-lxdel]", el).forEach((b) => b.onclick = async () => {
       const v = find(b.dataset.lxdel);
-      if (!await confirmDialog({ title: `${v.name} entfernen?`, text: `Die Appliance sichert den Server nicht mehr und widerruft seinen Zugang auf ${esc(v.server_name)}. Die vorhandenen Sicherungen bleiben im Datastore ${esc(v.store)}.`, button: "Entfernen" })) return;
+      if (!await confirmDialog({ title: `„${v.name}“ entfernen?`, text: `Die Appliance sichert den Server nicht mehr und widerruft seinen Zugang auf ${v.server_name}. Die vorhandenen Sicherungen bleiben im Datastore ${v.store}.`, button: "Entfernen" })) return;
       await run(b, async () => { await DEL(`/api/linuxservers/${enc(v.id)}`); await draw(); }, "Entfernt.");
-    });
-    qsa("[data-lxopen]", el).forEach((row) => row.onclick = (e) => {
-      if (e.target.closest("button, a")) return;
-      go(`/linux-server?id=${enc(row.dataset.lxopen)}`);
     });
   };
   try { await draw(); } catch (e) { if (token === pageToken) el.innerHTML = head + callout("red", "Nicht geladen", esc(e.message)); return; }
@@ -752,8 +847,8 @@ PAGES["/linux-server"] = async (el, token) => {
 function linuxPanel(r) {
   const admin = can("admin"), op = can("operator");
   if (!r.servers.length) {
-    return `<div class="panel">${empty("Noch kein Linux-Server", "Für jeden Server: den SSH-Schlüssel der Appliance bei root eintragen, Ziel wählen, fertig. Fehlt proxmox-backup-client, bietet „Verbindung prüfen“ die Installation an (Debian, Ubuntu).",
-      admin ? `<div class="flex" style="justify-content:center"><button class="btn" type="button" data-lxadd>Linux-Server eintragen</button><button class="btn gray" type="button" data-lxpreset>Backup-Server sichern</button></div>` : "", "server")}</div>`;
+    return `<section class="pk-panel">${empty("Noch kein Linux-Server", "Für jeden Server: den SSH-Schlüssel der Appliance bei root eintragen, Ziel wählen, fertig. Fehlt proxmox-backup-client, bietet „Verbindung prüfen“ die Installation an (Debian, Ubuntu).",
+      admin ? `<div class="pk-actions"><button class="pk-btn pk-btn--plain" type="button" data-lxpreset>${icon("box")} Backup-Server sichern</button><button class="pk-btn" type="button" data-lxadd>${icon("plus")} Linux-Server eintragen</button></div>` : "", "server")}</section>`;
   }
   const notes = [];
   const sshFail = r.servers.filter((v) => !v.pbs && /SSH|Hostschlüssel|authenticate/i.test(v.state.last_error || ""));
@@ -763,22 +858,19 @@ function linuxPanel(r) {
   const self = r.servers.filter((v) => v.same_server);
   if (self.length) notes.push(callout("yellow", "Sicherung auf sich selbst", `${self.map((v) => esc(v.name)).join(", ")} ${self.length === 1 ? "sichert" : "sichern"} die Konfiguration auf denselben Backup-Server – fällt er aus, ist sie mit weg. Besser einen anderen Backup-Server als Ziel wählen.`));
   const rows = r.servers.map((v) => {
-    const last = v.snapshots[0];
-    return `<tr style="cursor:pointer" data-lxopen="${esc(v.id)}">
-      <td data-l="Server"><div class="t-main">${icon(v.pbs ? "box" : "server", "sm")} ${esc(v.name)}</div><div class="t-sub mono">${v.pbs ? `SSH von ${esc(v.ssh_from)}` : esc(v.addr)}${v.port && v.port !== 22 ? ":" + v.port : ""} · host/${esc(v.id)}</div></td>
-      <td data-l="Ziel" class="small">${linuxTarget(v)}<div class="t-sub">${v.enabled ? `täglich ${esc(v.time)}` : "ausgeschaltet"} · ${v.keep} Stände</div></td>
-      <td data-l="Letzte Sicherung">${v.state.last_ok ? `<div>${esc(fmtAgo(v.state.last_ok))}</div><div class="t-sub">${fmtTime(v.state.last_ok, true)}${v.state.duration ? " · " + v.state.duration + " s" : ""}</div>` : '<span class="muted">—</span>'}
-        ${v.state.last_error ? `<div class="t-sub bad">${esc(v.state.last_error)}</div>` : ""}${v.error ? `<div class="t-sub bad">${esc(v.error)}</div>` : ""}</td>
-      <td data-l="Stände" class="small">${v.snapshots.length ? `${v.snapshots.length} ${v.snapshots.length === 1 ? "Stand" : "Stände"}<div class="t-sub">neuester ${fmtBytes(last.size)}</div>` : '<span class="muted">keine</span>'}</td>
-      <td data-l="Status">${linuxStatePill(v)}</td>
-      <td class="act"><div class="row-actions">
-        ${admin ? `<button class="btn gray sm" type="button" data-lxcheck="${esc(v.id)}" title="Anmeldung per SSH und den Backup-Client prüfen">${icon("terminal")} Verbindung prüfen</button>` : ""}
-        ${op && !v.running ? `<button class="btn gray sm" type="button" data-lxrun="${esc(v.id)}">${icon("play")} Jetzt</button>` : ""}
-        ${admin ? `<button class="ib" type="button" title="Einstellungen" aria-label="Einstellungen von ${esc(v.name)}" data-lxedit="${esc(v.id)}">${icon("pencil")}</button><button class="ib red" type="button" title="Entfernen" aria-label="${esc(v.name)} entfernen" data-lxdel="${esc(v.id)}">${icon("trash")}</button>` : ""}
-        <a class="ib" href="/linux-server?id=${enc(v.id)}" data-go title="Stände und Dateien" aria-label="Stände und Dateien von ${esc(v.name)}">${icon("arrow-right")}</a></div></td></tr>`;
+    const href = `/linux-server?id=${enc(v.id)}`;
+    const target = `${linuxTarget(v)}<small>${v.enabled ? `täglich ${esc(v.time)}` : "ausgeschaltet"} · ${int(v.keep)} Stände</small>`;
+    return `<tr data-href="${esc(href)}">
+      <td class="pk-break--any"><a href="${esc(href)}" data-go>${esc(v.name)}</a>${v.pbs ? ' <span class="pk-tag">Backup-Server</span>' : ""}<small class="pk-mono">${v.pbs ? `SSH von ${esc(v.ssh_from)}` : esc(v.addr)}${v.port && v.port !== 22 ? ":" + int(v.port) : ""} · host/${esc(v.id)}</small><small class="pk-alt-1280">Ziel: ${linuxTarget(v)}</small></td>
+      <td data-label="Ziel" class="pk-col-1280 pk-break--any">${target}</td>
+      <td data-label="Letzte Sicherung" data-value="${int(v.state.last_ok)}">${jbLast(v.state, `${v.error ? jbBad(v.error) : ""}<small class="pk-alt-1440">${v.snapshots.length} ${v.snapshots.length === 1 ? "Stand" : "Stände"}</small>`)}</td>
+      <td data-label="Stände" class="pk-col-1440" data-value="${v.snapshots.length}">${jbCount(v.snapshots)}</td>
+      <td data-label="Status">${linuxStatePill(v)}</td>
+      <td class="pk-table__act">${admin ? `<button class="pk-iconbtn" type="button" data-lxcheck="${esc(v.id)}" ${tip(`Verbindung zu ${v.name} prüfen: Anmeldung per SSH und Backup-Client`)}>${icon("terminal")}</button>` : ""}${op && !v.running ? `<button class="pk-iconbtn" type="button" data-lxrun="${esc(v.id)}" ${tip(`${v.name} jetzt sichern`)}>${icon("play")}</button>` : ""}${admin ? `<button class="pk-iconbtn" type="button" data-lxedit="${esc(v.id)}" ${tip(`${v.name} bearbeiten`)}>${icon("pencil")}</button><button class="pk-iconbtn pk-iconbtn--red" type="button" data-lxdel="${esc(v.id)}" ${tip(`${v.name} entfernen`)}>${icon("trash")}</button>` : ""}</td></tr>`;
   }).join("");
-  return `<div class="panel flush"><div class="panel-head"><div class="panel-title">Gesicherte Server</div></div>${notes.length ? `<div style="padding:0 16px 12px;display:grid;gap:10px">${notes.join("")}</div>` : ""}
-    <div class="table-wrap"><table class="resp"><thead><tr><th>Server</th><th>Ziel</th><th>Letzte Sicherung</th><th>Stände</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  return jbSection("Gesicherte Server", jbPad(notes.join("")) +
+    tableWrap(sortTh("Server") + sortTh("Ziel", "pk-col-1280") + sortTh("Letzte Sicherung") + sortTh("Stände", "pk-col-1440") + sortTh("Status") + th('<span class="pk-sr">Aktionen</span>'), rows, "pb-act4", 'id="jb-linux" data-table="linux"') + jbNone("Server"),
+  { flush: true, actions: r.servers.length > 1 ? `<div class="pk-filters">${jbSearch("#jb-linux", "Server suchen")}</div>` : "" });
 }
 
 // linuxForm adds (v = null or a preset without id) or changes a Linux server.
@@ -787,31 +879,30 @@ function linuxForm(v, data, done, warn = "") {
   const s = v || { name: "", host: "", port: 22, server: (state.servers.find((x) => x.local) || state.servers[0] || {}).id || "", store: "", ns: "", paths: data.default_paths, excludes: [], time: "01:30", keep: 30, enabled: true };
   const viaPBS = !!s.pbs;
   formDialog({
-    title: edit ? `${s.name} bearbeiten` : viaPBS ? "Backup-Server sichern" : "Linux-Server eintragen", ic: viaPBS ? "box" : "server", grid: "cols-3",
+    title: edit ? `${s.name} bearbeiten` : viaPBS ? "Backup-Server sichern" : "Linux-Server eintragen",
     text: viaPBS ? `Die Appliance nutzt den SSH-Zugang von ${esc(serverName(s.pbs))} und sichert seine Konfiguration (Datastores, Benutzer, Jobs, Netzwerk, Einhängepunkte) samt Systeminfo.`
       : "Jede Nacht meldet sich die Appliance per SSH als root an und ruft proxmox-backup-client auf – mit einem eigenen Token, das nur in das gewählte Ziel sichern darf.",
     fields: [
       ...(warn ? [{ type: "html", name: "warn", wide: true, html: callout("yellow", "Ziel ist der Server selbst", esc(warn)) }] : []),
       { name: "name", label: "Name", value: s.name, wide: !edit, required: true, hint: edit ? `Sicherungsgruppe host/${s.id} – bleibt beim Umbenennen.` : "Daraus wird die Sicherungsgruppe host/<name>." },
-      ...(viaPBS ? [{ type: "html", name: "pbs", wide: true, html: `<div class="hint">SSH-Zugang: ${esc(serverName(s.pbs))} (Backup-Server → Bearbeiten)</div>` }]
-        : [{ name: "host", label: "Adresse", value: s.host, mono: true, required: true, placeholder: "192.168.10.30 oder server.example" },
+      ...(viaPBS ? [{ type: "html", name: "pbs", wide: true, html: `<p class="pk-help">SSH-Zugang: ${esc(serverName(s.pbs))} (Backup-Server → Bearbeiten)</p>` }]
+        : [{ name: "host", label: "Adresse", value: s.host, mono: true, required: true, placeholder: "192.0.2.30 oder server.example" },
           { name: "port", label: "SSH-Port", type: "number", min: 1, value: s.port || 22 }]),
-      { name: "server", label: "Ziel: Backup-Server", type: "select", value: s.server, options: state.servers.map((x) => [x.id, x.name]) },
-      { name: "store", label: "Datastore", type: "select", value: s.store, options: s.store ? [[s.store, s.store]] : [] },
+      { name: "server", label: "Ziel: Backup-Server", type: "select", value: s.server, required: true, options: state.servers.map((x) => [x.id, x.name]) },
+      { name: "store", label: "Datastore", type: "select", value: s.store, required: true, options: s.store ? [[s.store, s.store]] : [] },
       { name: "ns", label: "Namespace", value: s.ns || "", mono: true, placeholder: "leer = oberster", hint: "Wird angelegt, wenn es ihn nicht gibt." },
       { name: "paths", label: "Ordner", type: "textarea", rows: 6, mono: true, wide: true, value: (s.paths || []).join("\n"), hint: "Einer je Zeile. Ordner, die es auf dem Server nicht gibt, werden übersprungen. Eingehängte Laufwerke darunter gehören nicht dazu – bei Bedarf eigens eintragen." },
       { name: "excludes", label: "Ausnahmen", type: "textarea", rows: 3, mono: true, wide: true, value: (s.excludes || []).join("\n"), placeholder: "*.log\n/home/*/.cache", hint: "Muster je Zeile, wie --exclude von proxmox-backup-client." },
       { name: "time", label: "Täglich um", value: s.time, mono: true, placeholder: "01:30" },
       { name: "keep", label: "Stände", type: "number", min: 1, value: s.keep || 30, hint: "Ältere löscht die Appliance." },
-      { name: "enabled", label: "Sicherung eingeschaltet", type: "checkbox", value: s.enabled },
-      ...(viaPBS ? [] : [{ type: "html", name: "sshsep", wide: true, html: `<div class="section-title" style="margin-top:6px">SSH-Zugang</div>
-        <div class="hint">Auf dem Server einmal als root ausführen. Der Hostschlüssel wird beim ersten Kontakt gemerkt.</div>${codeBlock(sshAddCmd(data.ssh_key))}` }]),
+      { name: "enabled", label: "Sicherung eingeschaltet", type: "checkbox", value: s.enabled, wide: true },
+      ...(viaPBS ? [] : [{ type: "html", name: "sshsep", wide: true, html: `<b>SSH-Zugang</b>
+        <span class="pk-help">Auf dem Server einmal als root ausführen. Der Hostschlüssel wird beim ersten Kontakt gemerkt.</span>${codeBlock(sshAddCmd(data.ssh_key))}` }]),
     ],
     onMount: (d) => {
-      bindCopy(d);
       const srv = qs('[name="server"]', d), st = qs('[name="store"]', d);
       const fill = () => fillStores(st, srv.value, { value: st.value || s.store, fixedOnly: true, emptyText: "kein fester Datastore" });
-      srv.onchange = () => { st.value = ""; fill(); };
+      srv.addEventListener("change", () => { st.value = ""; fill(); });
       if (srv.value) fill();
     },
     submit: async (vals) => {
@@ -830,9 +921,9 @@ function linuxPresetDialog(data, done) {
   const others = state.servers.filter((x) => !x.local);
   if (!others.length) { toast("Außer dieser Appliance ist kein Backup-Server verbunden – sie sichert ihre Konfiguration selbst.", "error"); return; }
   formDialog({
-    title: "Backup-Server sichern", ic: "box", button: "Weiter",
+    title: "Backup-Server sichern", button: "Weiter", cls: "",
     text: "Die Konfiguration eines verbundenen Backup-Servers (/etc/proxmox-backup, Netzwerk, Einhängepunkte) über seinen SSH-Zugang sichern – am besten auf einen anderen Backup-Server.",
-    fields: [{ name: "pbs", label: "Backup-Server", type: "select", value: (others.find((x) => x.ssh_enabled) || others[0]).id,
+    fields: [{ name: "pbs", label: "Backup-Server", type: "select", value: (others.find((x) => x.ssh_enabled) || others[0]).id, required: true,
       options: others.map((x) => [x.id, x.name + (x.ssh_enabled ? "" : " (kein SSH-Zugang)"), !x.ssh_enabled]),
       hint: "Ohne SSH-Zugang: zuerst unter Backup-Server → Bearbeiten einrichten." }],
     submit: async (vals) => {
@@ -849,29 +940,32 @@ async function linuxCheckDialog(v, done) {
   try { r = await POST(`/api/linuxservers/${enc(v.id)}/check`, {}); }
   catch (e) { await done(); throw e; }
   await done();
-  const d = openDialog(`${dlgHead({ ic: "terminal", title: `Verbindung zu ${esc(v.name)}`, text: esc(r.os || "Betriebssystem unbekannt") })}
-    <div class="dlg-body">${r.problems.length ? callout(r.client ? "red" : "yellow", "Noch nicht bereit", r.problems.map(esc).join("<br>")) : callout("green", "Bereit", `SSH funktioniert, proxmox-backup-client ${esc(r.client)}.`)}
-      ${!r.client ? (r.installable ? `<p class="small">Die Appliance kann proxmox-backup-client mit <span class="mono">apt-get install proxmox-backup-client</span> installieren. Fehlt das Paket in den Paketquellen (Debian 13), trägt sie vorher die Client-Paketquelle von Proxmox ein – mit geprüftem Schlüssel, nur für amd64.</p>` : `<p class="small">Bitte proxmox-backup-client von Hand installieren (Paketquelle von Proxmox für den Client).</p>`) : ""}
-      <pre class="log" data-out hidden></pre></div>
-    <div class="dlg-foot"><span class="spacer"></span><button class="btn gray" type="button" data-close>Schließen</button>${r.installable ? `<button class="btn" type="button" data-install>${icon("download")} Client installieren</button>` : ""}</div>`, "wide");
+  const d = openDialog(dialogHTML({
+    title: `Verbindung zu ${v.name}`,
+    body: `<p class="pk-muted">${esc(r.os || "Betriebssystem unbekannt")}</p>
+      <div data-result>${r.problems.length ? callout(r.client ? "red" : "yellow", "Noch nicht bereit", r.problems.map(esc).join("<br>")) : callout("green", "Bereit", `SSH funktioniert, proxmox-backup-client ${esc(r.client)}.`)}</div>
+      ${!r.client ? (r.installable ? `<p>Die Appliance kann proxmox-backup-client mit <span class="pk-mono">apt-get install proxmox-backup-client</span> installieren. Fehlt das Paket in den Paketquellen (Debian 13), trägt sie vorher die Client-Paketquelle von Proxmox ein – mit geprüftem Schlüssel, nur für amd64.</p>` : `<p>Bitte proxmox-backup-client von Hand installieren (Paketquelle von Proxmox für den Client).</p>`) : ""}
+      <pre class="pb-log" data-out tabindex="0" hidden></pre>`,
+    foot: `<button class="pk-btn pk-btn--plain" type="button" data-pk-close>Schließen</button>${r.installable ? `<button class="pk-btn" type="button" data-install>${icon("download")} Client installieren</button>` : ""}`,
+  }), "pk-dialog--wide");
   const btn = qs("[data-install]", d);
   if (btn) btn.onclick = () => run(btn, async () => {
     const out = qs("[data-out]", d);
-    out.hidden = false; out.textContent = "Installiere … (das kann einige Minuten dauern)";
+    out.hidden = false; out.textContent = "Wird installiert … (das kann einige Minuten dauern)";
     const res = await POST(`/api/linuxservers/${enc(v.id)}/install`, {});
     out.textContent = res.output || "(keine Ausgabe)";
     out.scrollTop = out.scrollHeight;
     await done();
     if (!res.ok) throw new Error(res.error);
     btn.remove();
-    qs(".callout", d).outerHTML = callout("green", "Bereit", "proxmox-backup-client ist installiert. Die erste Sicherung läuft zur eingestellten Zeit – oder gleich mit „Jetzt“.");
+    qs("[data-result]", d).innerHTML = callout("green", "Bereit", "proxmox-backup-client ist installiert. Die erste Sicherung läuft zur eingestellten Zeit – oder gleich mit „Jetzt“.");
     toast("proxmox-backup-client installiert.");
   });
 }
 
 async function linuxDetail(el, token, id) {
   const back = ["/linux-server", "Alle Linux-Server"];
-  el.innerHTML = pageHead("Linux-Server", "Lade …", "", back);
+  el.innerHTML = pageHead("Linux-Server", "", "", back) + loadingPanel();
   const load = async () => (await GET("/api/linuxservers")).servers.find((x) => x.id === id) || null;
   // What the page shows: a run started or finished, or a new state, draws it anew.
   const mark = (x) => [x.running, x.state.last_run, x.state.last_error, x.snapshots.length, x.snapshots[0]?.time].join("|");
@@ -884,8 +978,8 @@ async function linuxDetail(el, token, id) {
   };
   const first = await load();
   if (token !== pageToken) return;
-  if (!first) { el.innerHTML = pageHead("Linux-Server", "", "", back) + empty("Server nicht gefunden", "", "", "server"); return; }
-  drawTitle(first.name);
+  if (!first) { el.innerHTML = pageHead("Linux-Server", "", "", back) + empty("Server nicht gefunden", "Vielleicht wurde er entfernt. Die Liste zeigt alle Linux-Server.", `<a class="pk-btn" href="/linux-server" data-go>Alle Linux-Server</a>`, "server"); return; }
+  drawTitle("Linux-Server", first.name);
   show(first);
   every(4000, token, async () => {
     if (!shown.startsWith("true") && !startedLately("linux:" + id)) return;
@@ -900,18 +994,15 @@ function linuxDetailDraw(el, v, back, started) {
   const queryAt = (tm) => `cluster=${enc(cl ? cl.id : "")}&pbs=${enc(v.server)}&store=${enc(v.store)}&ns=${enc(v.ns || "")}&type=host&bid=${enc(v.id)}&time=${tm}`;
   const ver = { times: () => v.snapshots.map((s) => s.time), queryAt,
     pick: (tm) => { const x = qs(`[name="snap"][value="${tm}"]`, el); if (x) { x.checked = true; sel = tm; drawRight(); } } };
-  el.innerHTML = pageHead(esc(v.name), `${v.pbs ? "SSH von " + esc(v.ssh_from) : esc(v.addr)} · ${linuxTarget(v)} · host/${esc(v.id)}`,
-    can("operator") && !v.running ? `<button class="btn gray" type="button" data-lxrun>${icon("play")} Jetzt sichern</button>` : "", back) +
-    (v.running ? callout("", "Sicherung läuft …", "Die Seite zeigt den neuen Stand, sobald sie fertig ist.") : "") +
+  const where = v.pbs ? "SSH von " + esc(v.ssh_from) : `<span class="pk-nowrap">${esc(v.addr)}</span>`;
+  el.innerHTML = pageHead(`${esc(v.name)} ${linuxStatePill(v)}`, `${where} · ${linuxTarget(v)} · host/${esc(v.id)}`,
+    can("operator") && !v.running ? `<button class="pk-btn" type="button" data-lxrun>${icon("play")} Jetzt sichern</button>` : "", back) +
+    (v.running ? callout("", "Sicherung wird ausgeführt", "Die Seite zeigt den neuen Stand, sobald sie fertig ist.") : "") +
     (!v.running && v.state.last_error ? callout("red", "Letzte Sicherung fehlgeschlagen", esc(v.state.last_error)) : "") +
     (v.state.skipped?.length ? callout("", "Nicht vorhanden, übersprungen", v.state.skipped.map(esc).join(", ")) : "") +
-    `<div class="grid grid-restore">
-      <div class="panel flush"><div class="panel-head"><div class="panel-title">Stände</div></div>
-        <div class="rows" style="max-height:62vh;overflow:auto">${v.snapshots.map((s, i) => `
-          <label class="row snap-row"><input type="radio" name="snap" value="${s.time}" ${i === 0 ? "checked" : ""} style="accent-color:var(--c600)">
-            <div class="grow"><div class="title"><b>${fmtTime(s.time, true)}</b>${i === 0 ? pill("neueste", "blue") : ""}${s.protected ? pill("geschützt", "blue") : ""}</div>
-              <div class="t-sub">${fmtAgo(s.time)} · ${fmtBytes(s.size)}</div></div></label>`).join("") || `<div class="row muted">Noch keine Sicherung.</div>`}</div></div>
-      <div data-right></div></div>`;
+    `<div class="pb-split">
+      ${jbSection("Stände", jbSnaps(v.snapshots, "Die erste Sicherung läuft zur eingestellten Zeit – oder gleich mit „Jetzt sichern“."), { flush: true })}
+      <div class="pk-stack" data-right></div></div>`;
   const runBtn = qs("[data-lxrun]", el);
   if (runBtn) runBtn.onclick = () => run(runBtn, async () => { await POST(`/api/linuxservers/${enc(v.id)}/run`, {}); await started(); }, "Gestartet.");
   qsa('[name="snap"]', el).forEach((x) => x.onchange = () => { sel = +x.value; drawRight(); });
@@ -924,13 +1015,11 @@ function linuxDetailDraw(el, v, back, started) {
     const cmds = [`export PBS_REPOSITORY=${shq(`root@pam@${addr}:${v.store}`)}`,
       ...[...v.paths.map(linuxArchive), "info"].map((a) => `proxmox-backup-client restore ${shq(`host/${v.id}/${stamp}`)} ${a}.pxar ${shq(`/root/wiederherstellung/${a}`)}${opts}`)].join("\n");
     right.innerHTML = `<div data-browser></div>
-      <div class="panel"><div class="panel-head"><div class="panel-title">Auf der Kommandozeile zurückholen</div></div>
-        <div class="hint" style="margin-bottom:6px">Auf dem Server (oder einem Ersatz) mit proxmox-backup-client, angemeldet als root@pam des Backup-Servers (fragt nach dem Kennwort). Der Zugang des Servers selbst darf nur sichern.</div>${codeBlock(cmds)}
-        <p class="muted small">Neu aufbauen: dasselbe System installieren (Systeminfo → os-release.txt), Platten nach lsblk.txt und fstab.txt einrichten, Pakete aus packages.txt nachinstallieren, dann die Ordner zurückholen.</p></div>`;
-    bindCopy(right);
+      ${jbSection("Auf der Kommandozeile zurückholen", `<div class="pk-stack"><p class="pk-help">Auf dem Server (oder einem Ersatz) mit proxmox-backup-client, angemeldet als root@pam des Backup-Servers (fragt nach dem Kennwort). Der Zugang des Servers selbst darf nur sichern.</p>${codeBlock(cmds)}
+        <p class="pk-muted pk-small">Neu aufbauen: dasselbe System installieren (Systeminfo → os-release.txt), Platten nach lsblk.txt und fstab.txt einrichten, Pakete aus packages.txt nachinstallieren, dann die Ordner zurückholen.</p></div>`)}`;
     const box = qs("[data-browser]", right);
-    if (!can("admin")) box.innerHTML = `<div class="panel">${callout("", "Nur für Administratoren", "Sicherungen von Servern enthalten Kennwörter und Schlüssel.")}</div>`;
-    else if (!cl) box.innerHTML = `<div class="panel">${callout("", "Dateien ansehen braucht Proxmox VE", "Proxmox VE öffnet die Sicherung zum Durchsehen. Ohne Verbindung bleibt die Kommandozeile.")}</div>`;
+    if (!can("admin")) box.innerHTML = callout("", "Nur für Administratoren", "Sicherungen von Servern enthalten Kennwörter und Schlüssel.");
+    else if (!cl) box.innerHTML = callout("", "Dateien ansehen braucht Proxmox VE", "Proxmox VE öffnet die Sicherung zum Durchsehen. Ohne Verbindung bleibt die Kommandozeile.");
     else if (sel) browse = fileBrowser(box, queryAt(sel), null, "host", browse || { stack: [{ name: v.name, path: "" }] }, sel, ver, "Dateien");
   };
   drawRight();
@@ -952,8 +1041,8 @@ function netCSV(flows) {
 
 PAGES["/netzwerk"] = async (el, token) => {
   const head = pageHead("Netzwerk & Ports", "Wer mit wem spricht, auf welchem Port und in welche Richtung – aus der aktuellen Einrichtung. Freizugeben ist nur der Aufbau der Verbindung; Antworten gehören dazu.",
-    `<button class="btn gray" type="button" data-csv disabled>${icon("download")} Als CSV</button><button class="btn" type="button" data-check disabled>${icon("check")} Verbindungen prüfen</button>`);
-  el.innerHTML = head + `<div data-net><div class="panel"><div class="row flex"><span class="spinner"></span> Lade …</div></div></div>`;
+    `<button class="pk-btn pk-btn--plain" type="button" data-csv disabled>${icon("download")} Als CSV</button><button class="pk-btn" type="button" data-check disabled>${icon("check")} Verbindungen prüfen</button>`);
+  el.innerHTML = head + `<div class="pk-stack" data-net>${loadingPanel()}</div>`;
   const box = qs("[data-net]", el);
   let by = "from", data = await GET("/api/network");
   if (token !== pageToken) return;
@@ -972,18 +1061,17 @@ PAGES["/netzwerk"] = async (el, token) => {
     const open = data.flows.filter((f) => f.status === "ok").length, unknown = data.flows.filter((f) => f.status === "unknown").length;
     const rest = `${open} erreichbar, ${unknown} von hier nicht prüfbar.`;
     const result = !checked ? "" : need.length
-      ? callout("red", need.length === 1 ? "Eine nötige Verbindung kommt nicht zustande" : `${need.length} nötige Verbindungen kommen nicht zustande`, need.map((f) => `<b>${esc(f.from)} → ${esc(f.to)}</b>, ${esc(f.proto)} ${esc(f.port)}: ${esc(f.note)}`).join("<br>") + `<br>${rest}`)
+      ? callout("red", need.length === 1 ? "Eine nötige Verbindung kommt nicht zustande" : `${need.length} nötige Verbindungen kommen nicht zustande`, need.map((f) => `<b class="pb-inline">${esc(f.from)} → ${esc(f.to)}</b>, ${esc(f.proto)} ${esc(f.port)}: ${esc(f.note)}`).join("<br>") + `<br>${rest}`)
       : callout("green", "Alle prüfbaren nötigen Verbindungen stehen", rest + (failed.length ? ` ${failed.length} nur bei Bedarf nötige ${failed.length === 1 ? "ist" : "sind"} nicht erreichbar.` : ""));
-    box.innerHTML = (data.problems.length ? callout("yellow", "Liste unvollständig", `Nicht erreichbar, deshalb fehlen deren weitere Verbindungen:<br>${data.problems.map(esc).join("<br>")}`) : "") + result +
-      `<div class="seg net-by" role="group" aria-label="Gruppieren">${[["from", "Ausgehend: wer verbindet sich"], ["to", "Eingehend: wer wird erreicht"]].map(([k, l]) => `<button type="button" data-by="${k}" aria-pressed="${k === by}">${l}</button>`).join("")}</div>` +
-      [...groups.values()].map((g) => `<section class="panel flush net-group"><div class="panel-head"><div class="panel-title">${icon(NET_KIND[g.kind])} ${esc(g.name)}</div><div class="t-sub mono net-addrs">${[...g.addrs].map(esc).join(", ")}</div></div>
-        <div class="table-wrap"><table class="resp net${checked ? " checked" : ""}"><thead><tr><th>${by === "from" ? "Verbindet sich zu" : "Wird erreicht von"}</th><th>Port</th><th>Wofür</th>${checked ? "<th>Prüfung</th>" : ""}</tr></thead><tbody>
-        ${g.flows.map((f) => `<tr>
-          <td data-l="${by === "from" ? "Zu" : "Von"}"><div class="net-peer"><span class="net-dir" aria-hidden="true">${by === "from" ? "→" : "←"}</span><div><div class="t-main">${esc(f[other])}</div><div class="t-sub mono">${f[other + "_addrs"].map(esc).join("<br>")}</div></div></div></td>
-          <td data-l="Port"><span class="mono net-port">${esc(f.proto)} ${esc(f.port)}</span></td>
-          <td data-l="Wofür"><div>${esc(f.use)}${f.optional ? ` <span class="tag">nur bei Bedarf</span>` : ""}</div></td>
-          ${checked ? `<td data-l="Prüfung"><div>${pill(NET_STATUS[f.status][0], f.status === "fail" && f.optional ? "yellow" : NET_STATUS[f.status][1])}${f.note ? `<div class="t-sub">${esc(f.note)}</div>` : ""}</div></td>` : ""}</tr>`).join("")}
-        </tbody></table></div></section>`).join("");
+    jbRedraw(box, (data.problems.length ? callout("yellow", "Liste unvollständig", `Nicht erreichbar, deshalb fehlen deren weitere Verbindungen:<br>${data.problems.map(esc).join("<br>")}`) : "") + result +
+      `<div>${jbSegs("Gruppieren", [["from", "Ausgehend: wer verbindet sich"], ["to", "Eingehend: wer wird erreicht"]], by, "by")}</div>` +
+      [...groups.values()].map((g, i) => `<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><div class="pb-head"><h2 class="pk-panel__title pb-net__title pk-break--any">${icon(NET_KIND[g.kind])} ${esc(g.name)}</h2><p class="pk-mono pk-muted pk-small">${[...g.addrs].map((a) => `<span class="pk-nowrap">${esc(a)}</span>`).join(", ")}</p></div></div>
+        ${tableWrap(sortTh(by === "from" ? "Verbindet sich zu" : "Wird erreicht von") + sortTh("Port") + sortTh("Wofür") + (checked ? sortTh("Prüfung") : ""),
+          g.flows.map((f) => `<tr>
+          <td class="pk-break--any"><span class="pb-net__dir" aria-hidden="true">${by === "from" ? "→" : "←"}</span> ${esc(f[other])}<small class="pk-mono">${f[other + "_addrs"].map((a) => `<span class="pk-nowrap">${esc(a)}</span>`).join("<br>")}</small></td>
+          <td data-label="Port" class="pk-mono pk-nowrap">${esc(f.proto)} ${esc(f.port)}</td>
+          <td data-label="Wofür" class="pk-break--any">${esc(f.use)}${f.optional ? ` <span class="pk-tag">nur bei Bedarf</span>` : ""}</td>
+          ${checked ? `<td data-label="Prüfung">${f.status ? pill(...NET_STATUS[f.status]) : NONE}${f.note ? `<small class="pk-break--any">${esc(f.note)}</small>` : ""}</td>` : ""}</tr>`).join(""), "", `data-table="net-${by}-${i}"`)}</section>`).join(""));
     qsa("[data-by]", box).forEach((b) => b.onclick = () => { by = b.dataset.by; draw(); qs(`[data-by="${by}"]`, box).focus(); });
   };
   const csv = qs("[data-csv]", el), check = qs("[data-check]", el);
@@ -1010,46 +1098,43 @@ PAGES["/netzwerk"] = async (el, token) => {
 function handbookCallout(st) {
   if (st.state === "never") return callout("yellow", "Noch nicht ausgedruckt", "Ansehen, ausdrucken (oder als PDF speichern) und außer Haus aufbewahren – danach „Als ausgedruckt vermerken“. Dann meldet sich die Appliance, sobald der Ausdruck nicht mehr stimmt.");
   if (st.state === "changed") return callout("yellow", `Seit dem Ausdruck vom ${fmtTime(st.printed_at, true).slice(0, 10)} geändert`, `Neu ist: ${esc(st.changed.join(", "))}. Bitte neu ausdrucken und den alten Ausdruck vernichten.`
-    + ((st.details || []).length ? `<ul class="hb-diff">${st.details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : ""));
+    + ((st.details || []).length ? `<ul class="pk-bullets">${st.details.map((d) => `<li class="pk-break--any">${esc(d)}</li>`).join("")}</ul>` : ""));
   if (st.state === "old") return callout("yellow", "Ausdruck älter als ein halbes Jahr", `Zuletzt ausgedruckt am ${fmtTime(st.printed_at, true).slice(0, 10)}. Einmal durchsehen, Ansprechpartner prüfen und neu ausdrucken.`);
   return callout("green", `Ausdruck vom ${fmtTime(st.printed_at, true).slice(0, 10)} ist aktuell`, `Vermerkt von ${esc(st.printed_by || "–")}. Die Appliance prüft alle sechs Stunden, ob sich etwas geändert hat.`);
 }
 
 PAGES["/notfallhandbuch"] = async (el, token) => {
-  const head = (r) => pageHead("Notfallhandbuch", "Alles für den Ernstfall auf Papier: wo welcher Server liegt, Adressen, Platten und Wechselplan, Schlüssel-Fingerabdrücke und was bei welchem Ausfall zu tun ist. Ohne Passwörter und ohne Schlüssel.",
-    `<a class="btn gray" href="/api/handbook/document" target="_blank" rel="noopener">${icon("external")} Ansehen und drucken</a>
-     <button class="btn" type="button" data-printed>${icon("check")} Als ausgedruckt vermerken</button>`);
-  el.innerHTML = head() + `<div class="panel"><div class="row flex"><span class="spinner"></span> Lade …</div></div>`;
+  const head = () => pageHead("Notfallhandbuch", "Alles für den Ernstfall auf Papier: wo welcher Server liegt, Adressen, Platten und Wechselplan, Schlüssel-Fingerabdrücke und was bei welchem Ausfall zu tun ist. Ohne Passwörter und ohne Schlüssel.",
+    `<a class="pk-btn pk-btn--plain" href="/api/handbook/document" target="_blank" rel="noopener">${icon("external")} Ansehen und drucken</a>
+     <button class="pk-btn" type="button" data-printed>${icon("check")} Als ausgedruckt vermerken</button>`);
+  el.innerHTML = head() + loadingPanel();
   const draw = (r) => {
     const n = r.counts;
-    el.innerHTML = head(r) + handbookCallout(r.status) +
-      (r.problems.length ? `<div class="mt">${callout("red", "Nicht alles erreichbar", "Diese Angaben fehlen im Handbuch: " + esc(r.problems.join("; ")))}</div>` : "") +
-      `<div class="grid">
-        <div class="panel"><div class="panel-head"><div class="panel-title">Eigene Angaben</div></div>
-          <p class="panel-intro">Stehen ganz vorn im Handbuch. Was hier fehlt, sucht im Ernstfall niemand mehr in Ruhe heraus.</p>
-          <form data-hb class="form-grid">
+    el.innerHTML = head() + handbookCallout(r.status) +
+      (r.problems.length ? callout("red", "Nicht alles erreichbar", "Diese Angaben fehlen im Handbuch: " + esc(r.problems.join("; "))) : "") +
+      `<div class="pk-grid pk-grid--l">
+        ${jbSection("Eigene Angaben", `<form class="pk-form" data-hb novalidate>
+            ${formError()}
             ${field({ name: "contacts", label: "Ansprechpartner", type: "textarea", rows: 4, value: r.contacts, wide: true, placeholder: "IT-Dienstleister Muster GmbH, 0123 456789 (24 h)\nGeschäftsführung: …" })}
             ${field({ name: "order", label: "Reihenfolge beim Wiederherstellen", type: "textarea", rows: 4, value: r.order, wide: true, placeholder: "1. 100 dc01 (Anmeldung)\n2. 101 sql01 (Warenwirtschaft)\n3. Dateiserver" })}
             ${field({ name: "notes", label: "Wo liegt was", type: "textarea", rows: 4, value: r.notes, wide: true, placeholder: "Wechselplatten: Tresor Büro, Platte B bei Frau …\nUmschlag mit Wiederherstellungs-Passwort und Papierschlüssel: Bankschließfach" })}
-            <div class="wide flex" style="justify-content:flex-end"><button class="btn" type="submit">Speichern</button></div>
-          </form></div>
-        <div class="panel"><div class="panel-head"><div class="panel-title">Inhalt</div></div>
-          <div class="rows">
+            ${saveRow()}
+          </form>`, { sub: "Stehen ganz vorn im Handbuch. Was hier fehlt, sucht im Ernstfall niemand mehr in Ruhe heraus." })}
+        ${jbSection("Inhalt", `<ul class="pk-list">
             ${[["1. Im Notfall", `Ansprechpartner, Reihenfolge, Aufbewahrung${n.nobackup ? `, ${n.nobackup} bewusst nicht gesichert mit Grund` : ""}`], ["2. Was tun, wenn …", "VM kaputt, Knoten weg, Appliance weg, alles weg"], ["3.–4. Appliance und Backup-Server", `${n.servers} Server mit Adresse, Fingerabdruck und Datastores`],
               ["5. Proxmox VE", `${n.clusters} ${n.clusters === 1 ? "Verbindung" : "Verbindungen"}: Knoten, Host-Sicherung, Speicher, Löschschutz`], ["6. Wo liegt welcher Server", `${n.guests} VMs und Container`],
               ["7. Platten", `${n.rotations} ${n.rotations === 1 ? "Wechselsatz" : "Wechselsätze"} mit Wechselplan, ${n.archives ? n.archives + " Archiv-" + (n.archives === 1 ? "Platte" : "Platten") : "keine Archiv-Platten"}`], ["8. Schlüssel", n.keys ? `${n.keys} Fingerabdrücke zum Vergleichen` : "keine – unverschlüsselt"], ["Konten", "Benutzer und Rollen, ohne Passwörter"]]
-              .map(([t, d]) => `<div class="row"><div class="grow"><div class="title"><b>${esc(t)}</b></div><div class="t-sub">${esc(d)}</div></div></div>`).join("")}
-          </div></div></div>`;
-    const f = qs("[data-hb]", el);
-    f.onsubmit = async (e) => {
-      e.preventDefault();
-      const btn = qs('[type="submit"]', f);
-      run(btn, async () => draw(await PUT("/api/handbook", formValues(f))), "Gespeichert – bitte neu ausdrucken.");
-    };
+              .map(([t, d]) => `<li><div><b>${esc(t)}</b><small>${esc(d)}</small></div></li>`).join("")}
+          </ul>`, { flush: true })}</div>`;
+    formSubmit(qs("[data-hb]", el), async (v) => {
+      const r2 = await PUT("/api/handbook", v);
+      toast("Gespeichert – bitte neu ausdrucken.");
+      if (token === pageToken) draw(r2);
+    });
     const pb = qs("[data-printed]", el);
     pb.onclick = async () => {
-      if (await confirmDialog({ title: "Als ausgedruckt vermerken?", text: "Erst bestätigen, wenn der aktuelle Stand ausgedruckt (oder als PDF abgelegt) und außer Haus ist. Ab jetzt meldet sich die Appliance, sobald sich etwas Wichtiges ändert.", button: "Vermerken", tone: "", ic: "check" }))
-        run(pb, async () => { await POST("/api/handbook/printed"); draw(await GET("/api/handbook")); }, "Vermerkt.");
+      if (await confirmDialog({ title: "Als ausgedruckt vermerken?", text: "Erst bestätigen, wenn der aktuelle Stand ausgedruckt (oder als PDF abgelegt) und außer Haus ist. Ab jetzt meldet sich die Appliance, sobald sich etwas Wichtiges ändert.", button: "Vermerken", tone: "" }))
+        run(pb, async () => { await POST("/api/handbook/printed"); const r2 = await GET("/api/handbook"); if (token === pageToken && !unsaved()) draw(r2); }, "Vermerkt.");
     };
   };
   const r = await GET("/api/handbook");
@@ -1064,7 +1149,7 @@ const TASK_KINDS = [["backup", "sicherungen", "Sicherungen", "archive"], ["copy"
   ["restore", "wiederherstellungen", "Wiederherstellungen", "restore"], ["other", "sonstiges", "Sonstiges", "list"], ["changes", "aenderungen", "Änderungen", "pencil"]];
 const TASK_STATES = [["", "", "Alle"], ["error", "fehler", "Fehler"], ["running", "laufend", "Laufend"]];
 const TASK_DAYS = [[1, "24 Std."], [7, "7 Tage"], [30, "30 Tage"]];
-const TASK_RESULT = { ok: ["OK", "green"], warning: ["Warnung", "amber"], error: ["Fehler", "rose"], running: ["Läuft", "blue"] };
+const TASK_RESULT = { ok: ["Erfolgreich", "green"], warning: ["Warnung", "yellow"], error: ["Fehlgeschlagen", "red"], running: ["Wird ausgeführt", "blue"] };
 
 PAGES["/aufgaben"] = async (el, token) => {
   const p0 = new URLSearchParams(location.search), old = p0.get("filter") || "";
@@ -1091,14 +1176,15 @@ PAGES["/aufgaben"] = async (el, token) => {
     if (token !== pageToken || my !== seq) return;
     r = got;
     f.page = r.page;
-    draw();
+    keepView(el, draw);
   };
+  const list = () => qs("[data-list]", el);
   const change = (x) => {
     if (token !== pageToken) return; // the search box timer fired after leaving the page
     Object.assign(f, { page: 1 }, x);
     address(); controls();
-    qs("[data-list]", el).classList.add("loading");
-    return load().catch((e) => { qs("[data-list]", el).classList.remove("loading"); toastErr(e); });
+    list().setAttribute("aria-busy", "true");
+    return load().catch((e) => { list().removeAttribute("aria-busy"); toastErr(e); });
   };
   const controls = () => {
     qsa("[data-state]", el).forEach((b) => b.setAttribute("aria-pressed", b.dataset.state === f.state));
@@ -1109,29 +1195,33 @@ PAGES["/aufgaben"] = async (el, token) => {
   const tile = ([kind, , label, ic]) => {
     const ch = kind === "changes", k = ch ? r.changes : r.kinds.find((x) => x.kind === kind);
     if (!k || (kind === "other" && !k.count && f.kind !== kind)) return "";
-    const last = k.last, when = !last ? "" : !ch && last.result === "running" ? "läuft gerade" : fmtAgo(ch ? last.ts : last.endtime || last.starttime);
-    const tone = !last || ch ? "" : TASK_RESULT[last.result][1];
+    const last = k.last, when = !last ? "–" : !ch && last.result === "running" ? "läuft gerade" : fmtAgo(ch ? last.ts : last.endtime || last.starttime);
+    const tn = !last || ch ? "" : TASK_RESULT[last.result][1];
     const sub = !last ? `keine ${f.days === 1 ? "in 24 Std." : `in ${f.days} Tagen`}` : ch ? `${last.user} · ${k.count} insgesamt` : k.errors ? `${k.errors} Fehler in ${f.days === 1 ? "24 Std." : `${f.days} Tagen`}` : last.result === "warning" ? "mit Warnung" : last.result === "running" ? `${k.running} ${k.running === 1 ? "Aufgabe" : "Aufgaben"}` : "erfolgreich";
-    return `<button type="button" class="tk-tile" data-kind="${kind}" aria-pressed="${f.kind === kind}"${last && ch ? ` title="${esc(last.action)}"` : ""}><span class="tk-name">${icon(ic)} ${label}</span>
-      <span class="tk-when">${tone ? `<span class="chain-dot ${tone}" aria-hidden="true"></span>` : ""}${last ? esc(when) : "–"}</span><span class="tk-sub${k.errors ? " bad" : ""}">${esc(sub)}</span></button>`;
+    return `<button type="button" class="pk-tile" data-kind="${kind}" aria-pressed="${f.kind === kind}"${last && ch ? ` data-pk-tip="${esc(last.action)}"` : ""}><span class="pk-tile__icon${tn ? " pk-tile__icon--" + tn : ""}">${icon(ic)}</span>
+      <span><small>${esc(label)}</small><b>${esc(when)}</b><small${k.errors ? ' class="pb-bad"' : ""}>${esc(sub)}</small></span></button>`;
   };
   const subject = (t) => [t.guest, t.target].filter(Boolean).map(esc).join(" · ") || (t.type === "vzdump" ? "mehrere Gäste" : esc(t.id || ""));
-  const clock = (a, b) => `${fmtTime(a, true)}${b && b - a >= 60 ? `<div class="t-sub">bis ${fmtTime(b, true).slice(0, 10) === fmtTime(a, true).slice(0, 10) ? hmOf(b) : fmtTime(b, true)}</div>` : ""}`;
-  const taskRow = (t, sub) => `<tr class="tk-row${sub ? " tk-part" : ""}" data-task="${esc(t.source)}|${esc(t.upid)}|${esc(taskLabel(t.type) + " " + (t.guest || t.target || t.id || ""))}"><td data-l="Start" class="nowrap">${clock(t.starttime, t.endtime)}</td>
-      <td data-l="Aufgabe"><button class="tk-open" type="button">${sub ? subject(t) : esc(taskLabel(t.type))}</button>${sub ? "" : `<div class="t-sub">${subject(t)}</div>`}</td>
-      <td data-l="Server">${esc(t.server)}${t.node && t.node !== t.server && t.node !== "localhost" ? `<div class="t-sub">${esc(t.node)}</div>` : ""}</td>
-      <td data-l="Dauer" class="nowrap">${t.endtime ? fmtDur(t.starttime, t.endtime) : "…"}</td>
-      <td data-l="Status">${taskPill(t)}${t.endtime && t.status !== "OK" ? `<div class="t-sub">${esc((t.note || t.status).replace(/^ohne Befund: /, ""))}</div>` : ""}</td></tr>`;
+  const clock = (a, b) => `${fmtTime(a, true)}${b && b - a >= 60 ? `<small>bis ${fmtTime(b, true).slice(0, 10) === fmtTime(a, true).slice(0, 10) ? hmOf(b) : fmtTime(b, true)}</small>` : ""}`;
+  const serverCell = (name, node) => `${esc(name)}${node ? `<small>${esc(node)}</small>` : ""}`;
+  const taskRow = (t, sub) => {
+    const node = t.node && t.node !== t.server && t.node !== "localhost" ? t.node : "";
+    return `<tr class="pb-rowlink${sub ? " pb-tk-part" : ""}" data-task="${esc(t.source)}|${esc(t.upid)}|${esc(taskLabel(t.type) + " " + (t.guest || t.target || t.id || ""))}"><td class="pk-nowrap">${clock(t.starttime, t.endtime)}</td>
+      <td data-label="Aufgabe" class="pk-break--any"><button class="pk-link" type="button">${sub ? subject(t) : esc(taskLabel(t.type))}</button>${sub ? "" : `<small>${subject(t)}</small>`}<small class="pk-alt-800">${esc(t.server)}</small></td>
+      <td data-label="Server" class="pk-col-800 pk-break--any">${serverCell(t.server, node)}</td>
+      <td data-label="Dauer" class="pk-table__num">${t.endtime ? fmtDur(t.starttime, t.endtime) : "…"}</td>
+      <td data-label="Status">${taskPill(t)}${t.endtime && t.status !== "OK" ? `<small class="pk-break--any">${esc((t.note || t.status).replace(/^ohne Befund: /, ""))}</small>` : ""}</td></tr>`;
+  };
   const lineRow = (l) => {
     if (l.count === 1) return taskRow(l.tasks[0]);
     const key = l.type + l.tasks[l.tasks.length - 1].upid, on = open.has(key), guests = new Set(l.tasks.map((t) => t.guest).filter(Boolean)).size, target = l.tasks[0].target;
     const nodes = l.tasks[0].source.startsWith("pve:") ? [...new Set(l.tasks.map((t) => t.node))].sort().join(", ") : "";
     const what = [guests ? `${guests} ${guests === 1 ? "Gast" : "Gäste"}` : "", target, nodes && `auf ${nodes}`].filter(Boolean).map(esc).join(" · ");
     const fine = l.count - l.errors - l.warns;
-    return `<tr class="tk-row" data-line="${esc(key)}"><td data-l="Start" class="nowrap">${clock(l.start, l.end)}</td>
-      <td data-l="Aufgabe"><button class="tk-open" type="button" aria-expanded="${on}">${esc(taskLabel(l.type))} <span class="tk-count">${l.count} ×</span> ${icon("chevron-down")}</button><div class="t-sub">${what}</div></td>
-      <td data-l="Server">${esc(l.server)}</td><td data-l="Dauer" class="nowrap">${fmtDur(l.start, l.end)}</td>
-      <td data-l="Status">${l.errors ? pill(`${l.errors} Fehler`, "rose") : l.warns ? pill(`${l.warns} ${l.warns === 1 ? "Warnung" : "Warnungen"}`, "amber") : pill("Alle OK", "green")}${l.errors || l.warns ? `<div class="t-sub">${fine} von ${l.count} OK</div>` : ""}</td></tr>` + (on ? l.tasks.map((t) => taskRow(t, true)).join("") : "");
+    return `<tr class="pb-rowlink" data-line="${esc(key)}"><td class="pk-nowrap">${clock(l.start, l.end)}</td>
+      <td data-label="Aufgabe" class="pk-break--any"><button class="pk-link pb-tk-open" type="button" aria-expanded="${on}">${esc(taskLabel(l.type))} <span class="pk-muted">${l.count} ×</span> ${icon("chevron-down")}</button><small>${what}</small><small class="pk-alt-800">${esc(l.server)}</small></td>
+      <td data-label="Server" class="pk-col-800 pk-break--any">${esc(l.server)}</td><td data-label="Dauer" class="pk-table__num">${fmtDur(l.start, l.end)}</td>
+      <td data-label="Status">${l.errors ? pill(`${l.errors} Fehler`, "red") : l.warns ? pill(`${l.warns} ${l.warns === 1 ? "Warnung" : "Warnungen"}`, "yellow") : pill("Alle erfolgreich", "green")}${l.errors || l.warns ? `<small>${fine} von ${l.count} erfolgreich</small>` : ""}</td></tr>` + (on ? l.tasks.map((t) => taskRow(t, true)).join("") : "");
   };
   const draw = () => {
     qs("[data-tiles]", el).innerHTML = TASK_KINDS.map(tile).join("");
@@ -1141,17 +1231,19 @@ PAGES["/aufgaben"] = async (el, token) => {
       qs(`[data-kind="${kind}"]`, el)?.focus();
     });
     const src = qs("[data-source]", el);
-    src.parentElement.hidden = r.sources.length < 2 || f.kind === "changes";
-    src.innerHTML = `<option value="">Alle Server</option>` + r.sources.map((s) => `<option value="${esc(s.id)}" ${s.id === f.source ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+    qs("[data-srcbox]", el).hidden = r.sources.length < 2 || f.kind === "changes";
+    const opts = `<option value="">Alle Server</option>` + r.sources.map((s) => `<option value="${esc(s.id)}" ${s.id === f.source ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+    if (src.dataset.opts !== opts) { src.innerHTML = opts; src.dataset.opts = opts; }
     const changes = f.kind === "changes", kindName = (TASK_KINDS.find((k) => k[0] === f.kind) || [])[2];
     const narrowed = f.kind || f.state || f.source || f.q;
-    const rows = changes ? (r.entries || []).map((e) => `<tr><td data-l="Zeit" class="nowrap">${fmtTime(e.ts, true)}</td><td data-l="Was"><div class="t-main">${esc(e.action)}</div>${e.target ? `<div class="t-sub">${esc(e.target)}</div>` : ""}</td><td data-l="Konto">${esc(e.user)}</td></tr>`).join("") : r.lines.map(lineRow).join("");
-    qs("[data-list]", el).innerHTML = (r.errors.length ? `<div class="flush-pad">${callout("yellow", "Nicht alles erreichbar", esc(r.errors.join(" · ")))}</div>` : "") +
-      (narrowed ? `<div class="tk-shown">${[kindName || "Alle Aufgaben", f.state && TASK_STATES.find((s) => s[0] === f.state)[2].toLowerCase() === "fehler" ? "nur Fehler" : f.state ? "nur laufende" : "", f.q && `„${f.q}“`].filter(Boolean).map(esc).join(" · ")}: ${r.total} ${period()} <button class="link-btn" type="button" data-reset>Filter zurücksetzen</button>${changes ? ` · <a href="/einstellungen/protokoll" data-go>Ganzes Protokoll mit Anmeldungen</a>` : ""}</div>` : "") +
-      (rows ? `<div class="table-wrap"><table class="resp tk-table"><thead><tr>${changes ? "<th>Zeit</th><th>Was</th><th>Konto</th>" : "<th>Start</th><th>Aufgabe</th><th>Server</th><th>Dauer</th><th>Status</th>"}</tr></thead><tbody>${rows}</tbody></table></div>`
-        : `<div class="flush-pad">${empty(f.state === "error" ? "Keine Fehler" : f.state === "running" ? "Gerade läuft nichts" : changes ? "Keine Änderungen" : "Keine Aufgaben", f.state === "running" ? "" : `Nichts ${period()}.`, "", f.state === "error" ? "check" : "list")}</div>`) +
-      (r.pages > 1 ? `<nav class="tk-pager" aria-label="Seiten"><button class="btn gray sm" type="button" data-go-page="${r.page - 1}" ${r.page <= 1 ? "disabled" : ""}>Neuere</button><span>Seite ${r.page} von ${r.pages}</span><button class="btn gray sm" type="button" data-go-page="${r.page + 1}" ${r.page >= r.pages ? "disabled" : ""}>Ältere</button></nav>` : "");
-    qs("[data-list]", el).classList.remove("loading");
+    const rows = changes ? (r.entries || []).map((e) => `<tr><td class="pk-nowrap">${fmtTime(e.ts, true)}</td><td data-label="Was" class="pk-break--any">${esc(e.action)}${e.target ? `<small>${esc(e.target)}</small>` : ""}</td><td data-label="Konto" class="pk-break--any">${esc(e.user)}</td></tr>`).join("") : r.lines.map(lineRow).join("");
+    list().innerHTML = (r.errors.length ? jbPad(callout("yellow", "Nicht alles erreichbar", esc(r.errors.join(" · ")))) : "") +
+      (narrowed ? `<p class="pk-pad pk-muted pk-small">${[kindName || "Alle Aufgaben", f.state && TASK_STATES.find((s) => s[0] === f.state)[2].toLowerCase() === "fehler" ? "nur Fehler" : f.state ? "nur laufende" : "", f.q && `„${f.q}“`].filter(Boolean).map(esc).join(" · ")}: ${int(r.total)} ${period()} · <button class="pk-link" type="button" data-reset>Filter zurücksetzen</button>${changes ? ` · <a href="/einstellungen/protokoll" data-go>Ganzes Protokoll mit Anmeldungen</a>` : ""}</p>` : "") +
+      (rows ? tableWrap(changes ? th("Zeit") + th("Was") + th("Konto") : th("Start") + th("Aufgabe") + th("Server", "pk-col-800") + th("Dauer", "pk-table__num") + th("Status"), rows)
+        : jbPad(empty(f.state === "error" ? "Keine Fehler" : f.state === "running" ? "Gerade läuft nichts" : changes ? "Keine Änderungen" : "Keine Aufgaben",
+          `Nichts ${period()}${f.state === "error" ? " – alles ist ohne Fehler gelaufen" : ""}.`, narrowed ? `<button class="pk-btn pk-btn--plain" type="button" data-reset>Filter zurücksetzen</button>` : "", f.state === "error" ? "check" : "list"))) +
+      (r.pages > 1 ? `<div class="pk-panel__foot"><span>Seite ${int(r.page)} von ${int(r.pages)}</span><div class="pk-pager"><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-go-page="${r.page - 1}" ${r.page <= 1 ? "disabled" : ""}>Neuere</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-go-page="${r.page + 1}" ${r.page >= r.pages ? "disabled" : ""}>Ältere</button></div></div>` : "");
+    list().removeAttribute("aria-busy");
     qsa("[data-task]", el).forEach((row) => row.onclick = () => { const [s, u, l] = row.dataset.task.split("|"); showTask(s, u, l); });
     qsa("[data-line]", el).forEach((row) => row.onclick = () => {
       const k = row.dataset.line;
@@ -1159,25 +1251,25 @@ PAGES["/aufgaben"] = async (el, token) => {
       draw();
       qs(`[data-line="${CSS.escape(k)}"] button`, el)?.focus({ preventScroll: true });
     });
-    const reset = qs("[data-reset]", el);
-    if (reset) reset.onclick = () => { qs("[data-q]", el).value = ""; change({ kind: "", state: "", source: "", q: "" }); };
+    qsa("[data-reset]", el).forEach((b) => b.onclick = () => { qs("[data-q]", el).value = ""; change({ kind: "", state: "", source: "", q: "" }); });
     qsa("[data-go-page]", el).forEach((b) => b.onclick = async () => {
       await change({ page: +b.dataset.goPage });
-      qs(".tk-panel", el).scrollIntoView({ block: "start" });
+      qs("[data-tkpanel]", el).scrollIntoView({ block: "start" });
     });
   };
   el.innerHTML = pageHead("Aufgaben", `Was auf den Backup-Servern und in Proxmox VE gelaufen ist${can("admin") ? " und wer hier etwas geändert hat" : ""}. Oben auswählen, was du sehen willst; ein Klick auf eine Zeile zeigt das Protokoll.`,
-    `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
-    `<div class="tk-tiles" role="group" aria-label="Art" data-tiles></div><div class="panel flush tk-panel"><div class="tk-head">
-      <div class="seg" role="group" aria-label="Zustand" data-notchanges>${TASK_STATES.map(([k, , l]) => `<button type="button" data-state="${k}">${l}</button>`).join("")}</div>
-      <div class="seg" role="group" aria-label="Zeitraum">${TASK_DAYS.map(([d, l]) => `<button type="button" data-days="${d}">${l}</button>`).join("")}</div>
-      <span class="spacer"></span><span><select data-source aria-label="Server"></select></span>
-      <input type="search" data-q placeholder="Suchen: Gast, Nummer, Datastore …" aria-label="Aufgaben suchen" value="${esc(f.q)}"></div>
-      <div data-list><div class="flush-pad flex"><span class="spinner"></span> Lade …</div></div></div>`;
+    `<button class="pk-btn pk-btn--plain" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
+    `<div class="pk-grid pk-grid--xs" role="group" aria-label="Art" data-tiles></div>
+    <section class="pk-panel pk-panel--flush" data-tkpanel><div class="pk-panel__head"><div class="pk-actions">
+        <span data-notchanges>${jbSegs("Zustand", TASK_STATES.map(([k, , l]) => [k, l]), f.state, "state")}</span>
+        ${jbSegs("Zeitraum", TASK_DAYS, f.days, "days")}</div>
+      <div class="pk-filters"><div class="pb-tk-src" data-srcbox><select class="pk-input" data-source aria-label="Server"></select></div>
+        <label class="pk-search">${icon("search")}<input class="pk-input" type="search" data-q placeholder="Gast, Nummer, Datastore …" aria-label="Aufgaben suchen" value="${esc(f.q)}"></label></div></div>
+      <div class="pk-reload" data-list><div class="pk-pad pk-actions" role="status"><span class="pk-spinner"></span> Wird geladen</div></div></section>`;
   controls();
   qsa("[data-state]", el).forEach((b) => b.onclick = () => change({ state: b.dataset.state }));
   qsa("[data-days]", el).forEach((b) => b.onclick = () => change({ days: +b.dataset.days }));
-  qs("[data-source]", el).onchange = (e) => change({ source: e.target.value });
+  qs("[data-source]", el).addEventListener("change", (e) => { if (e.target.value !== f.source) change({ source: e.target.value }); });
   let typing;
   qs("[data-q]", el).oninput = (e) => { clearTimeout(typing); typing = setTimeout(() => change({ q: e.target.value.trim() }), 300); };
   qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => load(true));
@@ -1188,8 +1280,12 @@ PAGES["/aufgaben"] = async (el, token) => {
 // ---------- Ereignisse ----------
 PAGES["/ereignisse"] = async (el, token) => {
   let sev = "", list = [], more = false;
+  const box = () => qs("[data-list]", el);
   const draw = () => {
-    qs("[data-list]", el).innerHTML = list.length ? `<div class="panel flush ev-panel">${eventTable(list)}</div>${more ? `<div style="text-align:center;margin:12px"><button class="btn gray" type="button" data-more>Ältere laden</button></div>` : ""}` : empty("Keine Ereignisse", "", "", "bell");
+    keepView(box(), () => {
+      box().innerHTML = list.length ? `<section class="pk-panel pk-panel--flush">${eventTable(list)}<div class="pk-panel__foot"><span>${list.length} ${list.length === 1 ? "Ereignis" : "Ereignisse"}${sev ? " · " + (sev === "warning" ? "ab Warnung" : "nur Kritisch") : ""}</span>${more ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-more>Ältere laden</button>` : ""}</div></section>`
+        : empty(sev ? "Keine Ereignisse dieser Stufe" : "Keine Ereignisse", sev ? "Mit „Alle Stufen“ stehen auch die übrigen hier." : "Hier steht, was die Appliance beobachtet: fehlgeschlagene Aufgaben, Wechselplatten, Freigaben, volle Datastores.", "", "bell");
+    });
     qsa("[data-ev]", el).forEach((row) => row.onclick = () => eventDialog(list.find((e) => e.id === +row.dataset.ev)));
     const m = qs("[data-more]", el);
     if (m) m.onclick = () => run(m, () => load(list[list.length - 1].id));
@@ -1212,8 +1308,8 @@ PAGES["/ereignisse"] = async (el, token) => {
     draw();
   };
   el.innerHTML = pageHead("Ereignisse", 'Was die Appliance beobachtet hat: fehlgeschlagene Aufgaben, Wechselplatten, Freigaben, volle Datastores. Wie davon berichtet wird, stellst du unter <a href="/benachrichtigungen" data-go>Benachrichtigungen</a> ein.',
-    `<select data-sev aria-label="Schweregrad" style="width:auto"><option value="">Alle Stufen</option><option value="warning">ab Warnung</option><option value="critical">nur Kritisch</option></select>`) + `<div data-list></div>`;
-  qs("[data-sev]", el).onchange = (e) => { sev = e.target.value; load(); };
+    `<div class="pb-ev-sev"><select class="pk-input" data-sev aria-label="Schweregrad"><option value="">Alle Stufen</option><option value="warning">ab Warnung</option><option value="critical">nur Kritisch</option></select></div>`) + `<div data-list>${loadingPanel()}</div>`;
+  qs("[data-sev]", el).addEventListener("change", (e) => { if (e.target.value === sev) return; sev = e.target.value; load().catch(toastErr); });
   await load();
   every(30000, token, refresh);
 };
