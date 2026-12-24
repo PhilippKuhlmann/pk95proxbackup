@@ -310,6 +310,16 @@ func (c *Core) measureSpace(ctx context.Context, serverID, store string) (StoreS
 	case cfg.Path == "":
 		return out, errors.New("Pfad des Datastores unbekannt")
 	}
+	dir := cfg.Path
+	if cfg.BackingDevice != "" {
+		// a removable disk: measure only the folder the check confirms as its datastore
+		if dir, err = c.checkStoreDir(ctx, pbs, serverID, store); err != nil {
+			return out, err
+		}
+		if dir == "" {
+			return out, errors.New("Ohne SSH-Zugang lässt sich der Datastore auf der Platte nicht prüfen.")
+		}
+	}
 	run, err := c.Runner(srv)
 	if err != nil {
 		return out, err
@@ -320,7 +330,7 @@ func (c *Core) measureSpace(ctx context.Context, serverID, store string) (StoreS
 	case *hostexec.SSH:
 		r.Timeout = spaceTimeout
 	}
-	text, err := run.Run(ctx, "perl", "-e", spaceScript, "--", storeRoot(*cfg)) // a path is never a switch
+	text, err := run.Run(ctx, "perl", "-e", spaceScript, "--", dir) // a path is never a switch
 	if err != nil {
 		return out, fmt.Errorf("Messung auf %s: %w", srv.Name, err)
 	}
