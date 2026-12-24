@@ -363,3 +363,39 @@ tr[data-ev] { cursor: pointer; }
 }
 
 /* ---------- settings.js ---------- */
+/* a form of settings (780 px at most) with a column beside it for testing and looking, from 1280 px */
+.pb-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-items: start; }
+.pb-cols > * { min-width: 0; }
+.pb-cols > :first-child { max-width: 780px; }
+@media (min-width: 1280px) { .pb-cols { grid-template-columns: minmax(0, 780px) minmax(280px, 380px); } }
+/* parts of one card (one server, one cluster) divided by a line */
+.pb-sect + .pb-sect { padding-top: var(--pk-space-3); border-top: 1px solid var(--pk-line-soft); }
+.pb-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 12px; }
+.pb-head > :first-child { flex: 1 1 200px; min-width: 0; }
+.pb-head small { display: block; }
+/* a setting with a switcher that moves below its words on narrow screens */
+.pb-setting--wrap { flex-wrap: wrap; gap: 8px 20px; }
+.pb-setting--wrap > span { flex: 1 1 220px; min-width: 0; }
+/* missing block: QR code (white, also in the dark theme) with the steps beside it */
+.pb-qrrow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; justify-items: start; }
+@media (min-width: 560px) { .pb-qrrow { grid-template-columns: 200px minmax(0, 1fr); align-items: start; } }
+.pb-qr { width: 200px; padding: 4px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: light-dark(var(--pk-panel), var(--pk-ink)); }
+.pb-qr svg { display: block; width: 100%; height: auto; }
+.pb-steplist { display: grid; gap: 8px; min-width: 0; list-style: decimal; }
+/* missing block: steps of a running process (done ones with a check, the current one bold) */
+.pb-steps { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.pb-steps li { display: inline-flex; align-items: center; gap: 4px; }
+.pb-steps .pk-icon { width: 14px; height: 14px; stroke-width: 2.5; }
+.pb-steps__done { color: var(--pk-green-text); }
+.pb-steps__on { color: var(--pk-ink); font-weight: 700; }
+/* the logo of the monthly report on paper */
+.pb-logo { padding: 8px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: light-dark(var(--pk-panel), var(--pk-ink)); }
+.pb-logo img { display: block; max-width: 220px; max-height: 64px; }
+/* missing block: a card row with more than three icon buttons puts them below its values under 640 px */
+@media (max-width: 640px) {
+  .pb-manyacts.pk-table--stack td.pk-table__act { position: static; margin-top: 6px; text-align: left; }
+  .pb-manyacts.pk-table--stack tr > td:first-child { padding-right: 0 !important; } /* beats the padding for three buttons */
+}
+/* the tabs of a page with many of them wrap instead of hiding some */
+.pb-tabs > .pk-tabs { flex-wrap: wrap; }
+.pb-hide-empty:empty { display: none; }
