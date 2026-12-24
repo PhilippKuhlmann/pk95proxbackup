@@ -91,6 +91,7 @@ func (s *Server) noteProxy(r *http.Request, role string) {
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer recovered(w, r)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "same-origin")
@@ -712,29 +713,4 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	ok(w)
 }
 
-// ---- static ----
-
-func (s *Server) static() http.Handler {
-	files := http.FileServerFS(s.Web)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			writeErr(w, http.StatusNotFound, "Unbekannter Pfad.")
-			return
-		}
-		p := strings.TrimPrefix(r.URL.Path, "/")
-		if p == "" || !strings.Contains(p, ".") {
-			// SPA: every page path serves index.html
-			r2 := r.Clone(r.Context())
-			r2.URL.Path = "/"
-			w.Header().Set("Cache-Control", "no-cache")
-			files.ServeHTTP(w, r2)
-			return
-		}
-		if strings.HasPrefix(p, "fonts/") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			w.Header().Set("Cache-Control", "no-cache")
-		}
-		files.ServeHTTP(w, r)
-	})
-}
+// ---- static: see pages.go ----

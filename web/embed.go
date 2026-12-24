@@ -3,8 +3,8 @@ package web
 
 import "embed"
 
-// FS contains index.html, app.js, style.css, theme.js, the logo, the fonts and the pictures of
-// the sign-in page (plans, copied unchanged from PK95 Core: ui-kit/dist/plans).
+// FS contains the web UI: ui is an unchanged copy of the PK95 Design package (only the logo and
+// the drawings of this app kept), everything else is ours. helpers.js comes from PK95 Zentrale.
 //
-//go:embed index.html app.js style.css theme.js logo.svg fonts plans
+//go:embed index.html helpers.js app.js overview.js servers.js storage.js guests.js jobs.js settings.js proxbackup.css ui
 var FS embed.FS

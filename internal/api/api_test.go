@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -190,13 +191,51 @@ func TestRestoreNeedsStorage(t *testing.T) {
 
 func TestStaticSPA(t *testing.T) {
 	cl, _ := setup(t)
-	for _, p := range []string{"/", "/wechselplatten", "/app.js", "/style.css", "/fonts/SpaceGrotesk-Regular.woff2"} {
+	for _, p := range []string{"/", "/wechselplatten", "/linux-server", "/app.js", "/helpers.js", "/proxbackup.css", "/ui/pk95-ui.css", "/ui/pk95-ui.js", "/ui/fonts/SpaceGrotesk-Regular.woff2", "/ui/logos/proxbackup.svg"} {
 		resp, err := cl.http.Get(cl.base + p)
 		if err != nil || resp.StatusCode != 200 {
 			t.Fatalf("%s: %v %v", p, err, resp.StatusCode)
 		}
 		resp.Body.Close()
 	}
+	// a file that does not exist gets the error page of the design, the API its JSON
+	resp, err := cl.http.Get(cl.base + "/nichtda.js")
+	if err != nil || resp.StatusCode != 404 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("missing file: %v %v", err, resp)
+	}
+	resp.Body.Close()
+	if code, out := cl.do("GET", "/api/nichtda", nil, false); code != 404 || out["error"] == nil {
+		t.Fatalf("missing API path: %d %v", code, out)
+	}
+}
+
+// After an update the browser must not show old files: index.html names every file with ?v=,
+// the hash of all files, and those are cached for good; the page itself is revalidated.
+func TestStaticVersioned(t *testing.T) {
+	cl, _ := setup(t)
+	resp, err := cl.http.Get(cl.base + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("index cache: %q", resp.Header.Get("Cache-Control"))
+	}
+	m := regexp.MustCompile(`/ui/pk95-ui\.js\?v=([0-9a-f]{12})"`).FindSubmatch(b)
+	if m == nil || strings.Contains(string(b), "?v=0\"") {
+		t.Fatalf("no version in index.html:\n%s", b)
+	}
+	resp, err = cl.http.Get(cl.base + "/ui/pk95-ui.js?v=" + string(m[1]))
+	if err != nil || resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("versioned file: %v %v", err, resp.Header)
+	}
+	resp.Body.Close()
+	resp, err = cl.http.Get(cl.base + "/ui/pk95-ui.js")
+	if err != nil || resp.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("file without version: %v %v", err, resp.Header)
+	}
+	resp.Body.Close()
 }
 
 func TestReverseProxy(t *testing.T) {

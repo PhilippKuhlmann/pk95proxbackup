@@ -1,0 +1,246 @@
+// PK95 ProxBackup web UI: the overview page, and the event list and software state other pages use.
+"use strict";
+
+// ---------- Übersicht ----------
+// OV_RUN_TONE: the colour of a past run in a history strip (pk-history: the worse, the higher).
+const OV_RUN_TONE = { ok: "green", warning: "yellow", error: "red", running: "blue" };
+const OV_RUN_WORD = { ok: "erfolgreich", warning: "teilweise", error: "fehlgeschlagen", running: "wird ausgeführt" };
+
+// jobRows shows every backup job, copy job and rotation set with its last runs: the name
+// leads to where it is set up, the strip tells how each run went (the words in its hint).
+function jobRows(cards) {
+  const runText = (x) => {
+    const parts = [fmtTime(x.start, true), OV_RUN_WORD[x.status] || x.status];
+    if (x.label) parts.push(x.label);
+    const ok = x.ok || 0, failed = x.failed || 0;
+    if (ok + failed) parts.push(failed ? `${ok} von ${ok + failed} gesichert` : `${ok} gesichert`);
+    if (x.end > x.start) parts.push(fmtDur(x.start, x.end));
+    if (x.bytes) parts.push(fmtBytes(x.bytes));
+    return parts.join(" · ");
+  };
+  const strip = (c) => {
+    const last = (c.runs || []).slice(-14);
+    const n = (k) => last.filter((x) => x.status === k).length;
+    const sum = [[n("ok"), "erfolgreich"], [n("warning"), "teilweise"], [n("error"), "fehlgeschlagen"]].filter(([k]) => k).map(([k, l]) => `${k} ${l}`).join(", ");
+    return `<span class="pk-history pb-runs" role="img" aria-label="${esc(`Letzte Läufe von ${c.title}: ${sum || "noch keine"}`)}">${Array(14 - last.length).fill("<span></span>").join("")}${last.map((x) => `<span class="${OV_RUN_TONE[x.status] || ""}" data-pk-tip="${esc(runText(x))}"></span>`).join("")}</span>`;
+  };
+  const lastLine = (c) => {
+    const x = (c.runs || []).slice(-1)[0];
+    return x ? `Zuletzt ${OV_RUN_WORD[x.status] || x.status}, ${fmtTime(x.start, true)}` : "Noch kein Lauf";
+  };
+  const body = cards.length ? `<ul class="pk-list">${cards.map((c) => `<li>
+      <span class="pb-ov-grow pk-break--any"><a href="${esc(c.link)}" data-go><b>${esc(c.title)}</b></a><small>${esc(c.sub)}</small><small>${esc(lastLine(c))}</small></span>
+      ${c.status === "running" ? pill("Wird ausgeführt", "blue", false, true) : c.status === "off" ? pill("Deaktiviert") : ""}
+      ${strip(c)}</li>`).join("")}</ul>`
+    : `<div class="pk-pad">${empty("Noch nichts eingerichtet", "Hier stehen die Sicherungsjobs, Kopierjobs und Wechselplatten-Sätze mit ihren letzten Läufen.", `<a class="pk-btn" href="/jobs" data-go>${icon("plus")} Sicherungsjob anlegen</a>`, "calendar")}</div>`;
+  return panel("Sicherungen", body, { flush: true, actions: `<span class="pk-muted pk-small">letzte 14 Läufe, neueste rechts</span>` });
+}
+
+// nextWhen: "22:00" with "heute", "morgen" or "Mo., 07.12." and "in 3 Std.".
+function nextWhen(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const tom = new Date(now); tom.setDate(now.getDate() + 1);
+  const day = d.toDateString() === now.toDateString() ? "heute" : d.toDateString() === tom.toDateString() ? "morgen" : dayShortOf(d);
+  const s = Math.max(0, ts - Date.now() / 1000);
+  const rel = s < 60 ? "gleich" : s < 3600 ? `in ${Math.round(s / 60)} Min.` : s < 86400 ? `in ${Math.round(s / 3600)} Std.` : `in ${Math.round(s / 86400)} ${Math.round(s / 86400) === 1 ? "Tag" : "Tagen"}`;
+  return { hm: hmOf(d), day, rel };
+}
+
+// nextPanel lists the next scheduled backups, copies and tests ("Als Nächstes").
+const NEXT_KIND = { backup: "Sicherung", copy: "Kopie", usb: "USB-Kopie", restoretest: "Restore-Test", host: "Host-Sicherung", update: "Updates" };
+function nextPanel(list) {
+  const actions = `<a class="pk-btn pk-btn--plain pk-btn--small" href="/zeitplan" data-go>${icon("calendar")} Zeitplan</a>`;
+  if (!list.length) return panel("Als Nächstes", `<p class="pk-pad pk-muted">In den nächsten Tagen ist nichts geplant.</p>`, { flush: true, actions });
+  return panel("Als Nächstes", `<ul class="pk-list">${list.map((n) => {
+    const w = nextWhen(n.start);
+    return `<li><time><b>${w.hm}</b> ${esc(w.day)}</time>
+      <span class="pb-ov-grow pk-break--any"><a href="${esc(n.link || "/zeitplan")}" data-go>${esc(n.title)}</a>${NEXT_KIND[n.group] ? ` <span class="pk-tag">${esc(NEXT_KIND[n.group])}</span>` : ""}<small>${esc(n.sub)}</small><small>${esc(w.rel)}${n.duration ? ` · dauert ca. ${esc(fmtSecs(n.duration))}` : ""}</small></span></li>`;
+  }).join("")}</ul>`, { flush: true, actions });
+}
+
+// ovRotPanel: each rotation set with its last copy and the disk that is plugged in (a set may have
+// many), or that none is.
+const OV_DISK_STATE = { ready: ["Kann abgezogen werden", "green"], running: ["Wird kopiert", "blue"], error: ["Fehler", "red"], idle: ["Angesteckt", "green"] };
+function ovRotPanel(rots) {
+  const actions = `<a class="pk-btn pk-btn--plain pk-btn--small" href="/wechselplatten" data-go>Verwalten</a>`;
+  if (!rots.length) return panel("Wechselplatten", `<div class="pk-pad">${empty("Kein Wechselplatten-Satz", "Zwei oder mehr USB-Platten, die täglich oder wöchentlich getauscht werden: eine liegt immer außer Haus.", `<a class="pk-btn" href="/wechselplatten" data-go>${icon("plus")} Einrichten</a>`, "disk")}</div>`, { flush: true, actions });
+  const disks = (x) => {
+    if (!x.disks.length) return `<small>${esc(x.hint)}</small>`;
+    const inNow = x.disks.filter((d) => d.present);
+    if (!inNow.length) return `<span class="pk-actions pb-disk">${pill("Keine Platte angesteckt", "yellow")}<span class="pk-muted pk-small">nächste Platte anstecken</span></span>`;
+    return inNow.map((d) => { const [l, t] = OV_DISK_STATE[d.state] || OV_DISK_STATE.idle; return `<span class="pk-actions pb-disk"><span class="pk-break--any">${esc(d.label)}</span>${pill(l, t, false, d.state === "running")}</span>`; }).join("");
+  };
+  return panel("Wechselplatten", `<ul class="pk-list">${rots.map((x) => `<li>
+      <span class="pb-ov-grow pk-break--any"><b>${esc(x.name)}</b> <span class="pk-tag">${x.rhythm === "weekly" ? "wöchentlich" : "täglich"}</span><small>Letzte Kopie ${esc(fmtAgo(x.last_copy))}${x.last_copy ? ` (${esc(fmtTime(x.last_copy, true))})` : ""}</small>${disks(x)}</span></li>`).join("")}</ul>`, { flush: true, actions });
+}
+
+// ovFirstSteps: what to set up while Proxmox VE or a Backup Server is missing.
+function ovFirstSteps(servers, clusters) {
+  const done = (x) => (x ? " " + pill("Erledigt", "green") : "");
+  return panel("Erste Schritte", `<ol class="pb-ov-steps">
+      <li><b>Proxmox VE verbinden${done(clusters.length)}</b> API-Token anlegen und unter <a href="/proxmox-ve" data-go>Proxmox VE</a> eintragen.</li>
+      <li><b>Backup-Server${done(servers.length)}</b> ${state.hasLocal ? "Der PBS dieser Appliance wird automatisch eingetragen; einen vorhandenen PBS fügst du" : "Diese Appliance hat keinen eigenen PBS: vorhandene Backup-Server trägst du"} unter <a href="/backup-server" data-go>Backup-Server</a> ${state.hasLocal ? "hinzu" : "ein"}.</li>
+      <li><b>Datastore anlegen</b> ${state.hasLocal ? "Auf einer zweiten virtuellen Platte, einer NFS/SMB-Freigabe oder einer USB-Platte" : "Auf dem Backup-Server, falls er noch keinen hat (NFS/SMB, freie Platte oder USB)"}: <a href="/datastores" data-go>Datastores</a>.</li>
+      <li><b>In Proxmox VE eintragen</b> und einen <a href="/jobs" data-go>Sicherungsjob</a> anlegen.</li>
+      <li><b>Wechselplatten</b> <a href="/wechselplatten" data-go>einrichten</a>, damit eine Kopie außer Haus liegt.</li></ol>`);
+}
+
+// ovTile: a key figure that leads to its page; the tone of its symbol is its state, the note says it in words.
+const ovTile = (tone, href, ic, value, label, sub) => `<a class="pk-tile" href="${esc(href)}" data-go><span class="pk-tile__icon${tone ? " pk-tile__icon--" + tone : ""}">${icon(ic)}</span><span><b>${value}</b><span>${esc(label)}</span><span>${sub ? esc(sub) : "&nbsp;"}</span></span></a>`;
+
+PAGES["/"] = async (el, token) => {
+  // The overview is rebuilt every 30 seconds; the USB disks are read directly every few seconds
+  // (as on the Wechselplatten page), so plugging one in or out shows at once.
+  let last = null, live = null, shown = "";
+  const rotSig = (rots) => JSON.stringify((rots || []).map((x) => [x.id, x.overdue, x.plan_state, x.plan_late,
+    x.disks.map((d) => [d.key, d.present, d.mounted, d.state, d.phase, d.damaged, d.orphan])]));
+  const draw = async (fresh, cached) => {
+    // cached: draw the last answers again; "ov": fetch only the overview again (its hints follow
+    // the USB disks, which the server reads directly).
+    const [r, jr, mt, nx] = cached === true && last ? last : cached === "ov" && last ? [await GET("/api/overview"), ...last.slice(1)] : await Promise.all([GET("/api/overview" + (fresh ? "?fresh=1" : "")), GET("/api/overview/jobs").catch(() => ({ jobs: [] })), GET("/api/maintenance").catch(() => null), GET("/api/overview/next").catch(() => null)]);
+    if (token !== pageToken) return;
+    last = [r, jr, mt, nx];
+    if (live) r.overview.rotations = live;
+    shown = rotSig(r.overview.rotations);
+    if (mt) { state.maint = mt; drawMaint(); }
+    state.ov = r;
+    const ov = r.overview;
+    if ((!(ov.servers || []).length || !(ov.clusters || []).length) && state.hasLocal === undefined) await loadConn().catch(() => {});
+    if (token !== pageToken) return;
+    keepView(el, () => { el.innerHTML = view(r, jr, mt, nx); });
+    qsa("[data-maint-open]", el).forEach((b) => b.onclick = maintDialog);
+    qsa("[data-plans-open]", el).forEach((b) => b.onclick = maintPlansDialog);
+    qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => draw(true));
+  };
+  const view = (r, jr, mt, nx) => {
+    const ov = r.overview;
+    const servers = ov.servers || [], clusters = ov.clusters || [], rots = ov.rotations || [], tasks = ov.tasks || [];
+    const stores = servers.flatMap((s) => (s.datastores || []).map((d) => ({ ...d, server: s.name, serverId: s.id })));
+    const guests = clusters.reduce((a, c) => a + (c.guests || 0), 0);
+    const notBacked = clusters.reduce((a, c) => a + (c.not_backed_up || 0), 0);
+    const skipped = clusters.reduce((a, c) => a + (c.no_backup || 0), 0); // not backed up on purpose
+    const day = Date.now() / 1000 - 86400;
+    const failed = tasks.filter((t) => t.endtime && t.endtime > day && t.status && t.status !== "OK" && !t.status.startsWith("WARNINGS") && !t.harmless);
+    const backups24 = tasks.filter((t) => t.type === "vzdump" && t.endtime > day);
+    const disksIn = rots.flatMap((x) => x.disks).filter((d) => d.present).length;
+
+    // 1. Problems, each with the way to its fix. The hints come from the server
+    // (internal/api/overview.go), so /api/status reports the same.
+    const issues = r.issues || [];
+    const issueNote = (list, t, one, many) => !list.length ? "" : callout(t, plural(list.length, one, many),
+      `<ul class="pk-bullets pk-break--any">${list.map((i) => `<li><a href="${esc(i.href)}" data-go>${esc(i.text)}</a></li>`).join("")}</ul>`,
+      `<a class="pk-btn pk-btn--plain pk-btn--small" href="${esc(list[0].href)}" data-go ${tip(`Ansehen: ${list[0].text}`)}>${icon("arrow-right")} Ansehen</a>`);
+    let notes = issues.length
+      ? issueNote(issues.filter((i) => i.tone === "error"), "red", "Problem", "Probleme") + issueNote(issues.filter((i) => i.tone !== "error"), "yellow", "Hinweis", "Hinweise")
+      : callout("green", "Alles in Ordnung", "Server erreichbar, Sicherungen ohne Fehler, Kopien aktuell. Du musst nichts tun.");
+    if (mt?.active) {
+      notes += callout("yellow", `Wartungsmodus bis ${untilText(mt.until)}`, `${mt.reason ? esc(mt.reason) + " – " : ""}${mt.pause_jobs ? `${(mt.paused || []).length} Jobs ausgesetzt, die Appliance startet nichts von sich aus` : "Jobs laufen weiter"}${mt.mute ? `; Benachrichtigungen aus${mt.muted ? ` (${mt.muted} zurückgehalten)` : ""}` : ""}. Am Ende kommt eine Zusammenfassung.`,
+        `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-maint-open>${icon("wrench")} Ansehen</button>`);
+    }
+    // Good news that asks for an action.
+    for (const x of rots) {
+      if (x.disks.some((d) => d.state === "ready")) notes += callout("green", `${x.name}: Platte kann gewechselt werden`, esc(x.hint), `<a class="pk-btn pk-btn--plain pk-btn--small" href="/wechselplatten" data-go>Ansehen</a>`);
+    }
+    if (r.update && r.update.available) notes += callout("", `Version ${r.update.latest} ist verfügbar`, `Installiert ist ${esc(r.update.current)}. Das Update dauert etwa eine Minute; laufende Sicherungen in Proxmox laufen weiter.`, `<a class="pk-btn pk-btn--plain pk-btn--small" href="/einstellungen/aktualisierung" data-go>Ansehen</a>`);
+    if (!mt?.active && mt?.next && mt.next.start - Date.now() / 1000 < 7 * 86400) {
+      notes += callout("", `Wartung geplant: ${fmtWindow([mt.next.start, mt.next.end])}`, `${esc(mt.next.reason)} – die Appliance schaltet den Wartungsmodus zu Beginn selbst ein und zum Ende wieder aus.`,
+        can("admin") ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-plans-open>${icon("calendar")} Ansehen</button>` : "");
+    }
+    const setup = !servers.length || !clusters.length ? ovFirstSteps(servers, clusters) : "";
+
+    // 2. Key figures, each a link to its page.
+    const rt = r.restore_test;
+    const okTasks = tasks.filter((t) => (t.type === "vzdump" || t.type === "backup") && t.endtime && t.status === "OK");
+    const lastBackup = okTasks.reduce((a, t) => Math.max(a, t.endtime), 0);
+    const lastCopy = rots.reduce((a, x) => Math.max(a, x.last_copy || 0), 0);
+    // Datastores: the fullest fixed one (USB disks that are not plugged in do not count), and the forecast.
+    const fill = stores.filter((d) => d.total && d["mount-status"] !== "notmounted").reduce((a, d) => Math.max(a, d.used / d.total), 0);
+    const spaceWorst = (r.space || []).reduce((a, x) => (x.state === "critical" || a === "red" ? "red" : "yellow"), "");
+    const storeTone = fill >= 0.9 || spaceWorst === "red" ? "red" : fill >= 0.8 || spaceWorst ? "yellow" : stores.length ? "green" : "yellow";
+    // USB: each set should have one of its disks plugged in.
+    const rotTone = !rots.length ? "" : rots.some((x) => x.disks.some((d) => d.state === "error" || d.damaged)) ? "red"
+      : rots.some((x) => !x.disks.some((d) => d.present) || x.disks.some((d) => d.partial)) ? "yellow" : "green";
+    const offline = servers.filter((s) => !s.online).length;
+    const tiles = `<div class="pk-grid pb-tiles">
+        ${ovTile(!servers.length ? "yellow" : offline ? "red" : "green", "/backup-server", "server", `${servers.length - offline} / ${servers.length}`, "Backup-Server online", !servers.length ? "noch keiner verbunden" : offline ? "nicht alle erreichbar" : "alle erreichbar")}
+        ${ovTile(storeTone, "/datastores", "database", stores.length, "Datastores", fill ? `höchstens ${Math.round(fill * 100)} % belegt` : stores.length ? "" : "noch keiner angelegt")}
+        ${ovTile(notBacked ? "yellow" : "green", notBacked ? "/sicherungen?ohnejob=1" : "/sicherungen", "archive", `${guests - notBacked - skipped} / ${guests - skipped}`, "VMs & CTs im Job", notBacked ? `${notBacked} ohne Job` : skipped ? `${skipped} ausgenommen` : "alle erfasst")}
+        ${ovTile(backups24.length ? "green" : "yellow", "/aufgaben?art=sicherungen&tage=1", "check", backups24.length, "Sicherungsläufe", "letzte 24 Std.")}
+        ${ovTile(failed.length ? "red" : "green", failed.length ? "/aufgaben?stand=fehler&tage=1" : "/aufgaben", "warn", failed.length, "Fehler", "letzte 24 Std.")}
+        ${ovTile(rotTone, "/wechselplatten", "disk", disksIn, "USB-Platten angesteckt", rots.length ? (rotTone === "red" ? "eine meldet einen Fehler" : rotTone === "yellow" ? "nicht in jedem Satz" : "in jedem Satz eine") : "kein Satz eingerichtet")}
+        ${ovTile("", "/aufgaben?art=sicherungen", "clock", lastBackup ? esc(fmtAgo(lastBackup)) : "—", "Letzte Sicherung", lastBackup ? fmtTime(lastBackup, true) : "noch keine")}
+        ${ovTile("", "/wechselplatten", "disk", rots.length ? esc(fmtAgo(lastCopy)) : "—", "Letzte USB-Kopie", rots.length ? (lastCopy ? fmtTime(lastCopy, true) : "noch keine") : "kein Satz eingerichtet")}
+        ${ovTile(rt ? (rt.ok < rt.total ? "red" : "green") : "", "/restoretests", "shield", rt ? esc(fmtAgo(rt.end)) : "—", "Letzter Restore-Test", rt ? `${rt.ok} von ${rt.total} in Ordnung` : "noch nicht eingerichtet")}
+      </div>`;
+
+    // 3. The rest: the jobs with their last runs, the USB disks and what comes next.
+    return pageHead("Übersicht", `Stand ${esc(fmtTime(ov.built))} · aktualisiert sich von selbst`, `<button class="pk-btn pk-btn--plain" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
+      notes + setup + tiles +
+      `<div class="pb-ov-cols">
+        <div class="pk-stack">${jobRows(jr.jobs || [])}</div>
+        <div class="pk-stack">${ovRotPanel(rots)}${nx ? nextPanel(nx.next || []) : ""}</div>
+      </div>`;
+  };
+  el.innerHTML = pageHead("Übersicht") + loadingPanel();
+  await draw(false);
+  every(30000, token, () => draw(false));
+  every(4000, token, async () => {
+    if (document.hidden || !(last?.[0].overview.rotations || []).length) return;
+    live = (await GET("/api/rotations")).rotations || [];
+    if (token === pageToken && rotSig(live) !== shown) await draw(false, "ov");
+  });
+};
+
+// ---------- events (Ereignisse, jobs.js) ----------
+const SEV = { info: ["Info", "blue"], warning: ["Warnung", "yellow"], critical: ["Kritisch", "red"] };
+const STATUS = { ok: ["Erfolgreich", "green"], warning: ["Warnung", "yellow"], error: ["Fehler", "red"] };
+const eventPill = (ev) => pill(...((ev.details && STATUS[ev.details.status]) || SEV[ev.severity] || SEV.info));
+
+// eventTable lists events, one row each; the page opens eventDialog on a click on a row (data-ev).
+function eventTable(list) {
+  return tableWrap(th("Zeit") + th("Stufe") + th("Quelle", "pk-col-1280") + th("Ereignis") + th("Einzelheiten", "pk-col-1440"), list.map((ev) => {
+    const rows = ev.details?.rows || [], n = (k) => rows.filter((r) => (STATUS[r.status] ? r.status : "ok") === k).length;
+    const counts = rows.length > 1 ? [["error", "fehlgeschlagen"], ["warning", "mit Warnung"], ["ok", "erfolgreich"]].filter(([k]) => n(k)).map(([k, l]) => `${n(k)} ${l}`).join(", ") : "";
+    const text = [counts, ev.body].filter(Boolean).join(" · ");
+    return `<tr data-ev="${int(ev.id)}"><td class="pk-nowrap"><button class="pk-link" type="button" ${tip(`Einzelheiten zu „${ev.title}“ zeigen`)}>${esc(fmtTime(ev.ts, true))}</button></td>
+      <td data-label="Stufe">${eventPill(ev)}</td>
+      <td data-label="Quelle" class="pk-col-1280 pk-break--any pb-min-8">${esc(ev.source)}</td>
+      <td data-label="Ereignis" class="pk-break--any">${esc(ev.title)}<small class="pk-alt-1280">${esc(ev.source)}</small>${text ? `<small class="pk-alt-1440">${esc(text)}</small>` : ""}</td>
+      <td data-label="Einzelheiten" class="pk-col-1440 pk-break--any">${esc(text) || NONE}</td></tr>`;
+  }).join(""), "pb-events");
+}
+
+// eventDialog shows one event with its details (guests, facts, log).
+function eventDialog(ev) {
+  const d = ev.details || {}, rows = d.rows || [];
+  const more = ev.body || (d.facts || []).length || rows.length || (d.log || []).length;
+  const body = [
+    `<div class="pk-actions">${eventPill(ev)}<span class="pk-muted pk-break--any">${esc(ev.source)} · ${esc(fmtTime(ev.ts, true))}</span></div>`,
+    ev.body ? `<p class="pb-pre pk-break--any">${esc(ev.body)}</p>` : "",
+    (d.facts || []).length ? kv(d.facts.map((f) => [f.label, esc(f.value)])) : "",
+    rows.length ? `<h3 class="pk-panel__title">${esc(d.rows_title || "Einträge")}</h3>${tableWrap(th("Status") + th("Gast") + th("Dauer", "pk-table__num") + th("Daten", "pk-table__num") + th("Hinweis"),
+      rows.map((r) => { const [rl, rt] = STATUS[r.status] || STATUS.ok; return `<tr><td>${pill(rl, rt)}</td><td data-label="Gast" class="pk-break--any">${r.kind ? `<span class="pk-tag">${esc(r.kind)}</span> ` : ""}<b>${esc(r.id)}</b> ${esc(r.name || "")}</td>
+        <td data-label="Dauer" class="pk-table__num">${esc(r.duration || (r.time ? fmtTime(r.time) : "")) || NONE}</td><td data-label="Daten" class="pk-table__num">${esc(r.size || "") || NONE}</td>
+        <td data-label="Hinweis" class="pk-break--any${r.status === "ok" ? " pk-muted" : ""}">${esc(r.info || "") || NONE}</td></tr>`; }).join(""))}` : "",
+    (d.log || []).length ? `<h3 class="pk-panel__title">Auszug aus dem Protokoll</h3><pre class="pb-log" tabindex="0">${d.log.map(esc).join("\n")}</pre>` : "",
+    more ? "" : `<p class="pk-muted">Keine weiteren Einzelheiten.</p>`,
+  ].join("");
+  const dlg = openDialog(dialogHTML({
+    title: ev.title, body,
+    foot: `${d.link ? `<a class="pk-btn pk-btn--plain pb-foot-left" href="${esc(d.link)}" data-go>${icon("arrow-right")} Ansehen</a>` : ""}<button class="pk-btn" type="button" data-pk-close>Schließen</button>`,
+  }), rows.length || (d.log || []).length || (d.facts || []).length ? "pk-dialog--wide" : "");
+  qs(".pk-dialog__foot [data-pk-close]", dlg).focus();
+}
+
+// ---------- software of a Backup Server (Backup-Server, servers.js) ----------
+// softwareCell shows the PBS version, a pending restart or reboot and the updates.
+function softwareCell(h, id) {
+  const check = (label, t = "") => `<button class="pk-link pk-small" type="button" data-swcheck="${esc(id)}"${t ? ` data-pk-tip="${esc(t)}"` : ""}>${label}</button>`;
+  if (!h) return `<span class="pk-muted">noch nicht geprüft</span> ${check("prüfen")}`;
+  if (h.error) return `<span class="pb-bad pk-break--any">${esc(h.error)}</span> ${check("erneut prüfen")}`;
+  const st = h.restart_needed ? pill("Dienste neu laden", "yellow") : h.reboot_needed ? pill("Neustart nötig", "yellow") : pill("Aktuell", "green");
+  const upd = h.updates ? `${h.updates} ${h.updates === 1 ? "Update" : "Updates"} verfügbar${h.available ? ` (PBS ${esc(h.available.replace(/-\d+$/, ""))})` : ""}` : "keine Updates";
+  const why = h.restart_needed ? `installiert ${esc(h.installed)}, läuft ${esc(h.running)}` : h.reboot_needed ? `Kernel ${esc(h.newest_kernel)} installiert, läuft ${esc(h.kernel)}` : "";
+  return `${st}<small>PBS ${esc(h.running || "?")} · ${upd}</small>${why ? `<small class="pb-warn">${why}</small>` : ""}
+    <span class="pk-actions pb-swacts">${h.restart_needed ? `<button class="pk-btn pk-btn--small" type="button" data-reload="${esc(id)}">${icon("refresh")} Dienste neu laden</button>` : ""}${check("prüfen", `Geprüft ${fmtAgo(h.checked)}`)}${h.updates || h.reboot_needed ? `<a class="pk-link pk-small" href="/einstellungen/aktualisierung" data-go>${h.updates ? "einspielen" : "neu starten"}</a>` : ""}</span>`;
+}
