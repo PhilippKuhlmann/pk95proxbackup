@@ -41,7 +41,7 @@ const jbBad = (text) => `<small class="pb-bad">${esc(text)}</small>`;
 const jbPad = (html) => (html ? `<div class="pk-pad pk-stack">${html}</div>` : "");
 // jbSection: a panel with a title; flush for tables and lists.
 const jbSection = (title, body, { sub = "", actions = "", flush = false, attrs = "" } = {}) => `<section class="pk-panel${flush ? " pk-panel--flush" : ""}"${attrs ? " " + attrs : ""}>
-  <div class="pk-panel__head"><div class="pb-head"><h2 class="pk-panel__title pk-break--any">${esc(title)}</h2>${sub ? `<p class="pk-muted pk-small pk-break--any">${sub}</p>` : ""}</div>${actions}</div>${body}</section>`;
+  <div class="pk-panel__head"><div class="pb-jb-head"><h2 class="pk-panel__title pk-break--any">${esc(title)}</h2>${sub ? `<p class="pk-muted pk-small pk-break--any">${sub}</p>` : ""}</div>${actions}</div>${body}</section>`;
 
 // ---------- Sicherungsjobs ----------
 // mailStrip says who mails about the backup jobs of a Proxmox VE and switches it.
@@ -568,7 +568,7 @@ function jobForm(x, j, done) {
 
 // ---------- shared by hosts and Linux servers ----------
 // jbSnaps: the backups of one host to choose from (the newest is chosen).
-const jbSnaps = (snaps, emptyText) => snaps.length ? `<ul class="pk-list pb-snaps">${snaps.map((s, i) => `<li><label class="pk-check"><input type="radio" name="snap" value="${int(s.time)}" ${i === 0 ? "checked" : ""}>
+const jbSnaps = (snaps, emptyText) => snaps.length ? `<ul class="pk-list pb-jb-snaps">${snaps.map((s, i) => `<li><label class="pk-check"><input type="radio" name="snap" value="${int(s.time)}" ${i === 0 ? "checked" : ""}>
     <span><b class="pk-nowrap pb-inline">${fmtTime(s.time, true)}</b> ${i === 0 ? '<span class="pk-tag">neueste</span>' : ""}${s.protected ? ' <span class="pk-tag">geschützt</span>' : ""}${s.encrypted ? ` <span class="pk-tag">${icon("lock")}verschlüsselt</span>` : ""}
       <small>${esc(fmtAgo(s.time))} · ${fmtBytes(s.size)}</small></span></label></li>`).join("")}</ul>` : jbPad(empty("Noch keine Sicherung", emptyText, "", "archive"));
 // jbLast: when a host was last backed up, with its error.
@@ -781,7 +781,7 @@ async function hostDetail(el, token, clusterID, node) {
     const cmds = t ? [`export PBS_REPOSITORY=${shq(repo)}`, `export PBS_PASSWORD="$(cat ${shq(`/etc/pve/priv/storage/${t.storage}.pw`)})"`,
       ...["etc", "root", "info"].map((a) => `proxmox-backup-client restore ${shq(`host/${node}/${stamp}`)} ${a}.pxar ${shq(`/root/wiederherstellung/${a}`)}${opts}`)].join("\n") : "";
     right.innerHTML = `<div data-browser></div>
-      ${jbSection("Knoten neu aufbauen", `<div class="pk-stack"><ol class="pb-steps">
+      ${jbSection("Knoten neu aufbauen", `<div class="pk-stack"><ol class="pb-jb-steps">
           <li>Proxmox VE in derselben Version (Systeminfo → pveversion.txt) mit gleichem Namen und gleicher IP installieren.</li>
           <li>/etc/network/interfaces und /etc/hosts übernehmen, ZFS-Pools mit <span class="pk-mono">zpool import -f</span> einbinden.</li>
           <li>Einzelner Knoten: Gäste aus /etc/pve/qemu-server und /etc/pve/lxc zurückkopieren, storage.cfg übernehmen. Im Cluster: mit <span class="pk-mono">pvecm add</span> wieder aufnehmen – /etc/pve kommt von den anderen Knoten.</li>
@@ -1065,7 +1065,7 @@ PAGES["/netzwerk"] = async (el, token) => {
       : callout("green", "Alle prüfbaren nötigen Verbindungen stehen", rest + (failed.length ? ` ${failed.length} nur bei Bedarf nötige ${failed.length === 1 ? "ist" : "sind"} nicht erreichbar.` : ""));
     jbRedraw(box, (data.problems.length ? callout("yellow", "Liste unvollständig", `Nicht erreichbar, deshalb fehlen deren weitere Verbindungen:<br>${data.problems.map(esc).join("<br>")}`) : "") + result +
       `<div>${jbSegs("Gruppieren", [["from", "Ausgehend: wer verbindet sich"], ["to", "Eingehend: wer wird erreicht"]], by, "by")}</div>` +
-      [...groups.values()].map((g, i) => `<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><div class="pb-head"><h2 class="pk-panel__title pb-net__title pk-break--any">${icon(NET_KIND[g.kind])} ${esc(g.name)}</h2><p class="pk-mono pk-muted pk-small">${[...g.addrs].map((a) => `<span class="pk-nowrap">${esc(a)}</span>`).join(", ")}</p></div></div>
+      [...groups.values()].map((g, i) => `<section class="pk-panel pk-panel--flush"><div class="pk-panel__head"><div class="pb-jb-head"><h2 class="pk-panel__title pb-net__title pk-break--any">${icon(NET_KIND[g.kind])} ${esc(g.name)}</h2><p class="pk-mono pk-muted pk-small">${[...g.addrs].map((a) => `<span class="pk-nowrap">${esc(a)}</span>`).join(", ")}</p></div></div>
         ${tableWrap(sortTh(by === "from" ? "Verbindet sich zu" : "Wird erreicht von") + sortTh("Port") + sortTh("Wofür") + (checked ? sortTh("Prüfung") : ""),
           g.flows.map((f) => `<tr>
           <td class="pk-break--any"><span class="pb-net__dir" aria-hidden="true">${by === "from" ? "→" : "←"}</span> ${esc(f[other])}<small class="pk-mono">${f[other + "_addrs"].map((a) => `<span class="pk-nowrap">${esc(a)}</span>`).join("<br>")}</small></td>

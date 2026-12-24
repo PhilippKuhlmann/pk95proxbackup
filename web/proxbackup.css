@@ -7,6 +7,8 @@
 .pb-page > * { min-width: 0; }
 .pb-page > :empty { display: none; }
 .pb-page > .pk-tabs { justify-self: start; }
+/* long names in notes break */
+.pb-page .pk-note > div { overflow-wrap: anywhere; }
 tr[data-href] { cursor: pointer; }
 .pb-list { display: grid; gap: 4px; padding-left: 20px; list-style: disc; }
 .pb-pre { white-space: pre-wrap; }
@@ -14,6 +16,11 @@ tr[data-href] { cursor: pointer; }
 .pk-note .pb-note-text b { display: inline; }
 /* buttons at the left end of a dialog foot (the foot puts its buttons to the right) */
 .pb-foot-left { margin-right: auto; }
+/* the top bar has four buttons on the right: on a phone the name gives way, the logo stays */
+.pk-topbar > div:first-child { flex: 0 1 auto; }
+.pk-topbar > div:last-child { flex: none; }
+.pk-topbar .pk-brand > span { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 459px) { .pk-topbar .pk-brand > span { display: none; } }
 /* maintenance mode in the top bar: yellow with its end while it runs */
 .pk-topbar .pb-maint { gap: 6px; }
 .pk-topbar .pb-maint[hidden] { display: none; }
@@ -31,6 +38,18 @@ tr[data-href] { cursor: pointer; }
 .pb-run__top { display: flex; justify-content: space-between; gap: 12px; color: var(--pk-ink); }
 .pb-run__item small { color: var(--pk-muted); }
 
+/* coloured words and small helpers used by several pages */
+.pk .pb-bad { color: var(--pk-red-text); }
+.pk .pb-warn { color: var(--pk-yellow-text); }
+.pk .pb-inline { display: inline; }
+.pb-rowlink { cursor: pointer; }
+/* missing block: a stacked table row (phone) with more than three icon buttons puts them on a line
+   of their own (the package keeps room for three beside the name) */
+@media (max-width: 640px) {
+  .pk-table--stack.pb-manyacts td.pk-table__act { position: static; margin-top: 6px; text-align: left; white-space: normal; }
+  .pk-table--stack.pb-manyacts tr > td:first-child { padding-right: 0 !important; }
+}
+
 /* missing block: progress bar without thresholds; without a number it moves to and fro */
 .pb-progress { flex: none; width: 100%; }
 .pb-progress--busy > span { width: 35%; animation: pb-busy 1.4s ease-in-out infinite alternate; }
@@ -47,31 +66,28 @@ tr[data-href] { cursor: pointer; }
 
 /* ---------- overview.js ---------- */
 /* words in red or yellow beside a state, next to a word that says it */
-.pk .pb-bad { color: var(--pk-red-text); }
-.pk .pb-warn { color: var(--pk-yellow-text); }
-.pb-inline { display: inline; }
 /* key figures: three in a row (two on a phone), all nine in one row once there is room */
 .pb-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (min-width: 641px) { .pb-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 1700px) { .pb-tiles { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
 /* the rest of the overview: jobs on the left, USB disks and what comes next on the right */
-.pb-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-items: start; }
-@media (min-width: 1200px) { .pb-cols { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } }
+.pb-ov-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-items: start; }
+@media (min-width: 1200px) { .pb-ov-cols { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } }
 /* the text of a list row takes the room, the badge and the strip stand beside it */
-.pb-grow { flex: 1 1 0; min-width: min(100%, 200px); }
-.pb-grow > small { display: block; }
+.pb-ov-grow { flex: 1 1 0; min-width: min(100%, 200px); }
+.pb-ov-grow > small { display: block; }
 .pk-list > li > .pk-badge, .pk-list > li > .pk-tag { flex: none; margin-top: 1px; }
 /* missing block (history strip of a fixed number of runs): 14 marks of 8 px each */
 .pk-history.pb-runs { flex: none; width: 138px; margin-top: 2px; }
 .pb-disk { margin-top: 4px; }
-.pb-steps { display: grid; gap: 12px; padding-left: 20px; list-style: decimal; }
-.pb-steps b { display: block; }
+.pb-ov-steps { display: grid; gap: 12px; padding-left: 20px; list-style: decimal; }
+.pb-ov-steps b { display: block; }
 .pb-swacts { margin-top: 4px; }
 tr[data-ev] { cursor: pointer; }
 
 /* ---------- servers.js ---------- */
 /* a heading inside a form, its hint below */
-.pb-formhead { display: grid; gap: 4px; }
+.pb-sv-formhead { display: grid; gap: 4px; }
 /* the block of one Backup Server: its name and its notes break, however long the names are */
 .pb-srv :is(.pk-panel__title, .pk-note) { min-width: 0; overflow-wrap: anywhere; }
 /* short values that may break anywhere keep a column width of their own */
@@ -83,14 +99,8 @@ tr[data-ev] { cursor: pointer; }
 /* the usage bar needs some width beside the names */
 .pk-table td.pb-usecol { min-width: 150px; }
 .pb-fc { margin-top: 2px; gap: 6px; }
-.pb-tags { gap: 6px; }
+.pb-sv-tags { gap: 6px; }
 .pb-line { display: block; }
-/* missing block (table row with many actions): on a phone the symbols get a line of their own
-   below the values instead of standing over the name */
-@media (max-width: 640px) {
-  .pk-table--stack.pb-manyacts td.pk-table__act { position: static; margin-top: 8px; text-align: left; white-space: normal; }
-  .pk-table--stack.pb-manyacts tr > td:first-child { padding-right: 0; }
-}
 /* levels of namespaces */
 .pb-ns-1 { padding-left: 18px; } .pb-ns-2 { padding-left: 36px; } .pb-ns-3 { padding-left: 54px; }
 .pb-ns-4 { padding-left: 72px; } .pb-ns-5 { padding-left: 90px; } .pb-ns-6 { padding-left: 108px; }
@@ -108,13 +118,13 @@ tr[data-ev] { cursor: pointer; }
 .pk .pb-yellow { color: var(--pk-yellow-text); }
 .pk .pb-green { color: var(--pk-green-text); }
 .pb-block { display: block; }
-.pb-grow { flex: 1 1 320px; min-width: 0; }
+.pb-st-grow { flex: 1 1 320px; min-width: 0; }
 .pb-push { display: inline-flex; flex-wrap: wrap; gap: 2px; margin-left: auto; }
 /* heading of a part of a dialog form (missing block: section heading in a form) */
-.pb-formhead { font-weight: 600; }
+.pb-st-formhead { font-weight: 600; }
 /* numbered steps (missing block: numbered list) */
-.pb-steps { display: grid; gap: var(--pk-space-3); padding-left: 20px; list-style: decimal; }
-.pb-steps > li::marker { color: var(--pk-muted); }
+.pb-st-steps { display: grid; gap: var(--pk-space-3); padding-left: 20px; list-style: decimal; }
+.pb-st-steps > li::marker { color: var(--pk-muted); }
 /* the notes of a rotation set; the box of the space estimate is empty until it is known */
 .pb-notes > :empty, .pb-notes:not(:has(> :not(:empty))) { display: none; }
 /* a line with a symbol in front, e.g. the space one disk of a set needs */
@@ -144,7 +154,7 @@ tr[data-ev] { cursor: pointer; }
 .pb-depth-4 { padding-left: 64px; } .pb-depth-5 { padding-left: 80px; }
 @media (max-width: 640px) { .pb-depth-1, .pb-depth-2, .pb-depth-3, .pb-depth-4, .pb-depth-5 { padding-left: 0; } }
 /* list of choices in a dialog that may grow (servers of a datastore) */
-.pb-picklist { max-height: 260px; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+.pb-st-picklist { max-height: 260px; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
 .pb-plan .pk-input { min-width: 120px; }
 .pk-table--stack.pb-plan td:first-child { padding-right: 0; }
 .pb-more { background: var(--pk-panel); }
@@ -152,26 +162,22 @@ tr[data-ev] { cursor: pointer; }
 /* the disk column of the SMART table keeps room for a model name when Befund is long */
 @media (min-width: 641px) { .pb-health td:first-child { min-width: 170px; } }
 /* long names in the title of a note break (general; could move to the frame section) */
-.pb-page .pk-note > div { overflow-wrap: anywhere; }
 /* buttons in the notes of a set carry the name of a disk: they break instead of being cut off */
 .pb-notes .pk-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 
 /* ---------- guests.js ---------- */
 /* a word in the colour of its state, next to the dot or the number (never colour alone) */
-.pk .pb-warn { color: var(--pk-yellow-text); }
-.pk .pb-bad { color: var(--pk-red-text); }
 .pk .pb-ok { color: var(--pk-green-text); }
-.pb-head, .pb-grow { flex: 1 1 240px; min-width: 0; }
-.pb-head > p { margin-top: 2px; overflow-wrap: anywhere; }
-.pb-grow small { display: block; }
+.pb-gs-head, .pb-gs-grow { flex: 1 1 240px; min-width: 0; }
+.pb-gs-head > p { margin-top: 2px; overflow-wrap: anywhere; }
+.pb-gs-grow small { display: block; }
 /* the name column of a wide table keeps room for a short name in one line */
 .pk-table td.pb-name { min-width: 8.5rem; }
 @media (max-width: 640px) { .pk-table td.pb-name { min-width: 0; } }
 .pb-info { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 10px 16px; border-bottom: 1px solid var(--pk-line-soft); }
 .pb-info:empty { display: none; }
-.pb-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.pb-gs-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .pb-clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.pb-rowlink { cursor: pointer; }
 /* the views over the guests wrap on a phone instead of scrolling sideways */
 @media (max-width: 640px) { .pk-segments.pb-views { flex-wrap: wrap; } }
 .pb-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
@@ -239,10 +245,10 @@ tr[data-ev] { cursor: pointer; }
 .pb-files__up { display: inline-flex; align-items: center; gap: 6px; }
 .pb-files__up .pk-icon { width: 16px; height: 16px; }
 /* steps of a job that runs in the background */
-.pb-steps { border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
-.pb-steps > li > span { display: inline-flex; flex: none; }
+.pb-gs-steps { border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+.pb-gs-steps > li > span { display: inline-flex; flex: none; }
 /* missing block: heading of a part of a long form */
-.pb-formhead { padding-top: var(--pk-space-4); border-top: 1px solid var(--pk-line); font-size: var(--pk-text-section); font-weight: 700; }
+.pb-gs-formhead { padding-top: var(--pk-space-4); border-top: 1px solid var(--pk-line); font-size: var(--pk-text-section); font-weight: 700; }
 .pb-sched { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel-2); }
 .pb-sched:empty { display: none; }
 .pb-sched small { color: var(--pk-muted); font-size: var(--pk-text-small); }
@@ -251,17 +257,14 @@ tr[data-ev] { cursor: pointer; }
 .pb-port small { color: var(--pk-muted); font-size: var(--pk-text-small); }
 .pb-port .pk-error { grid-column: 1 / -1; }
 .pk .pb-port .pk-input { min-height: 36px; padding-block: 5px; }
-.pb-picklist { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+.pb-gs-picklist { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
 .pb-form3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
 .pb-stage { min-width: 120px; }
 .pb-shot { display: block; width: 160px; max-width: 100%; height: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
 
 /* ---------- jobs.js ---------- */
 /* left part of a panel head: title with a line below */
-.pb-head { display: grid; gap: 2px; flex: 1 1 280px; min-width: 0; }
-.pk .pb-inline { display: inline; }
-.pk .pb-bad { color: var(--pk-red-text); }
-.pb-rowlink { cursor: pointer; }
+.pb-jb-head { display: grid; gap: 2px; flex: 1 1 280px; min-width: 0; }
 /* mails of the backup jobs: a note with a symbol and its buttons */
 .pb-mail__text { display: flex; align-items: flex-start; gap: 8px; }
 .pb-mail__text > .pk-icon { width: 18px; height: 18px; margin-top: 1px; }
@@ -271,10 +274,10 @@ tr[data-ev] { cursor: pointer; }
 /* page of one host: backups to choose on the left, files and commands on the right */
 .pb-split { display: grid; gap: var(--pk-space-3); grid-template-columns: minmax(0, 1fr); align-items: start; }
 @media (min-width: 1100px) { .pb-split { grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); } }
-.pb-snaps { max-height: 62vh; overflow-y: auto; }
-.pb-snaps .pk-check { width: 100%; }
-.pb-snaps .pk-tag .pk-icon { width: 12px; height: 12px; }
-.pb-steps { display: grid; gap: var(--pk-space-1); padding-left: 20px; list-style: decimal; }
+.pb-jb-snaps { max-height: 62vh; overflow-y: auto; }
+.pb-jb-snaps .pk-check { width: 100%; }
+.pb-jb-snaps .pk-tag .pk-icon { width: 12px; height: 12px; }
+.pb-jb-steps { display: grid; gap: var(--pk-space-1); padding-left: 20px; list-style: decimal; }
 /* missing block: list of checkboxes with search and filter (VMs and containers of a job) */
 .pb-guests__tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--pk-space-2); }
 .pb-guests__tools > .pk-search { flex: 1 1 200px; max-width: none; }
@@ -364,15 +367,15 @@ tr[data-ev] { cursor: pointer; }
 
 /* ---------- settings.js ---------- */
 /* a form of settings (780 px at most) with a column beside it for testing and looking, from 1280 px */
-.pb-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-items: start; }
-.pb-cols > * { min-width: 0; }
-.pb-cols > :first-child { max-width: 780px; }
-@media (min-width: 1280px) { .pb-cols { grid-template-columns: minmax(0, 780px) minmax(280px, 380px); } }
+.pb-set-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-items: start; }
+.pb-set-cols > * { min-width: 0; }
+.pb-set-cols > :first-child { max-width: 780px; }
+@media (min-width: 1280px) { .pb-set-cols { grid-template-columns: minmax(0, 780px) minmax(280px, 380px); } }
 /* parts of one card (one server, one cluster) divided by a line */
 .pb-sect + .pb-sect { padding-top: var(--pk-space-3); border-top: 1px solid var(--pk-line-soft); }
-.pb-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 12px; }
-.pb-head > :first-child { flex: 1 1 200px; min-width: 0; }
-.pb-head small { display: block; }
+.pb-set-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 12px; }
+.pb-set-head > :first-child { flex: 1 1 200px; min-width: 0; }
+.pb-set-head small { display: block; }
 /* a setting with a switcher that moves below its words on narrow screens */
 .pb-setting--wrap { flex-wrap: wrap; gap: 8px 20px; }
 .pb-setting--wrap > span { flex: 1 1 220px; min-width: 0; }
@@ -383,19 +386,14 @@ tr[data-ev] { cursor: pointer; }
 .pb-qr svg { display: block; width: 100%; height: auto; }
 .pb-steplist { display: grid; gap: 8px; min-width: 0; list-style: decimal; }
 /* missing block: steps of a running process (done ones with a check, the current one bold) */
-.pb-steps { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--pk-muted); font-size: var(--pk-text-small); }
-.pb-steps li { display: inline-flex; align-items: center; gap: 4px; }
-.pb-steps .pk-icon { width: 14px; height: 14px; stroke-width: 2.5; }
-.pb-steps__done { color: var(--pk-green-text); }
-.pb-steps__on { color: var(--pk-ink); font-weight: 700; }
+.pb-set-steps { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--pk-muted); font-size: var(--pk-text-small); }
+.pb-set-steps li { display: inline-flex; align-items: center; gap: 4px; }
+.pb-set-steps .pk-icon { width: 14px; height: 14px; stroke-width: 2.5; }
+.pb-set-steps__done { color: var(--pk-green-text); }
+.pb-set-steps__on { color: var(--pk-ink); font-weight: 700; }
 /* the logo of the monthly report on paper */
 .pb-logo { padding: 8px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: light-dark(var(--pk-panel), var(--pk-ink)); }
 .pb-logo img { display: block; max-width: 220px; max-height: 64px; }
-/* missing block: a card row with more than three icon buttons puts them below its values under 640 px */
-@media (max-width: 640px) {
-  .pb-manyacts.pk-table--stack td.pk-table__act { position: static; margin-top: 6px; text-align: left; }
-  .pb-manyacts.pk-table--stack tr > td:first-child { padding-right: 0 !important; } /* beats the padding for three buttons */
-}
 /* the tabs of a page with many of them wrap instead of hiding some */
 .pb-tabs > .pk-tabs { flex-wrap: wrap; }
 .pb-hide-empty:empty { display: none; }

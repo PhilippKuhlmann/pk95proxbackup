@@ -125,7 +125,7 @@ PAGES["/wechselplatten"] = async (el, token) => {
         (rots.length ? rots.map(rotationPanel).join("") :
           `<div class="pk-panel">${empty("Noch kein Wechselplatten-Satz", "Ein Satz sind zwei oder mehr USB-Platten (z. B. „Montag“ bis „Freitag“ oder „Woche A“ und „Woche B“). Jede Platte wird ein eigener Wechsel-Datastore; die Appliance kopiert die Sicherungen darauf, räumt auf, hängt die Platte aus und meldet, wann gewechselt werden kann.", `<button class="pk-btn" type="button" data-add>${icon("plus")} Satz anlegen</button>`, "disk")}</div>`) +
         archivePanel(archives) +
-        `<div class="pk-grid">${panel("So läuft ein Wechsel", `<ol class="pb-steps">
+        `<div class="pk-grid">${panel("So läuft ein Wechsel", `<ol class="pb-st-steps">
           <li>${state.hasLocal ? "Platte anstecken – am Backup-Server oder (über USB-Durchreichung) an dieser VM." : "Platte am Backup-Server anstecken."}</li>
           <li>Der Backup-Server hängt sie ein, die Appliance startet die Kopie (sofort oder zur eingestellten Uhrzeit).</li>
           <li>Danach wird auf der Platte nach den Aufbewahrungsregeln aufgeräumt und sie wird ausgehängt.</li>
@@ -232,7 +232,7 @@ function rotationPanel(x) {
     x.disks.map((d) => rotDiskRow(x, d)).join(""), "pb-disks")
     : `<div class="pk-pad">${empty("Noch keine Platte im Satz", "Platte anstecken und „Platte hinzufügen“ wählen. Für einen sinnvollen Wechsel mindestens zwei Platten.", `<button class="pk-btn" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button>`, "disk")}</div>`;
   return `<section class="pk-panel pk-panel--flush">
-    <div class="pk-panel__head"><div class="pb-grow"><h2 class="pk-panel__title pk-break--any">${esc(x.name)}${direct ? ` <span class="pk-tag">Direkt auf USB</span>` : ""}</h2><p class="pk-small pk-muted pk-break">${rotationMeta(x)}</p></div>
+    <div class="pk-panel__head"><div class="pb-st-grow"><h2 class="pk-panel__title pk-break--any">${esc(x.name)}${direct ? ` <span class="pk-tag">Direkt auf USB</span>` : ""}</h2><p class="pk-small pk-muted pk-break">${rotationMeta(x)}</p></div>
       <div class="pk-actions"><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-plan="${esc(x.id)}">${icon("calendar")} Wechselplan</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button><button class="pk-iconbtn" type="button" ${tip(stNamed("bearbeiten", x.name))} data-edit="${esc(x.id)}">${icon("pencil")}</button><button class="pk-iconbtn pk-iconbtn--red" type="button" ${tip(`Satz ${stNamed("entfernen", x.name)}`)} data-del="${esc(x.id)}">${icon("trash")}</button></div></div>
     <div class="pk-pad pk-stack pb-notes">${notes}</div>
     ${table}</section>`;
@@ -416,7 +416,7 @@ function rotationForm(x, done) {
       { name: "unmount_on_done", label: "Nach der Kopie aushängen", type: "checkbox", value: x.unmount_on_done, wide: true, hint: "Dann kann die Platte gefahrlos abgezogen werden." },
       { name: "transfer_last", label: "Was auf die Platte kopieren?", type: "select", wide: true, value: x.transfer_last ?? 0, options: TRANSFER_OPTIONS,
         hint: "Pro VM bzw. Container. „Nur die neueste“ spart Zeit und Platz: ältere Stände bleiben nur auf dem Backup-Server." },
-      { type: "html", name: "keep_head", wide: true, html: `<h3 class="pb-formhead">Aufbewahrung auf jeder Platte</h3><p class="pk-help" data-keephint></p>` },
+      { type: "html", name: "keep_head", wide: true, html: `<h3 class="pb-st-formhead">Aufbewahrung auf jeder Platte</h3><p class="pk-help" data-keephint></p>` },
       { name: "keep_last", label: "Letzte", type: "number", min: 0, value: x.keep_last },
       { name: "keep_daily", label: "Täglich", type: "number", min: 0, value: x.keep_daily },
       { name: "keep_weekly", label: "Wöchentlich", type: "number", min: 0, value: x.keep_weekly },
@@ -603,7 +603,7 @@ function archiveItem(a) {
   ];
   return `<article class="pb-arch">
     <div class="pk-stack">
-      <div class="pb-arch__head">${icon("archive")}<div class="pb-grow pk-break--any"><h3 class="pb-arch__name">${esc(a.name)}</h3><small class="pk-mono pk-muted">${esc(a.store)} · ${esc(a.server_name || a.server_id)}</small></div></div>
+      <div class="pb-arch__head">${icon("archive")}<div class="pb-st-grow pk-break--any"><h3 class="pb-arch__name">${esc(a.name)}</h3><small class="pk-mono pk-muted">${esc(a.store)} · ${esc(a.server_name || a.server_id)}</small></div></div>
       <div class="pk-actions">${pill(l, t, false, busyNow)}${!busyNow && !pull && a.present ? `<span class="pk-badge">${a.mounted ? "Eingehängt" : "Angesteckt"}</span>` : ""}${a.missing ? pill("Datastore fehlt", "red") : ""}${a.orphan ? pill("Abgezogen ohne Aushängen", "yellow") : ""}</div>
       ${a.total ? usageBar(a.used, a.total) : ""}
       <div class="pk-actions">
@@ -617,7 +617,7 @@ function archiveItem(a) {
 function archivePanel(list) {
   const buttons = (primary) => `<button class="pk-btn ${primary ? "" : "pk-btn--plain "}pk-btn--small" type="button" data-archive>${icon("plus")} Archiv-Sicherung erstellen</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-import>${icon("download")} Fremde Platte einlesen</button>`;
   return `<section class="pk-panel pk-panel--flush" id="archiv">
-    <div class="pk-panel__head"><div class="pb-grow"><h2 class="pk-panel__title">Archiv-Platten${list.length ? ` <span class="pk-muted">${list.length}</span>` : ""}</h2>
+    <div class="pk-panel__head"><div class="pb-st-grow"><h2 class="pk-panel__title">Archiv-Platten${list.length ? ` <span class="pk-muted">${list.length}</span>` : ""}</h2>
       <p class="pk-small pk-muted">Einmalige Sicherung auf eine eigene USB-Platte – zum Mitnehmen oder zum Aufbewahren über Jahre. Die Platte wird danach nicht mehr beschrieben.</p></div>
       <div class="pk-actions">${buttons(false)}</div></div>
     ${list.length ? list.map(archiveItem).join("") :
@@ -731,7 +731,7 @@ function archiveForm(done) {
     text: "Eine einmalige Kopie auf eine eigene USB-Platte. Sie wird nicht wie ein Wechselplatten-Satz wieder überschrieben, sondern mitgenommen oder eingelagert. Bleibt sie in PBS eingetragen, wird sie beim späteren Anstecken erkannt und kann zum Wiederherstellen gewählt werden.",
     fields: [
       { name: "name", label: "Name", required: true, placeholder: `Jahresarchiv ${year}`, wide: true, hint: "Steht in der Benachrichtigung und gehört außen auf die Platte." },
-      { type: "html", wide: true, html: `<h3 class="pb-formhead">Platte</h3>` },
+      { type: "html", wide: true, html: `<h3 class="pb-st-formhead">Platte</h3>` },
       { name: "server_id", label: "Platte steckt an", type: "select", value: local, options: state.servers.map((s) => [s.id, s.name]), wide: true },
       { name: "mode", type: "radio", value: "new", options: [["new", "Neue Platte vorbereiten", "Wird gelöscht und formatiert"], ["existing", "Vorhandener Wechsel-Datastore", "Schon in PBS eingerichtet"]] },
       { name: "disk", label: "Platte", type: "select", options: [["", "Wird geladen …"]], wide: true },
@@ -739,14 +739,14 @@ function archiveForm(done) {
       { name: "fs", label: "Dateisystem", type: "select", value: "ext4", options: [["ext4", "ext4"], ["xfs", "XFS"]] },
       { name: "confirm", label: "Zur Bestätigung den Plattennamen eintippen", mono: true, placeholder: "z. B. sdd", hint: "Alle Daten auf der Platte gehen verloren.", wide: true },
       { name: "existing", label: "Wechsel-Datastore", type: "select", options: [["", "Wird geladen …"]], wide: true },
-      { type: "html", wide: true, html: `<h3 class="pb-formhead">Was kommt drauf?</h3>` },
+      { type: "html", wide: true, html: `<h3 class="pb-st-formhead">Was kommt drauf?</h3>` },
       { name: "source_server", label: "Sicherungen kommen von", type: "select", value: local, options: state.servers.map((s) => [s.id, s.name]) },
       { name: "source_store", label: "Datastore mit den Sicherungen", type: "select", options: [["", "Wird geladen …"]] },
       { name: "select", type: "radio", value: "all", options: [["all", "Alle Server", "Alles, was im Datastore gesichert ist"], ["some", "Nur ausgewählte", "Einzelne VMs und Container"]] },
-      { type: "html", name: "groups", wide: true, html: `<div class="pk-stack pb-picklist" data-groups role="group" aria-label="Server"><span class="pk-muted">Wird geladen …</span></div>` },
+      { type: "html", name: "groups", wide: true, html: `<div class="pk-stack pb-st-picklist" data-groups role="group" aria-label="Server"><span class="pk-muted">Wird geladen …</span></div>` },
       { name: "latest", label: "Nur die neueste Sicherung je Server", type: "checkbox", value: true, wide: true, hint: "Sonst kommen alle vorhandenen Stände mit – das braucht deutlich mehr Platz und Zeit." },
       { name: "verify", label: "Nach dem Kopieren alles zurücklesen und prüfen (empfohlen)", type: "checkbox", value: true, wide: true, hint: "Dauert etwa so lange wie die Kopie, stellt aber sicher, dass die Platte lesbar ist, bevor sie weggelegt wird." },
-      { type: "html", wide: true, html: `<h3 class="pb-formhead">Aufbewahrung</h3>` },
+      { type: "html", wide: true, html: `<h3 class="pb-st-formhead">Aufbewahrung</h3>` },
       { name: "location", label: "Aufbewahrungsort", placeholder: "Bankschließfach, Tresor Büro …", wide: true },
       { name: "note", label: "Notiz", type: "textarea", placeholder: "z. B. Stand vor der Umstellung auf das neue ERP", wide: true },
     ],
@@ -861,10 +861,10 @@ async function passthroughDialog() {
     box.className = "pk-stack";
     const pwId = "pt-pw-" + rid();
     box.innerHTML = `${callout("yellow", "Nur root@pam darf USB-Anschlüsse durchreichen", esc(info.error))}
-      <h3 class="pb-formhead">Entweder: in der Shell von ${esc(info.node)} als root</h3>
+      <h3 class="pb-st-formhead">Entweder: in der Shell von ${esc(info.node)} als root</h3>
       <p class="pk-help">Proxmox-Oberfläche → Knoten ${esc(info.node)} → Shell, dann:</p>${codeBlock(info.command)}
       <div class="pk-actions"><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-reload>${icon("refresh")} Erledigt – neu laden</button></div>
-      <h3 class="pb-formhead">Oder: mit dem root-Passwort von Proxmox VE</h3>
+      <h3 class="pb-st-formhead">Oder: mit dem root-Passwort von Proxmox VE</h3>
       <div class="pk-field"><label class="pk-label" for="${pwId}">root-Passwort von Proxmox VE</label>
         <div class="pk-inputrow"><input class="pk-input" type="password" id="${pwId}" data-pw autocomplete="off" placeholder="root-Passwort" aria-describedby="${pwId}-hint">
           <button class="pk-btn" type="button" data-asroot>Als root eintragen</button></div>
@@ -943,7 +943,7 @@ function zpoolBlock(z, admin) {
   }).join("");
   const probs = z.problems.map((p) => `<p class="pk-small ${z.status === "error" ? "pb-red" : "pb-yellow"}">${esc(p)}</p>`).join("");
   return `<div class="pb-pool">
-    <div class="pk-pad pk-stack"><div class="pb-arch__head">${icon("database")}<div class="pb-grow pk-break--any"><h3 class="pb-arch__name">ZFS-Pool ${esc(z.name)}</h3><small class="pk-muted">${esc(fmtBytes(z.alloc))} von ${esc(fmtBytes(z.size))} belegt</small></div>${zstatePill(z.health)}</div>
+    <div class="pk-pad pk-stack"><div class="pb-arch__head">${icon("database")}<div class="pb-st-grow pk-break--any"><h3 class="pb-arch__name">ZFS-Pool ${esc(z.name)}</h3><small class="pk-muted">${esc(fmtBytes(z.alloc))} von ${esc(fmtBytes(z.size))} belegt</small></div>${zstatePill(z.health)}</div>
       ${probs}${zscanLine(z)}</div>
     ${tableWrap(th("Gerät") + th("Zustand") + `<th class="pk-table__num"><span data-pk-tip="Lesen / Schreiben / Prüfsumme">Fehler L / S / P</span></th>` + `<th><span class="pk-sr">Aktionen</span></th>`, rows, "pb-zpool")}</div>`;
 }
@@ -991,7 +991,7 @@ async function zreplaceDialog(poolID, dev, onDone) {
     const box = qs("[data-body]", d);
     const top = box.scrollTop;
     box.innerHTML = `<p class="pk-muted">${esc(info.host)}. Proxmox bietet den Tausch nicht über seine Schnittstelle an: die Appliance sucht die Platten heraus, der Befehl läuft in der Shell.</p>
-      ${info.resilver ? callout("", "Es läuft schon ein Resilver", "Ein Tausch jetzt startet ihn neu – sinnvoll, wenn er auf eine Platte läuft, die raus soll.") : ""}<ol class="pb-steps">${steps.map((s) => `<li><div class="pk-stack">${s}</div></li>`).join("")}</ol>`;
+      ${info.resilver ? callout("", "Es läuft schon ein Resilver", "Ein Tausch jetzt startet ihn neu – sinnvoll, wenn er auf eine Platte läuft, die raus soll.") : ""}<ol class="pb-st-steps">${steps.map((s) => `<li><div class="pk-stack">${s}</div></li>`).join("")}</ol>`;
     box.scrollTop = top;
     // picking the new disk is no input to keep: "Fertig" closes without asking
     qsa('input[name="zc"]', d).forEach((r) => r.onchange = () => { pick = r.value; delete d.dataset.dirty; draw(); qs(`input[name="zc"][value="${CSS.escape(pick)}"]`, d)?.focus(); });

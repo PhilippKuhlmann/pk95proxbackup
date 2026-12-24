@@ -255,7 +255,6 @@ function openDialog(html, cls = "") {
   cls = String(cls).split(/\s+/).map((c) => (c === "wide" || c === "xwide" ? "pk-dialog--wide" : c)).filter(Boolean).join(" ");
   d.className = "pk-dialog" + (cls ? " " + cls : "");
   d.innerHTML = html;
-  qsa("[data-close]", d).forEach((x) => x.addEventListener("click", () => d.close()));
   const title = qs(".pk-dialog__title", d);
   if (title) d.setAttribute("aria-labelledby", title.id);
   d.addEventListener("close", () => setTimeout(() => d.remove(), 0));

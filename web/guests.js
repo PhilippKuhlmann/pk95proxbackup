@@ -7,7 +7,7 @@ const gsTip = (what, label = what) => `data-pk-tip="${esc(what)}" aria-label="${
 // gsWait: "loading" inside a panel or a dialog.
 const gsWait = (text = "Wird geladen") => `<div class="pk-pad pk-actions pk-muted" role="status"><span class="pk-spinner"></span> ${esc(text)}</div>`;
 // gsHead: head of a panel with a line below the title (sub and actions are HTML).
-const gsHead = (title, sub = "", actions = "") => `<div class="pk-panel__head"><div class="pb-head"><h2 class="pk-panel__title">${esc(title)}</h2>${sub ? `<p class="pk-muted pk-small">${sub}</p>` : ""}</div>${actions}</div>`;
+const gsHead = (title, sub = "", actions = "") => `<div class="pk-panel__head"><div class="pb-gs-head"><h2 class="pk-panel__title">${esc(title)}</h2>${sub ? `<p class="pk-muted pk-small">${sub}</p>` : ""}</div>${actions}</div>`;
 // gsT and gsB: time with date and a size, never broken at the line end ("23.12.2026 21:00", "60 GiB").
 const gsT = (t) => fmtTime(t, true).replace(" ", "\u00a0");
 const gsB = (n) => fmtBytes(n).replace(" ", "\u00a0");
@@ -971,7 +971,7 @@ function writebackJobDialog(job) {
     const st = (i) => j.phase === "error" ? "" : at > i ? "done" : at === i ? "run" : "";
     qs("[data-bg]", dlg).hidden = j.phase === "done" || j.phase === "error";
     const pct = j.phase === "write" && j.percent > 0 ? `${Math.round(j.percent)} % · ${gsB(j.written)} von ${gsB(j.size)}` : "";
-    qs("[data-body]", dlg).innerHTML = `<ul class="pk-list pb-steps">
+    qs("[data-body]", dlg).innerHTML = `<ul class="pk-list pb-gs-steps">
         ${gsStep(st(0), "Aus der Sicherung lesen", j.size ? gsB(j.size) : "")}
         ${gsStep(st(1), job.type === "ct" ? "Auf den Knoten übertragen und in den Container legen" : "Über den Gast-Agent in die VM schreiben", pct)}
         ${gsStep(st(2), "Prüfen und an ihren Platz legen", "Größe und SHA-256, dann umbenennen")}</ul>
@@ -1127,7 +1127,7 @@ function diskJobDialog(job) {
     const st = (i) => j.phase === "error" ? "" : at > i ? "done" : at === i ? "run" : "";
     qs("[data-bg]", dlg).hidden = j.phase === "done" || j.phase === "error";
     const pct = j.phase === "restore" && j.percent >= 0 ? `${Math.round(j.percent)} %${j.detail ? " · " + esc(j.detail) : ""}` : "";
-    qs("[data-body]", dlg).innerHTML = `<ul class="pk-list pb-steps">
+    qs("[data-body]", dlg).innerHTML = `<ul class="pk-list pb-gs-steps">
         ${gsStep(st(0), `Sicherung als Hilfs-VM ${int(j.temp_id)} zurückspielen`, pct || `auf ${esc(j.storage)}`)}
         ${gsStep(st(1), `Disk an VM ${int(j.target)} hängen`, j.new_disk ? `als ${esc(j.new_disk)}` : "am nächsten freien Anschluss")}
         ${gsStep(st(2), `Hilfs-VM ${int(j.temp_id)} löschen`, "mit den übrigen Disks")}</ul>
@@ -1163,7 +1163,7 @@ async function proofDialog() {
     days30: [new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30), now],
   };
   const list = `<fieldset class="pk-group"><legend class="pk-label">Server</legend>
-    <div class="pb-picklist">${guests.map((g) => `<label class="pk-check"><input type="checkbox" data-g="${g.type === "lxc" ? "ct" : "vm"}/${g.vmid}"><span class="pk-break--any">${g.vmid} ${esc(g.name)} <small>${guestKind(g.type)} · ${esc(g.cluster_name || "")}</small></span></label>`).join("") || '<span class="pk-muted pk-small">Keine Gäste gefunden.</span>'}</div></fieldset>`;
+    <div class="pb-gs-picklist">${guests.map((g) => `<label class="pk-check"><input type="checkbox" data-g="${g.type === "lxc" ? "ct" : "vm"}/${g.vmid}"><span class="pk-break--any">${g.vmid} ${esc(g.name)} <small>${guestKind(g.type)} · ${esc(g.cluster_name || "")}</small></span></label>`).join("") || '<span class="pk-muted pk-small">Keine Gäste gefunden.</span>'}</div></fieldset>`;
   formDialog({
     title: "Sicherungsnachweis", button: "Nachweis öffnen",
     text: "Für Versicherung, Prüfer oder Kunden: wann jeder Server gesichert wurde, wo die Sicherungen liegen und wann ein Restore-Test lief. Öffnet sich als druckbares Dokument (auch als PDF).",
@@ -1301,7 +1301,7 @@ PAGES["/restoretests"] = async (el, token) => {
           plans.map((p) => `<tr${p.enabled ? "" : ' class="pk-table__off"'}><td class="pk-break--any"><b>${esc(p.name)}</b>${p.enabled ? "" : "<small>Zeitplan aus</small>"}<small class="pk-alt-800">${esc(serverName(p.pbs))} / ${esc(p.store)}</small><small class="pk-alt-1280">auf ${testedOn(p)}</small><small class="pk-alt-1440">${choice(p)}</small></td>
           <td data-label="Quelle" class="pk-col-800 pk-break--any">${esc(serverName(p.pbs))} / <b>${esc(p.store)}</b></td>
           <td data-label="Getestet auf" class="pk-col-1280 pk-break--any">${testedOn(p)}<small>${testedSub(p)}</small></td>
-          <td data-label="Zeitplan">${esc(p.schedule_text || "—")}${!p.enabled ? `<small>Zeitplan aus – nur „Jetzt testen“</small>` : (p.next || []).length ? `<small>Nächste Tests:</small><span class="pb-tags">${p.next.slice(0, 3).map((t) => `<span class="pk-tag">${esc(rtNext(t))}</span>`).join("")}</span>` : ""}</td>
+          <td data-label="Zeitplan">${esc(p.schedule_text || "—")}${!p.enabled ? `<small>Zeitplan aus – nur „Jetzt testen“</small>` : (p.next || []).length ? `<small>Nächste Tests:</small><span class="pb-gs-tags">${p.next.slice(0, 3).map((t) => `<span class="pk-tag">${esc(rtNext(t))}</span>`).join("")}</span>` : ""}</td>
           <td data-label="Auswahl" class="pk-col-1440 pk-break--any">${choice(p)}</td>
           <td class="pk-table__act">${can("operator") ? `<button class="pk-iconbtn" type="button" data-runplan="${esc(p.id)}" ${act ? `aria-disabled="true" ${gsTip("Es läuft gerade ein Test", `${p.name}: es läuft gerade ein Test`)}` : gsTip("Jetzt testen", `${p.name} jetzt testen`)}>${icon("play")}</button>` : ""}${can("admin") ? `<button class="pk-iconbtn" type="button" data-edit="${esc(p.id)}" ${gsTip("Bearbeiten", `${p.name} bearbeiten`)}>${icon("pencil")}</button>
             <button class="pk-iconbtn pk-iconbtn--red" type="button" data-del="${esc(p.id)}" ${gsTip("Löschen", `${p.name} löschen`)}>${icon("trash")}</button>` : ""}</td></tr>`).join(""), "", 'data-table="rt-plans"')
@@ -1392,7 +1392,7 @@ function rtTable(x, live) {
       <td data-label="Sicherung vom" class="pk-col-800 pk-nowrap">${gsT(r.backup_time)}</td>
       <td data-label="Dauer" class="pk-col-1280">${dur.map((t) => `<span class="pk-nowrap">${t}</span>`).join("<br>") || NONE}</td>
       <td data-label="Ergebnis" class="pk-break--any"><span${r.status === "error" ? ' class="pb-bad"' : ""}>${esc(r.info || "")}</span>${can("admin") && /braucht die Prüfung den SSH-Zugang/.test(r.info || "") ? ` <a href="/hosts?ssh=${enc(x.cluster || "")}" data-go>SSH-Zugang einrichten</a>` : ""}${r.hostname ? `<small>Hostname ${esc(r.hostname)}</small>` : ""}
-        ${(r.services || []).length ? `<small class="pb-tags">Dienste: ${r.services.map((s) => pill(`${s.port} ${s.ok ? "lauscht" : "lauscht nicht"}`, s.ok ? "green" : "red")).join("")}</small>` : ""}${(r.open_ports || []).length ? `<small>Offen waren: ${r.open_ports.map(int).join(", ")}</small>` : ""}${r.notes ? `<small>Isoliert: ${esc(r.notes)}</small>` : ""}
+        ${(r.services || []).length ? `<small class="pb-gs-tags">Dienste: ${r.services.map((s) => pill(`${s.port} ${s.ok ? "lauscht" : "lauscht nicht"}`, s.ok ? "green" : "red")).join("")}</small>` : ""}${(r.open_ports || []).length ? `<small>Offen waren: ${r.open_ports.map(int).join(", ")}</small>` : ""}${r.notes ? `<small>Isoliert: ${esc(r.notes)}</small>` : ""}
         ${!live && r.screenshot ? `<small class="pk-alt-1280"><a href="${shot(r)}" target="_blank" rel="noopener">Bildschirmfoto öffnen</a></small>` : ""}</td>
       ${live ? "" : `<td data-label="Bild" class="pk-col-1280">${r.screenshot ? `<a href="${shot(r)}" target="_blank" rel="noopener"><img class="pb-shot" src="${shot(r)}" alt="Bildschirmfoto ${esc(r.vmid)}"></a>` : NONE}</td>`}</tr>`;
     }).join("") || `<tr><td colspan="6" class="pk-muted">Noch keine Server.</td></tr>`);
@@ -1410,8 +1410,8 @@ function rtPlanForm(p, done, preset = {}) {
     if (m) ports.set(m[1], [ports.get(m[1]), m[2]].filter(Boolean).join(", "));
   });
   const tested = (sel, id) => sel === "all" || pick.has(id) === (sel === "include");
-  // MISSING BLOCK (heading of a part of a long form): .pb-formhead in proxbackup.css.
-  const head = (text, hint = "") => ({ type: "html", wide: true, html: `<h3 class="pb-formhead">${esc(text)}</h3>${hint ? `<p class="pk-help">${esc(hint)}</p>` : ""}` });
+  // MISSING BLOCK (heading of a part of a long form): .pb-gs-formhead in proxbackup.css.
+  const head = (text, hint = "") => ({ type: "html", wide: true, html: `<h3 class="pb-gs-formhead">${esc(text)}</h3>${hint ? `<p class="pk-help">${esc(hint)}</p>` : ""}` });
   formDialog({
     title: edit ? `Plan „${p.name}“ bearbeiten` : "Restore-Test-Plan anlegen",
     fields: [
@@ -1650,8 +1650,8 @@ PAGES["/notfall"] = async (el, token) => {
         const counts = [n("ok") ? pill(n("ok") + " zurück", "green") : "", n("warning") ? pill(n("warning") + " Hinweis", "yellow") : "", n("error") ? pill(n("error") + " Fehler", "red") : "", n("skipped") ? pill(n("skipped") + " übersprungen", "yellow") : ""].join("");
         return `<tr class="pb-rowlink" data-show="${esc(x.id)}"><td data-value="${int(x.begin)}"><button class="pk-link pk-nowrap" type="button" aria-label="${esc(`Notfall-Wiederherstellung vom ${gsT(x.begin)}: Einzelheiten zeigen`)}">${gsT(x.begin)}</button></td>
           <td data-label="Ergebnis">${rtPill(x.status)}</td>
-          <td data-label="Server" class="pk-break--any"><b>${x.guests.length} Server</b><small>aus ${esc(x.server_name)} / ${esc(x.store)} nach ${esc(x.cluster_name)} / ${esc(x.node)} · ${esc(x.by)}</small>${counts ? `<small class="pb-tags pk-alt-800">${counts}</small>` : ""}<small class="pk-alt-1280">${x.end ? "Dauer " + fmtDur(x.begin, x.end) : ""}</small></td>
-          <td data-label="Befund" class="pk-col-800"><span class="pb-tags">${counts || NONE}</span></td>
+          <td data-label="Server" class="pk-break--any"><b>${x.guests.length} Server</b><small>aus ${esc(x.server_name)} / ${esc(x.store)} nach ${esc(x.cluster_name)} / ${esc(x.node)} · ${esc(x.by)}</small>${counts ? `<small class="pb-gs-tags pk-alt-800">${counts}</small>` : ""}<small class="pk-alt-1280">${x.end ? "Dauer " + fmtDur(x.begin, x.end) : ""}</small></td>
+          <td data-label="Befund" class="pk-col-800"><span class="pb-gs-tags">${counts || NONE}</span></td>
           <td data-label="Dauer" class="pk-table__num pk-col-1280">${x.end ? fmtDur(x.begin, x.end) : "—"}</td></tr>`;
       }).join(""), "", 'data-table="dr-history"')}</section>`;
   };
@@ -1721,7 +1721,7 @@ PAGES["/notfall"] = async (el, token) => {
       <section class="pk-panel pk-panel--flush">${gsHead("Server und Reihenfolge", "Stufe 1 kommt zuerst; die nächste Stufe beginnt erst, wenn die Server davor laufen. Den Vorschlag macht der Name (DC, DNS, Firewall → 1, Datenbanken → 2).",
         `<div class="pk-actions"><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-all>Alle fehlenden</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-none>Keine</button></div>`)}
         ${tableWrap(th('<span class="pk-sr">Wiederherstellen</span>') + th("Server") + th("Sicherung vom", "pk-col-1280") + th("Dauer", "pk-col-1440") + th("Im Ziel", "pk-col-800") + th("Stufe") + th("Starten"), guestRows(), "", "data-rows")}
-        <div class="pk-panel__foot"><div class="pb-grow" data-sum>${summary()}</div>
+        <div class="pk-panel__foot"><div class="pb-gs-grow" data-sum>${summary()}</div>
           ${admin ? `<button class="pk-btn" type="button" data-start-dr disabled>${icon("restore")} Notfall-Wiederherstellung starten</button>` : `<span class="pk-small">Starten dürfen nur Administratoren.</span>`}</div></section>
       ${history(runs)}`;
     wireForm(runs);

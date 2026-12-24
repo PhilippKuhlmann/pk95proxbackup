@@ -107,7 +107,7 @@ NOTIFY_PAGES[""] = async (box) => {
   const set = await GET("/api/settings");
   const n = set.notify;
   const kept = (has) => (has ? { placeholder: "unverändert", hint: "Gespeichert. Leer lassen, um es zu behalten." } : {});
-  box.innerHTML = `<div class="pb-cols">
+  box.innerHTML = `<div class="pb-set-cols">
     <div class="pk-stack">
       <div class="pk-stack pb-hide-empty" data-nfail>${notifyFailures(set.notify_failures)}</div>
       <form class="pk-stack" data-notify novalidate>${formError()}
@@ -346,7 +346,7 @@ async function monthlyPanel(p) {
   const m = await GET("/api/report/monthly/settings");
   const prevName = new Date(m.previous + "-01T12:00:00").toLocaleDateString("de-DE", { month: "long", year: "numeric" });
   // the same layout as the channels tab: settings on the left, looking and sending on the right
-  p.innerHTML = `<div class="pb-cols">
+  p.innerHTML = `<div class="pb-set-cols">
     <form class="pk-stack" data-mform novalidate>${formError()}
       ${panel("Monatsbericht", `<div class="pk-stack"><p class="pk-muted">Am 1. jedes Monats: oben eine Kurzfassung in einfachen Worten für die Geschäftsführung, darunter alle Sicherungen, USB-Kopien, Restore-Tests, Festplatten und Hinweise des Vormonats – in der Mail kurz, vollständig als PDF im Anhang.</p>
         ${field({ name: "m_enabled", label: "Monatsbericht senden", type: "checkbox", value: m.enabled, wide: true })}</div>`)}
@@ -603,7 +603,7 @@ async function updatePanel(box) {
     ])}
       ${u.available && u.notes ? `<div class="pk-stack"><span class="pk-label">Was ist neu in ${esc(u.latest)}</span><div class="pk-stack pk-small">${notesHTML(u.notes)}</div></div>` : ""}
       ${busyNow ? `${stRunning(`Update auf ${esc(u.latest)} läuft …`)}
-        <ol class="pb-steps" aria-label="Schritte">${UPDATE_STEPS.map(([k, l], i) => `<li${i < step ? ' class="pb-steps__done"' : i === step ? ' class="pb-steps__on" aria-current="step"' : ""}>${i < step ? icon("check") : ""}${esc(l)}</li>`).join("")}</ol>` : ""}
+        <ol class="pb-set-steps" aria-label="Schritte">${UPDATE_STEPS.map(([k, l], i) => `<li${i < step ? ' class="pb-set-steps__done"' : i === step ? ' class="pb-set-steps__on" aria-current="step"' : ""}>${i < step ? icon("check") : ""}${esc(l)}</li>`).join("")}</ol>` : ""}
       ${u.phase === "failed" ? callout("red", "Update nicht installiert", esc(u.phase_error || "")) : ""}
       ${u.available && !u.can_install ? callout("yellow", "Von hier aus nicht möglich", esc(u.reason || "")) : ""}
       <div class="pk-actions pk-actions--end">
@@ -682,7 +682,7 @@ async function sysUpdatesPanel(box) {
     const facts = [h.running && "PBS " + h.running, h.kernel && "Kernel " + h.kernel.replace(/-pve$/, ""), h.checked && "geprüft " + fmtAgo(h.checked)].filter(Boolean);
     const more = (h.updates || 0) - (h.update_list || []).length;
     return `<section class="pk-stack pb-sect" data-srv="${esc(s.server_id)}">
-      <div class="pb-head"><div class="pk-break--any"><b>${esc(s.name)}</b>${s.local ? ' <span class="pk-tag">Appliance</span>' : ""}${facts.length ? `<div class="pk-help">${esc(facts.join(" · "))}</div>` : ""}</div>${stateOf(s)}</div>
+      <div class="pb-set-head"><div class="pk-break--any"><b>${esc(s.name)}</b>${s.local ? ' <span class="pk-tag">Appliance</span>' : ""}${facts.length ? `<div class="pk-help">${esc(facts.join(" · "))}</div>` : ""}</div>${stateOf(s)}</div>
       ${h.error ? `<span class="pk-error">${icon("warn")}<span>${esc(h.error)}</span></span>` : ""}
       ${autoLine(s)}
       ${!running && h.reboot_needed ? stSlim("yellow", `Kernel ${esc(h.newest_kernel)} ist installiert, es läuft noch ${esc(h.kernel)}. Ein Neustart bringt ihn in Betrieb.`, "warn") : ""}

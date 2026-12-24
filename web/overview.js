@@ -29,7 +29,7 @@ function jobRows(cards) {
     return x ? `Zuletzt ${OV_RUN_WORD[x.status] || x.status}, ${fmtTime(x.start, true)}` : "Noch kein Lauf";
   };
   const body = cards.length ? `<ul class="pk-list">${cards.map((c) => `<li>
-      <span class="pb-grow pk-break--any"><a href="${esc(c.link)}" data-go><b>${esc(c.title)}</b></a><small>${esc(c.sub)}</small><small>${esc(lastLine(c))}</small></span>
+      <span class="pb-ov-grow pk-break--any"><a href="${esc(c.link)}" data-go><b>${esc(c.title)}</b></a><small>${esc(c.sub)}</small><small>${esc(lastLine(c))}</small></span>
       ${c.status === "running" ? pill("Wird ausgeführt", "blue", false, true) : c.status === "off" ? pill("Deaktiviert") : ""}
       ${strip(c)}</li>`).join("")}</ul>`
     : `<div class="pk-pad">${empty("Noch nichts eingerichtet", "Hier stehen die Sicherungsjobs, Kopierjobs und Wechselplatten-Sätze mit ihren letzten Läufen.", `<a class="pk-btn" href="/jobs" data-go>${icon("plus")} Sicherungsjob anlegen</a>`, "calendar")}</div>`;
@@ -54,7 +54,7 @@ function nextPanel(list) {
   return panel("Als Nächstes", `<ul class="pk-list">${list.map((n) => {
     const w = nextWhen(n.start);
     return `<li><time><b>${w.hm}</b> ${esc(w.day)}</time>
-      <span class="pb-grow pk-break--any"><a href="${esc(n.link || "/zeitplan")}" data-go>${esc(n.title)}</a>${NEXT_KIND[n.group] ? ` <span class="pk-tag">${esc(NEXT_KIND[n.group])}</span>` : ""}<small>${esc(n.sub)}</small><small>${esc(w.rel)}${n.duration ? ` · dauert ca. ${esc(fmtSecs(n.duration))}` : ""}</small></span></li>`;
+      <span class="pb-ov-grow pk-break--any"><a href="${esc(n.link || "/zeitplan")}" data-go>${esc(n.title)}</a>${NEXT_KIND[n.group] ? ` <span class="pk-tag">${esc(NEXT_KIND[n.group])}</span>` : ""}<small>${esc(n.sub)}</small><small>${esc(w.rel)}${n.duration ? ` · dauert ca. ${esc(fmtSecs(n.duration))}` : ""}</small></span></li>`;
   }).join("")}</ul>`, { flush: true, actions });
 }
 
@@ -71,13 +71,13 @@ function ovRotPanel(rots) {
     return inNow.map((d) => { const [l, t] = OV_DISK_STATE[d.state] || OV_DISK_STATE.idle; return `<span class="pk-actions pb-disk"><span class="pk-break--any">${esc(d.label)}</span>${pill(l, t, false, d.state === "running")}</span>`; }).join("");
   };
   return panel("Wechselplatten", `<ul class="pk-list">${rots.map((x) => `<li>
-      <span class="pb-grow pk-break--any"><b>${esc(x.name)}</b> <span class="pk-tag">${x.rhythm === "weekly" ? "wöchentlich" : "täglich"}</span><small>Letzte Kopie ${esc(fmtAgo(x.last_copy))}${x.last_copy ? ` (${esc(fmtTime(x.last_copy, true))})` : ""}</small>${disks(x)}</span></li>`).join("")}</ul>`, { flush: true, actions });
+      <span class="pb-ov-grow pk-break--any"><b>${esc(x.name)}</b> <span class="pk-tag">${x.rhythm === "weekly" ? "wöchentlich" : "täglich"}</span><small>Letzte Kopie ${esc(fmtAgo(x.last_copy))}${x.last_copy ? ` (${esc(fmtTime(x.last_copy, true))})` : ""}</small>${disks(x)}</span></li>`).join("")}</ul>`, { flush: true, actions });
 }
 
 // ovFirstSteps: what to set up while Proxmox VE or a Backup Server is missing.
 function ovFirstSteps(servers, clusters) {
   const done = (x) => (x ? " " + pill("Erledigt", "green") : "");
-  return panel("Erste Schritte", `<ol class="pb-steps">
+  return panel("Erste Schritte", `<ol class="pb-ov-steps">
       <li><b>Proxmox VE verbinden${done(clusters.length)}</b> API-Token anlegen und unter <a href="/proxmox-ve" data-go>Proxmox VE</a> eintragen.</li>
       <li><b>Backup-Server${done(servers.length)}</b> ${state.hasLocal ? "Der PBS dieser Appliance wird automatisch eingetragen; einen vorhandenen PBS fügst du" : "Diese Appliance hat keinen eigenen PBS: vorhandene Backup-Server trägst du"} unter <a href="/backup-server" data-go>Backup-Server</a> ${state.hasLocal ? "hinzu" : "ein"}.</li>
       <li><b>Datastore anlegen</b> ${state.hasLocal ? "Auf einer zweiten virtuellen Platte, einer NFS/SMB-Freigabe oder einer USB-Platte" : "Auf dem Backup-Server, falls er noch keinen hat (NFS/SMB, freie Platte oder USB)"}: <a href="/datastores" data-go>Datastores</a>.</li>
@@ -176,7 +176,7 @@ PAGES["/"] = async (el, token) => {
     // 3. The rest: the jobs with their last runs, the USB disks and what comes next.
     return pageHead("Übersicht", `Stand ${esc(fmtTime(ov.built))} · aktualisiert sich von selbst`, `<button class="pk-btn pk-btn--plain" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
       notes + setup + tiles +
-      `<div class="pb-cols">
+      `<div class="pb-ov-cols">
         <div class="pk-stack">${jobRows(jr.jobs || [])}</div>
         <div class="pk-stack">${ovRotPanel(rots)}${nx ? nextPanel(nx.next || []) : ""}</div>
       </div>`;

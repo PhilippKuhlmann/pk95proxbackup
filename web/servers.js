@@ -9,7 +9,7 @@ const srvAddrClass = (h) => (/^[\d.:[\]a-f]*$/i.test(String(h)) ? "pk-nowrap" : 
 const srvLoading = (text = "Wird geladen …") => `<div class="pk-actions pk-muted" role="status"><span class="pk-spinner"></span> ${esc(text)}</div>`;
 const srvActTh = () => th('<span class="pk-sr">Aktionen</span>', "pk-table__act");
 // srvFormHead: a heading inside a form (fields of type html).
-const srvFormHead = (title, hint = "") => `<span class="pb-formhead"><b>${esc(title)}</b>${hint ? `<span class="pk-help">${hint}</span>` : ""}</span>`;
+const srvFormHead = (title, hint = "") => `<span class="pb-sv-formhead"><b>${esc(title)}</b>${hint ? `<span class="pk-help">${hint}</span>` : ""}</span>`;
 
 // ---------- Proxmox VE und Backup-Server ----------
 // Two pages of connections: the Proxmox VE systems (clusters or single hosts) and the Backup
@@ -1001,7 +1001,7 @@ async function snapshotsDialog(srv, store) {
     redraw(body, list.length ? `<div class="pb-scroll">${tableWrap(sortTh("Gast") + sortTh("Zeitpunkt") + sortTh("Größe", "pk-table__num pk-col-800") + th("Geprüft") + srvActTh(),
       list.slice(0, 500).map((s) => `<tr><td class="pk-break--any"><span class="pk-tag pk-mono">${esc(s["backup-type"])}</span> <b>${esc(s["backup-id"])}</b>${s.comment ? `<small>${esc(s.comment)}</small>` : ""}${s.ns ? `<small>Namespace ${esc(s.ns)}</small>` : ""}</td>
         <td data-label="Zeitpunkt" class="pk-nowrap" data-value="${int(s["backup-time"])}">${fmtTime(s["backup-time"], true)}<small class="pk-alt-800">${fmtBytes(s.size)}</small></td><td class="pk-table__num pk-col-800" data-label="Größe" data-value="${int(s.size)}">${fmtBytes(s.size)}</td>
-        <td data-label="Geprüft"><span class="pk-actions pb-tags">${s.verification ? (s.verification.state === "ok" ? pill("OK", "green") : pill("Fehler", "red")) : '<span class="pk-muted">nein</span>'}${s.protected ? `<span class="pk-tag" data-pk-tip="${s.auto_protected ? "Von der Appliance geschützt (Monats- oder Jahresstand)" : "Geschützt: wird weder aufgeräumt noch gelöscht"}">${icon("shield")}${s.auto_protected ? "auto-geschützt" : "geschützt"}</span>` : ""}${keyPill(s.fingerprint)}</span></td>
+        <td data-label="Geprüft"><span class="pk-actions pb-sv-tags">${s.verification ? (s.verification.state === "ok" ? pill("OK", "green") : pill("Fehler", "red")) : '<span class="pk-muted">nein</span>'}${s.protected ? `<span class="pk-tag" data-pk-tip="${s.auto_protected ? "Von der Appliance geschützt (Monats- oder Jahresstand)" : "Geschützt: wird weder aufgeräumt noch gelöscht"}">${icon("shield")}${s.auto_protected ? "auto-geschützt" : "geschützt"}</span>` : ""}${keyPill(s.fingerprint)}</span></td>
         <td class="pk-table__act">${srvRowBtn("shield", s.protected ? `Schutz von ${what(s)} aufheben` : `${what(s)} schützen`, `aria-pressed="${s.protected ? "true" : "false"}" data-prot="${sid(s)}"`)}${srvRowBtn("trash", s.protected ? `${what(s)} ist geschützt und lässt sich nicht löschen` : `${what(s)} löschen`, `data-del="${sid(s)}" ${s.protected ? "disabled" : ""}`, true)}</td></tr>`).join(""), "", 'data-table="snaps"')}</div>`
       : empty(snaps.length ? "Keine Treffer" : "Keine Sicherungen", snaps.length ? "Such nach etwas anderem." : "In diesem Datastore liegt noch keine Sicherung.", "", snaps.length ? "search" : "archive"));
     qsa("[data-prot]", body).forEach((b) => b.onclick = async () => {

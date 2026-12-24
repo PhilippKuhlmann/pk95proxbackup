@@ -260,19 +260,6 @@ function askPassword({ title, text = "", button = "Löschen" }) {
   });
 }
 
-// dlgHead: TRANSITIONAL head of the old dialogs (title and text are HTML); goes once every page
-// uses dialogHTML.
-const dlgHead = ({ title, text = "" }) => `<div class="pk-dialog__head"><h2 class="pk-dialog__title">${title}</h2><button type="button" class="pk-iconbtn" data-pk-close aria-label="Schließen">${icon("x")}</button></div>${text ? `<div class="pk-dialog__body"><p class="pk-muted">${text}</p></div>` : ""}`;
-
-// bindCopy: TRANSITIONAL for old copy buttons with data-copy; codeBlock and copyValue (helpers.js)
-// copy by data-pk-copy without it. Goes once no page uses data-copy.
-function bindCopy(root) {
-  qsa("[data-copy]", root).forEach((b) => b.onclick = async () => {
-    try { await navigator.clipboard.writeText(b.dataset.copy); toast("Kopiert."); }
-    catch (e) { toast("Kopieren nicht möglich – bitte markieren und kopieren.", "error"); }
-  });
-}
-
 // showTask shows the log of a task and follows it until the task has stopped.
 // MISSING BLOCK (log box): .pb-log in proxbackup.css.
 function showTask(source, upid, title) {
