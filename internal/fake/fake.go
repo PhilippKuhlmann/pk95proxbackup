@@ -937,8 +937,13 @@ func (r *Runner) Run(_ context.Context, name string, args ...string) (string, er
 		if len(args) == 2 && strings.Contains(args[1], "pk95-local-pbs") {
 			return r.pbsStatus(), nil
 		}
+		// sh -c <script> sh <mount point> <folder> <disk UUID> <bound folder>: the datastore
+		// folder on the disk is a real one, bound by PBS 4 to the mount point
 		if len(args) >= 2 && strings.Contains(args[1], "# pk95-store-dir") {
-			return "", nil // the datastore folder on the disk is a real one
+			if len(args) != 7 || args[5] == "" || args[6] != "/"+args[4] {
+				return "falsche Argumente\n", fmt.Errorf("sh: exit status 2")
+			}
+			return "PK95-DIR " + args[3] + "\n", nil
 		}
 		// datastore scan of a partition: sh -c <script> sh <device>
 		if len(args) >= 4 && strings.Contains(args[1], ".chunks") {
