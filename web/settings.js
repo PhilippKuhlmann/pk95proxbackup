@@ -56,8 +56,8 @@ PAGES["/loeschschutz"] = async (el) => {
 
 // ---------- Einstellungen ----------
 const SET_TABS = [
-  ["system", "System", "cog"], ["aktualisierung", "Aktualisierung", "download"], ["sicherung", "Sicherung der Appliance", "archive"], ["zugriff", "Zugriff", "globe"],
-  ["api", "API-Zugriff", "key"], ["protokoll", "Protokoll", "list"], ["konten", "Konten", "users"], ["konto", "Mein Konto", "user"],
+  ["system", "System", "cog"], ["aktualisierung", "Aktualisierung", "download"], ["sicherung", "Sicherung", "archive"], ["zugriff", "Zugriff", "globe"],
+  ["api", "API-Zugriff", "key"], ["protokoll", "Protokoll", "list"], ["konten", "Benutzer", "users"], ["konto", "Mein Konto", "user"],
 ];
 
 PAGES["/einstellungen"] = async (el) => {
@@ -1341,9 +1341,9 @@ SET_PAGES.konten = async (box) => {
       <td data-label="Zwei-Faktor">${twoFactor(u)}</td>
       <td data-label="Zuletzt angemeldet" class="pk-col-800" data-value="${int(u.last_login)}">${u.last_login ? esc(fmtAgo(u.last_login)) : '<span class="pk-muted">nie</span>'}</td>
       <td class="pk-table__act">${ib(u, "edit", "pencil", `${u.username}: Rolle und Zwei-Faktor`)}${u.invite ? ib(u, "invite", "envelope", `${u.username} erneut einladen`) : ""}${u.me ? "" : `${ib(u, "pw", "key", u.invite ? `Passwort von ${u.username} selbst festlegen` : `Neues Passwort für ${u.username}`)}${u.totp ? ib(u, "totp", "shield", `Zwei-Faktor von ${u.username} zurücksetzen (Telefon verloren)`) : ""}${u.passkeys ? ib(u, "pk", "lock", `Passkeys von ${u.username} entfernen (Gerät verloren)`) : ""}${ib(u, "del", "trash", `${u.username} löschen`, true)}`}</td></tr>`).join("");
-  box.innerHTML = `${panel("Konten", `<div class="pk-pad"><p class="pk-muted">Wer sich an der Appliance anmeldet und was er darf. Jede Änderung und jeder Zugriff auf Schlüssel und Dateien aus Sicherungen steht im <a href="/einstellungen/protokoll" data-go>Protokoll</a>.</p></div>
-      ${tableWrap(sortTh("Konto") + sortTh("Rolle") + sortTh("Zwei-Faktor") + sortTh("Zuletzt angemeldet", "pk-col-800") + stActs, rows, "pb-manyacts", 'data-table="users"')}`,
-  { flush: true, foot: plural(r.users.length, "Konto", "Konten"), actions: `<button class="pk-btn" type="button" data-uadd>${icon("plus")} Konto anlegen</button>` })}
+  box.innerHTML = `${panel("Benutzer", `<div class="pk-pad"><p class="pk-muted">Wer sich an der Appliance anmeldet und was er darf. Jede Änderung und jeder Zugriff auf Schlüssel und Dateien aus Sicherungen steht im <a href="/einstellungen/protokoll" data-go>Protokoll</a>.</p></div>
+      ${tableWrap(sortTh("Benutzer") + sortTh("Rolle") + sortTh("Zwei-Faktor") + sortTh("Zuletzt angemeldet", "pk-col-800") + stActs, rows, "pb-manyacts", 'data-table="users"')}`,
+  { flush: true, foot: plural(r.users.length, "Benutzer", "Benutzer"), actions: `<button class="pk-btn" type="button" data-uadd>${icon("plus")} Benutzer anlegen</button>` })}
     ${panel("Was die Rollen dürfen", kv(Object.keys(ROLE_HELP).map((k) => [ROLE_NAMES[k], esc(ROLE_HELP[k])])))}`;
   const byId = (id) => r.users.find((u) => String(u.id) === String(id));
   const on = (act, fn) => qsa(`[data-u${act}]`, box).forEach((b) => b.onclick = () => fn(byId(b.getAttribute(`data-u${act}`)), b));
@@ -1352,7 +1352,7 @@ SET_PAGES.konten = async (box) => {
     hint: r.can_invite ? `Der Link gilt 7 Tage und führt zu <span class="pk-break--any">${esc(r.address)}</span> (<a href="/einstellungen/zugriff" data-go>ändern</a>).`
       : `Zum Einladen zuerst unter <a href="/benachrichtigungen" data-go>Benachrichtigungen</a> den Mailserver eintragen.` });
   qs("[data-uadd]", box).onclick = () => formDialog({
-    title: "Konto anlegen", button: "Anlegen",
+    title: "Benutzer anlegen", button: "Anlegen",
     fields: [{ name: "access", label: "Passwort", type: "radio", value: r.can_invite ? "invite" : "password", options: [
       ["invite", "Per E-Mail einladen", "Der Benutzer bekommt einen Link und vergibt sein Passwort selbst."],
       ["password", "Selbst festlegen", "Du vergibst ein erstes Passwort und gibst es weiter."]] },
@@ -1373,7 +1373,7 @@ SET_PAGES.konten = async (box) => {
       v.invite = access === "invite";
       if (v.invite) v.password = "";
       await POST("/api/users", v);
-      toast(v.invite ? `Einladung an ${v.email.trim()} verschickt.` : `Konto ${v.username} angelegt.`); reload();
+      toast(v.invite ? `Einladung an ${v.email.trim()} verschickt.` : `Benutzer ${v.username} angelegt.`); reload();
     },
   });
   on("invite", (u) => formDialog({ title: `${u.username} erneut einladen`, cls: "", button: "Senden", text: "Der bisherige Link gilt danach nicht mehr.",
@@ -1396,7 +1396,7 @@ SET_PAGES.konten = async (box) => {
       run(b, async () => { await DEL(`/api/users/${enc(u.id)}/passkeys`); reload(); }, "Entfernt.");
   });
   on("del", async (u, b) => {
-    if (await confirmDialog({ title: `Konto ${u.username} löschen?`, text: "Der Benutzer wird sofort abgemeldet. Das Protokoll behält seine Einträge.", button: "Löschen" }))
+    if (await confirmDialog({ title: `Benutzer ${u.username} löschen?`, text: "Der Benutzer wird sofort abgemeldet. Das Protokoll behält seine Einträge.", button: "Löschen" }))
       run(b, async () => { await DEL(`/api/users/${enc(u.id)}`); reload(); }, "Gelöscht.");
   });
 };

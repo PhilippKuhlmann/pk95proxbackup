@@ -977,7 +977,7 @@ function loggedIn(r) {
   state.expired = false; state.maxWarned = false;
   state.user = r.user; state.role = r.role || "admin"; state.totpRequired = !!r.totp_required;
   render(true);
-  if (r.recovery_left !== undefined) toast(`Mit Wiederherstellungscode angemeldet. Noch ${r.recovery_left} Codes übrig${r.recovery_left < 4 ? " – bitte unter Einstellungen → Konto neue erzeugen" : ""}.`, r.recovery_left < 4 ? "error" : "ok");
+  if (r.recovery_left !== undefined) toast(`Mit Wiederherstellungscode angemeldet. Noch ${r.recovery_left} Codes übrig${r.recovery_left < 4 ? " – bitte unter Einstellungen → Mein Konto neue erzeugen" : ""}.`, r.recovery_left < 4 ? "error" : "ok");
 }
 // totpStep asks for the code of the authenticator app after the password was accepted.
 function totpStep(ticket) {
@@ -1051,7 +1051,7 @@ function setupPage() {
 
 function setupRestorePage() {
   mount(sheet("Wiederherstellen", `<form class="pk-stack" novalidate>
-      <p class="pk-muted">Die Sicherungsdatei (<b>.pk95cfg</b>) stammt aus Einstellungen → Sicherung der Appliance → „Als Datei laden“. Liegt sie nur auf einer Wechselplatte: zuerst ein Konto anlegen, die Platte unter Wechselplatten einlesen und dann unter Einstellungen wiederherstellen.</p>
+      <p class="pk-muted">Die Sicherungsdatei (<b>.pk95cfg</b>) stammt aus Einstellungen → Sicherung → „Als Datei laden“. Liegt sie nur auf einer Wechselplatte: zuerst ein Konto anlegen, die Platte unter Wechselplatten einlesen und dann unter Einstellungen wiederherstellen.</p>
       ${formError()}
       ${field({ name: "code", label: "Einrichtungscode", placeholder: "ABCD-EFGH", mono: true, hint: "Steht auf der Konsole der VM.", required: true })}
       ${field({ name: "file", label: "Sicherungsdatei", type: "file", required: true })}
