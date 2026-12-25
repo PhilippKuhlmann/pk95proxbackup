@@ -245,8 +245,8 @@ function rotationPanel(x) {
   const direct = x.mode === "direct", word = direct ? "Sicherung" : "Kopie";
   const [tone, ic, head, sub] = rotStatus(x);
   const fact = (label, value, small) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd><dd>${esc(small)}</dd></div>`;
-  const status = `<div class="pb-ov-hero pb-rot-status">
-      <div class="pb-ov-hero__main"><span class="pk-tile__icon${tone ? " pk-tile__icon--" + tone : ""}">${icon(ic)}</span><div class="pk-break--any"><h3>${esc(head)}</h3>${sub ? `<p class="pk-muted">${esc(sub)}</p>` : ""}</div></div>
+  const status = `<div class="pk-health pb-rot-status">
+      <div class="pk-health__main"><span class="pk-tile__icon${tone ? " pk-tile__icon--" + tone : ""}">${icon(ic)}</span><div class="pk-break--any"><h3>${esc(head)}</h3>${sub ? `<p class="pk-muted">${esc(sub)}</p>` : ""}</div></div>
       <dl>${fact(`Letzte ${word}`, x.last_copy ? fmtAgo(x.last_copy) : "noch keine", x.last_copy ? fmtTime(x.last_copy, true) : "")}${fact("Nächster Wechsel", x.next_swap || "—", x.time ? `${word} um ${x.time}` : x.run_on_mount ? `${word} beim Anstecken` : "")}</dl></div>`;
   const urgent = [
     x.overdue ? callout("yellow", `${word} überfällig`, `Letzte erfolgreiche ${word}: ${x.last_copy ? esc(fmtTime(x.last_copy, true)) : "noch keine"}.`) : "",
@@ -260,7 +260,7 @@ function rotationPanel(x) {
       `<button class="pk-btn pk-btn--small" type="button" data-autounmount="${esc(x.id)}">Einschalten</button>`) : "",
     `<div data-space="${esc(x.id)}">${x.disks.length ? spaceWarn(x, spaceCache[x.id]?.e) : ""}</div>`,
   ].join("");
-  const body = x.disks.length ? `${status}${urgent}<div class="pb-rot-disks">${x.disks.map((d) => rotDiskCard(x, d)).join("")}</div>`
+  const body = x.disks.length ? `${status}${urgent}<div class="pk-devices">${x.disks.map((d) => rotDiskCard(x, d)).join("")}</div>`
     : `${x.error ? status : ""}${empty("Noch keine Platte im Satz", "Platte anstecken und „Platte hinzufügen“ wählen. Für einen sinnvollen Wechsel mindestens zwei Platten.", `<button class="pk-btn" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button>`, "disk")}`;
   return `<section class="pk-panel pk-panel--flush">
     <div class="pk-panel__head"><h2 class="pk-panel__title pb-st-title pk-break--any">${esc(x.name)} <span class="pk-tag">${x.rhythm === "weekly" ? "wöchentlich" : "täglich"}</span>${direct ? ` <span class="pk-tag">Direkt auf USB</span>` : ""}</h2>
@@ -279,17 +279,17 @@ function rotDiskCard(x, d) {
   const problem = d.damaged || busyNow ? "" : d.last_fail > d.last_ok ? `${fmtTime(d.last_fail)} ${d.last_error || ""}` : d.partial ? `unvollständig, nicht gesichert: ${d.partial}` : d.error || "";
   const sick = d.health && ["warning", "error"].includes(d.health.status);
   const lines = [
-    problem ? `<small class="pb-red">${esc(problem)}</small>` : "",
+    problem ? `<small class="pk-device__bad">${esc(problem)}</small>` : "",
     sick ? `<small>${smartText(d.health)}</small>` : "",
-    d.stale ? `<small class="pb-yellow">Lange nicht angesteckt${d.stale_hint ? ": " + esc(d.stale_hint) : ""}</small>` : "",
+    d.stale ? `<small class="pk-device__warn">Lange nicht angesteckt${d.stale_hint ? ": " + esc(d.stale_hint) : ""}</small>` : "",
     d.verify_next && !d.phase && !d.damaged ? `<small>Wird nach der nächsten Kopie zurückgelesen</small>` : "",
   ].join("");
   const acts = [
     d.present && !busyNow ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" aria-label="${esc(direct ? `Jetzt auf „${d.label}“ sichern` : `Jetzt auf „${d.label}“ kopieren`)}" data-diskrun="${esc(x.id)}|${esc(d.key)}">${icon("play")} ${direct ? "Jetzt sichern" : "Jetzt kopieren"}</button>` : "",
     d.mounted && !d.running ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" ${tip(`„${d.label}“ aushängen – danach kann die Platte abgezogen werden`)} data-eject="${esc(x.id)}|${esc(d.key)}">${icon("eject")} Aushängen</button>` : "",
   ].join("");
-  return `<article class="pb-rot-disk${t ? " pb-rot-disk--" + t : ""}">
-      <div class="pb-rot-disk__top"><span class="pk-tile__icon${t ? " pk-tile__icon--" + t : ""}">${icon("disk")}</span>
+  return `<article class="pk-device${t ? " pk-device--" + t : ""}">
+      <div class="pk-device__top"><span class="pk-tile__icon${t ? " pk-tile__icon--" + t : ""}">${icon("disk")}</span>
         <div class="pk-break--any"><h3>${esc(d.label)}</h3>${pill(label, t, false, busyNow)}${d.today ? ` <span class="pk-tag">heute dran</span>` : ""}</div>
         <button class="pk-iconbtn pk-iconbtn--red" type="button" ${tip(`„${d.label}“ aus dem Satz nehmen`)} data-rmdisk="${esc(x.id)}|${esc(d.key)}">${icon("x")}</button></div>
       <p>Letzte ${word}: <b>${d.last_ok ? `<span data-pk-tip="${esc(fmtTime(d.last_ok, true))}">${esc(fmtAgo(d.last_ok))}</span>` : "noch keine"}</b>${d.plan ? `<small>Dran: ${esc(d.plan)}</small>` : ""}${lines}</p>

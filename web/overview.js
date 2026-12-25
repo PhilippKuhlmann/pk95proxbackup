@@ -61,12 +61,12 @@ function nextPanel(list) {
 function ovRotPanel(rots) {
   const actions = `<a class="pk-btn pk-btn--plain pk-btn--small" href="/wechselplatten" data-go>Verwalten</a>`;
   if (!rots.length) return panel("Wechselplatten", `<div class="pk-pad">${empty("Kein Wechselplatten-Satz", "Zwei oder mehr USB-Platten, die täglich oder wöchentlich getauscht werden: eine liegt immer außer Haus.", `<a class="pk-btn" href="/wechselplatten" data-go>${icon("plus")} Einrichten</a>`, "disk")}</div>`, { flush: true, actions });
-  return panel("Wechselplatten", `<div class="pb-ov-rots">${rots.map((x) => {
+  return panel("Wechselplatten", `<ul class="pk-answers">${rots.map((x) => {
     const [tone, ic, head, sub] = x.disks.length ? rotStatus(x) : ["", "disk", "Noch keine Platte im Satz", ""];
-    return `<a href="/wechselplatten" data-go><span class="pk-tile__icon${tone ? " pk-tile__icon--" + tone : ""}">${icon(ic)}</span>
-      <span class="pk-break--any"><small>${esc(x.name)}</small><b>${esc(head)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</span>
-      <span class="pk-nowrap"><small>Letzte ${x.mode === "direct" ? "Sicherung" : "Kopie"}</small><b>${x.last_copy ? esc(fmtAgo(x.last_copy)) : "noch keine"}</b></span></a>`;
-  }).join("")}</div>`, { flush: true, actions });
+    return `<li><a href="/wechselplatten" data-go><span class="pk-tile__icon${tone ? " pk-tile__icon--" + tone : ""}">${icon(ic)}</span>
+      <span class="pk-answers__text"><small>${esc(x.name)}</small><b>${esc(head)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</span>
+      <span class="pk-answers__side"><small>Letzte ${x.mode === "direct" ? "Sicherung" : "Kopie"}</small><b>${x.last_copy ? esc(fmtAgo(x.last_copy)) : "noch keine"}</b></span></a></li>`;
+  }).join("")}</ul>`, { flush: true, actions });
 }
 
 // ovFirstSteps: what to set up while Proxmox VE or a Backup Server is missing.
@@ -81,7 +81,7 @@ function ovFirstSteps(servers, clusters) {
 }
 
 // ovTile: a key figure that leads to its page; its edge and its symbol are its state, the last line says it in words.
-const ovTile = (tone, href, ic, value, label, sub) => `<a class="pk-tile pb-ov-tile${tone ? " pb-ov-tile--" + tone : ""}" href="${esc(href)}" data-go><span class="pk-tile__icon${tone ? " pk-tile__icon--" + tone : ""}">${icon(ic)}</span><span><b>${value}</b><span>${esc(label)}</span><span>${esc(sub)}</span></span></a>`;
+const ovTile = (tone, href, ic, value, label, sub) => `<a class="pk-tile${tone ? " pk-tile--" + tone : ""}" href="${esc(href)}" data-go><span class="pk-tile__icon${tone ? " pk-tile__icon--" + tone : ""}">${icon(ic)}</span><span><b>${value}</b><span>${esc(label)}</span><span>${esc(sub)}</span></span></a>`;
 
 // ovHero comes first on the page: every open point of the server, problems before hints, each a link
 // to its fix, and beside them when the last backup, USB copy and restore test were.
@@ -90,8 +90,8 @@ function ovHero(issues, facts) {
   const tone = errs.length ? "red" : hints.length ? "yellow" : "green";
   const headline = [errs.length ? plural(errs.length, "Problem", "Probleme") : "", hints.length ? plural(hints.length, "Hinweis", "Hinweise") : ""].filter(Boolean).join(" und ") || "Alles in Ordnung";
   const row = (x) => `<li><a href="${esc(x.href)}" data-go><span class="pk-state pk-state--${isErr(x) ? "red" : "yellow"}"><span class="pk-sr">${isErr(x) ? "Problem:" : "Hinweis:"}</span></span><span class="pk-break--any">${esc(x.text)}</span>${icon("arrow-right")}</a></li>`;
-  return `<section class="pk-panel pb-ov-hero pb-ov-hero--${tone}">
-      <div class="pb-ov-hero__main"><span class="pk-tile__icon pk-tile__icon--${tone}">${icon({ red: "x", yellow: "warn", green: "check" }[tone])}</span>
+  return `<section class="pk-panel pk-health${tone === "green" ? "" : " pk-health--" + tone}">
+      <div class="pk-health__main"><span class="pk-tile__icon pk-tile__icon--${tone}">${icon({ red: "x", yellow: "warn", green: "check" }[tone])}</span>
         <div><h2>${headline}</h2>${issues.length ? `<ul>${[...errs, ...hints].map(row).join("")}</ul>` : `<p class="pk-muted">Server erreichbar, Sicherungen ohne Fehler, Kopien aktuell. Du musst nichts tun.</p>`}</div></div>
       <dl>${facts.map(([label, value, sub]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd><dd>${sub}</dd></div>`).join("")}</dl>
     </section>`;
@@ -170,7 +170,7 @@ PAGES["/"] = async (el, token) => {
     const rotTone = !rots.length ? "" : rots.some((x) => x.disks.some((d) => d.state === "error" || d.damaged)) ? "red"
       : rots.some((x) => !x.disks.some((d) => d.present) || x.disks.some((d) => d.partial)) ? "yellow" : "green";
     const offline = servers.filter((s) => !s.online).length;
-    const tiles = `<div class="pk-grid pb-ov-tiles">
+    const tiles = `<div class="pk-tiles">
         ${ovTile(!servers.length ? "yellow" : offline ? "red" : "green", "/backup-server", "server", `${servers.length - offline}/${servers.length}`, "Backup-Server online", !servers.length ? "noch keiner verbunden" : offline ? `${offline} nicht erreichbar` : "alle erreichbar")}
         ${ovTile(storeTone, "/datastores", "database", stores.length, "Datastores", fill ? `bis ${Math.round(fill * 100)} % belegt` : stores.length ? "Belegung unbekannt" : "noch keiner angelegt")}
         ${ovTile(notBacked ? "yellow" : "green", notBacked ? "/sicherungen?ohnejob=1" : "/sicherungen", "archive", `${guests - notBacked - skipped}/${guests - skipped}`, "VMs & CTs im Job", notBacked ? `${notBacked} ohne Job` : skipped ? `${skipped} ausgenommen` : "alle erfasst")}
