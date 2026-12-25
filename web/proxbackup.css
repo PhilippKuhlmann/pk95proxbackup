@@ -67,21 +67,56 @@ tr[data-href] { cursor: pointer; }
 
 /* ---------- overview.js ---------- */
 /* words in red or yellow beside a state, next to a word that says it */
-/* jobs and USB disks on the left, open points and what comes next on the right; in one column the open points follow the jobs */
+/* the open points first, beside them when the last backup, USB copy and restore test were; the edge is the state */
+.pb-ov-hero { display: flex; flex-wrap: wrap; align-items: center; gap: var(--pk-space-4) var(--pk-space-6); border-left: 4px solid var(--pk-green); }
+.pb-ov-hero--yellow { border-left-color: var(--pk-yellow); }
+.pb-ov-hero--red { border-left-color: var(--pk-red); }
+.pb-ov-hero__main { display: flex; flex: 1 1 380px; align-items: flex-start; gap: var(--pk-space-4); min-width: 0; }
+.pb-ov-hero__main > div { flex: 1; min-width: 0; }
+.pb-ov-hero__main > .pk-tile__icon { width: 40px; height: 40px; }
+.pb-ov-hero h2 { font-size: 20px; font-weight: 600; line-height: 1.3; }
+.pb-ov-hero__main ul { display: grid; justify-items: start; margin: 6px 0 0 -8px; padding: 0; list-style: none; }
+.pk .pb-ov-hero li a { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--pk-radius); color: var(--pk-ink); font-weight: 400; text-decoration: none; }
+.pk .pb-ov-hero li a:hover { background: var(--pk-line-soft); }
+.pb-ov-hero li .pk-state { gap: 0; }
+.pb-ov-hero li .pk-icon { flex: none; width: 14px; height: 14px; color: var(--pk-muted); }
+.pb-ov-hero dl { display: flex; margin: 0; }
+.pb-ov-hero dl > div { padding: 2px 20px; border-left: 1px solid var(--pk-line); }
+.pb-ov-hero dl > div:last-child { padding-right: 0; }
+.pb-ov-hero :is(dt, dd) { margin: 0; color: var(--pk-muted); font-size: var(--pk-text-small); white-space: nowrap; }
+.pb-ov-hero dt + dd { color: var(--pk-ink); font-size: var(--pk-text-field); font-weight: 600; }
+@media (max-width: 640px) {
+  .pb-ov-hero dl { flex: 1 1 100%; flex-direction: column; }
+  .pb-ov-hero dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 8px 0; border-left: 0; border-top: 1px solid var(--pk-line); }
+  .pb-ov-hero dt { grid-row: span 2; align-self: center; }
+  .pb-ov-hero dd { text-align: right; }
+}
+/* key figures: two, three or six in a row; the coloured edge is the state */
+.pb-ov-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 641px) { .pb-ov-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1400px) { .pb-ov-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.pb-ov-tile { border-left-width: 4px; }
+.pb-ov-tile > span:last-child { min-width: 0; }
+.pk .pb-ov-tile--green { border-left-color: var(--pk-green); }
+.pk .pb-ov-tile--yellow { border-left-color: var(--pk-yellow); }
+.pk .pb-ov-tile--red { border-left-color: var(--pk-red); }
+/* the jobs on the left, USB disks and what comes next on the right */
 .pb-ov-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-items: start; }
 @media (min-width: 1200px) { .pb-ov-cols { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); } }
-@media (max-width: 1199px) { .pb-ov-cols > .pk-stack { display: contents; } .pb-ov-cols > .pk-stack > :nth-child(2) { order: 1; } }
-.pb-ov-issues > li { flex-wrap: nowrap; }
-.pb-ov-dot { flex: none; margin-top: 6px; }
-.pb-ov-issues small.pk-clamp { display: -webkit-box; }
-.pb-ov-more { padding: 10px 16px; border-top: 1px solid var(--pk-line-soft); }
-.pb-ov-ok { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px; }
-.pb-ov-ok .pk-icon { flex: none; width: 20px; height: 20px; color: var(--pk-green-text); }
 /* the text of a list row takes the room, the badge and the strip stand beside it */
 .pb-ov-grow { flex: 1 1 0; min-width: min(100%, 200px); }
 .pb-ov-grow > small { display: block; }
 .pk-list > li > .pk-badge, .pk-list > li > .pk-tag { flex: none; margin-top: 1px; }
-.pb-disk { margin-top: 4px; }
+/* the USB disks of each set: symbol, sentence, last copy */
+.pb-ov-rots > a { display: flex; align-items: center; gap: var(--pk-space-4); padding: 14px 16px; text-decoration: none; }
+.pb-ov-rots > a + a { border-top: 1px solid var(--pk-line-soft); }
+.pb-ov-rots > a:hover { background: var(--pk-hover); }
+.pb-ov-rots .pk-tile__icon { width: 40px; height: 40px; }
+.pb-ov-rots .pk-break--any { flex: 1; min-width: 0; }
+.pb-ov-rots .pk-nowrap { flex: none; text-align: right; }
+.pb-ov-rots :is(b, small) { display: block; }
+.pk .pb-ov-rots b { color: var(--pk-ink); font-size: var(--pk-text-field); font-weight: 600; line-height: 1.35; }
+.pk .pb-ov-rots small { color: var(--pk-muted); font-size: var(--pk-text-small); font-weight: 400; }
 .pb-ov-steps { display: grid; gap: 12px; padding-left: 20px; list-style: decimal; }
 .pb-ov-steps b { display: block; }
 .pb-swacts { margin-top: 4px; }
@@ -129,22 +164,36 @@ tr[data-ev] { cursor: pointer; }
 .pb-st-steps > li::marker { color: var(--pk-muted); }
 /* the notes of a rotation set; the box of the space estimate is empty until it is known */
 .pb-notes > :empty, .pb-notes:not(:has(> :not(:empty))) { display: none; }
-/* a line with a symbol in front, e.g. the space one disk of a set needs */
-.pb-iconline { display: flex; align-items: flex-start; gap: 8px; }
-.pb-iconline > .pk-icon { margin-top: 1px; color: var(--pk-muted); }
-.pb-iconline > div { min-width: 0; }
-.pb-iconline small { color: var(--pk-muted); font-size: var(--pk-text-small); }
-/* live progress of a copy, below the usage of its disk, and of a scrub */
+/* the answer of a set (built like the first box of the overview, without its edge) and its disks as cards */
+.pb-rot-status { border-left: 0; }
+.pb-rot-status h3 { font-size: 20px; font-weight: 600; line-height: 1.3; }
+.pb-rot-disks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--pk-space-3); }
+.pb-rot-disk { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--pk-line); border-left: 4px solid var(--pk-line); border-radius: var(--pk-radius); }
+.pb-rot-disk--green { border-left-color: var(--pk-green); }
+.pb-rot-disk--yellow { border-left-color: var(--pk-yellow); }
+.pb-rot-disk--red { border-left-color: var(--pk-red); }
+.pb-rot-disk--blue { border-left-color: var(--pk-blue); }
+.pb-rot-disk__top { display: flex; align-items: flex-start; gap: 10px; }
+.pb-rot-disk__top > div { flex: 1; min-width: 0; }
+.pb-rot-disk__top > .pk-iconbtn { flex: none; margin: -4px -6px 0 0; }
+.pb-rot-disk h3 { margin-bottom: 4px; font-weight: 600; }
+.pb-rot-disk p small { display: block; overflow-wrap: anywhere; font-size: var(--pk-text-small); }
+.pb-rot-disk p small:not([class]) { color: var(--pk-muted); }
+.pb-rot-disk > .pk-actions { margin-top: auto; }
+.pb-rot-disk .pb-live { margin-top: 0; }
+.pb-st-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pb-st-help { background: var(--pk-panel); }
+/* live progress of a copy, on the card of its disk, and of a scrub */
 .pb-live { display: grid; gap: 4px; margin-top: 6px; }
 .pb-live__top { display: flex; justify-content: space-between; gap: 8px; }
 .pb-live__top > span { min-width: 0; overflow-wrap: anywhere; }
 .pb-live__top > b { flex: none; }
-.pb-usecell { min-width: 140px; }
 /* archive disks and ZFS pools: parts of the panel of their kind or server, divided by a line (no card in a card) */
-.pb-arch { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 12px 32px; padding: var(--pk-space-4); border-top: 1px solid var(--pk-line); }
+.pb-arch { padding: var(--pk-space-4); border-top: 1px solid var(--pk-line); }
 .pk-panel__head + .pb-arch { border-top: 0; }
-.pb-arch__head { display: flex; align-items: flex-start; gap: 10px; }
+.pb-arch__head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
 .pb-arch__head > .pk-icon { margin-top: 2px; color: var(--pk-muted); }
+.pb-arch__head > .pb-st-grow { flex-basis: 220px; }
 .pb-arch__head small { display: block; }
 .pb-arch__name { font-weight: 600; }
 .pb-pool { border-top: 1px solid var(--pk-line); }

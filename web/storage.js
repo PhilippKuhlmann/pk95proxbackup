@@ -125,13 +125,12 @@ PAGES["/wechselplatten"] = async (el, token) => {
         (rots.length ? rots.map(rotationPanel).join("") :
           `<div class="pk-panel">${empty("Noch kein Wechselplatten-Satz", "Ein Satz sind zwei oder mehr USB-Platten (z. B. „Montag“ bis „Freitag“ oder „Woche A“ und „Woche B“). Jede Platte wird ein eigener Wechsel-Datastore; die Appliance kopiert die Sicherungen darauf, räumt auf, hängt die Platte aus und meldet, wann gewechselt werden kann.", `<button class="pk-btn" type="button" data-add>${icon("plus")} Satz anlegen</button>`, "disk")}</div>`) +
         archivePanel(archives) +
-        `<div class="pk-grid">${panel("So läuft ein Wechsel", `<ol class="pb-st-steps">
+        stMore("hilfe", "So läuft ein Wechsel", `<div class="pk-stack"><ol class="pb-st-steps">
           <li>${state.hasLocal ? "Platte anstecken – am Backup-Server oder (über USB-Durchreichung) an dieser VM." : "Platte am Backup-Server anstecken."}</li>
           <li>Der Backup-Server hängt sie ein, die Appliance startet die Kopie (sofort oder zur eingestellten Uhrzeit).</li>
           <li>Danach wird auf der Platte nach den Aufbewahrungsregeln aufgeräumt und sie wird ausgehängt.</li>
-          <li>„Fertig – abziehen“ erscheint, optional kommt eine Benachrichtigung. Platte abziehen und außer Haus bringen.</li></ol>`)}
-         ${state.hasLocal ? panel("Platte an dieser VM", `<div class="pk-stack"><p class="pk-muted">Steckt die Platte am Proxmox-Host, reicht die Appliance den <b>USB-Anschluss</b> an diese VM durch (nicht das Gerät). So erscheint jede Platte, die später in diesem Anschluss steckt, automatisch – ideal zum Wechseln. Voraussetzung: Proxmox VE ist unter „Proxmox VE“ eingetragen.</p>
-          <div class="pk-actions"><button class="pk-btn pk-btn--plain" type="button" data-usb>${icon("usb")} USB-Anschluss durchreichen</button></div></div>`) : ""}</div>`;
+          <li>„Fertig – abziehen“ erscheint, optional kommt eine Benachrichtigung. Platte abziehen und außer Haus bringen.</li></ol>
+          ${state.hasLocal ? `<p class="pk-muted">Steckt die Platte am Proxmox-Host, reicht die Appliance den <b>USB-Anschluss</b> an diese VM durch (nicht das Gerät). So erscheint jede Platte, die später in diesem Anschluss steckt, automatisch. Voraussetzung: Proxmox VE ist unter „Proxmox VE“ eingetragen.</p>` : ""}</div>`, "pb-st-help");
     });
     drawRunning();
     // Space per disk: estimated by the appliance, fetched once in a few minutes per set.
@@ -141,8 +140,10 @@ PAGES["/wechselplatten"] = async (el, token) => {
       spaceCache[x.id] = { at: Date.now(), e: c?.e };
       GET(`/api/rotations/${x.id}/space`).then((e) => {
         spaceCache[x.id] = { at: Date.now(), e };
-        const box = qs(`[data-space="${x.id}"]`, el);
-        if (box && token === pageToken) { box.innerHTML = spaceBlock(x, e); bindSpace(box, rots, draw); }
+        if (token !== pageToken) return;
+        const warn = qs(`[data-space="${CSS.escape(x.id)}"]`, el), info = qs(`[data-spaceinfo="${CSS.escape(x.id)}"]`, el);
+        if (warn) { warn.innerHTML = spaceWarn(x, e); bindSpace(warn, rots, draw); }
+        if (info) info.innerHTML = spaceInfo(e);
       }).catch(() => {});
     }
     qsa("[data-space]", el).forEach((box) => bindSpace(box, rots, draw));
@@ -194,68 +195,107 @@ PAGES["/wechselplatten"] = async (el, token) => {
   every(3000, token, () => (document.hidden ? null : draw(false)));
 };
 
-const ROT_SUB = "USB-Platten, die sich abwechseln: Eine steckt am Backup-Server und bekommt die Kopie, die andere liegt sicher außer Haus. Getauscht wird täglich oder wöchentlich.";
+const ROT_SUB = "USB-Platten im Wechsel: Eine steckt am Backup-Server, die andere liegt sicher außer Haus.";
 
-// rotationMeta: one line on what a set does, where its disks are plugged in and what stays on them.
-function rotationMeta(x) {
-  const parts = [x.rhythm === "weekly" ? `Wechsel wöchentlich am ${["", ...DAY_LONG][x.swap_day]}` : "Wechsel täglich"];
-  if (x.mode === "direct") {
-    parts.push(`<b>${esc(x.source_name || x.cluster)}</b> sichert ${x.guests ? "die Server " + esc(x.guests.split(",").join(", ")) : "alle VMs und Container"} täglich um ${esc(x.time)} direkt auf die angesteckte Platte`,
-      `Platten an <b>${esc(x.server_name)}</b>`, `auf jeder Platte bleiben ${esc(diskKeepText(x))}`);
-  } else {
-    parts.push(`Quelle <b>${esc(x.source_name)}</b> / ${esc(x.source_store)}`, `Platten an <b>${esc(x.server_name)}</b>`,
-      `${x.time ? "Kopie täglich um " + esc(x.time) : ""}${x.time && x.run_on_mount ? " und " : ""}${x.run_on_mount ? "beim Anstecken" : ""}`,
-      `kopiert ${transferText(x.transfer_last)} je VM/CT${x.keep_last === 1 && !x.keep_daily && !x.keep_weekly && !x.keep_monthly ? ", auf der Platte bleibt nur die neueste" : ""}`);
-  }
-  return parts.filter(Boolean).join(" · ");
+// stMore: details folded away; keepView keeps them open when the page is drawn again.
+const stMore = (id, title, body, cls = "") => `<details class="pk-more${cls ? " " + cls : ""}" data-keep="${esc(id)}"><summary>${icon("chevron-down")} ${esc(title)}</summary><div>${body}</div></details>`;
+
+// rotDetails: what a set does, where its disks are plugged in, what stays on them, and their datastores.
+function rotDetails(x) {
+  const direct = x.mode === "direct", word = direct ? "Sicherung" : "Kopie";
+  return kv([
+    ["Wechsel", x.rhythm === "weekly" ? `wöchentlich am ${["", ...DAY_LONG][x.swap_day]}` : "täglich"],
+    direct ? ["Sichert", `<b>${esc(x.source_name || x.cluster)}</b>: ${x.guests ? "die Server " + esc(x.guests.split(",").join(", ")) : "alle VMs und Container"}, direkt auf die angesteckte Platte`]
+      : ["Quelle", `<b>${esc(x.source_name)}</b> / ${esc(x.source_store)}`],
+    ["Platten an", esc(x.server_name)],
+    [word, esc(rotTimes(x))],
+    direct ? ["Auf jeder Platte", `bleiben ${esc(diskKeepText(x))}`]
+      : ["Umfang", `${transferText(x.transfer_last)} je VM/CT${x.keep_last === 1 && !x.keep_daily && !x.keep_weekly && !x.keep_monthly ? ", auf der Platte bleibt nur die neueste" : ""}`],
+    ["Aushängen", x.unmount_on_done ? `von selbst nach der ${word}` : "von Hand"],
+    x.disks.length ? ["Platzbedarf", `<div data-spaceinfo="${esc(x.id)}">${spaceInfo(spaceCache[x.id]?.e)}</div>`] : null,
+    ...x.disks.map((d) => [d.label, `<span class="pk-mono">${esc(d.store)}</span><small class="pb-block pk-muted">${d.last_ok ? `Letzte ${word} ${esc(fmtTime(d.last_ok, true))} · ` : ""}${smartText(d.health)}</small>`]),
+  ]);
+}
+const rotTimes = (x) => (x.mode === "direct" ? `täglich um ${x.time}` : [x.time ? "täglich um " + x.time : "", x.run_on_mount ? "beim Anstecken" : ""].filter(Boolean).join(" und ") || "nur von Hand");
+
+// rotStatus answers the question of the page in one sentence: which disk is plugged in, may it be
+// pulled, which one is due? Returns the tone, the symbol, the sentence and what follows from it.
+function rotStatus(x) {
+  const word = x.mode === "direct" ? "Sicherung" : "Kopie";
+  const names = (list) => list.map((d) => `„${d.label}“`).join(" und "), many = (list, one, more) => (list.length === 1 ? one : more);
+  const inNow = x.disks.filter((d) => d.present), busy = x.disks.filter((d) => d.running || d.phase), orphan = x.disks.filter((d) => d.orphan);
+  const bad = inNow.filter((d) => d.damaged), failed = inNow.filter((d) => d.state === "error"), ready = inNow.filter((d) => d.state === "ready");
+  const next = x.plan_next ? `Danach: ${x.plan_next}` : "";
+  const swapTone = x.plan_late || x.check_plan ? "yellow" : "blue";
+  if (x.error) return ["red", "x", "Backup-Server nicht erreichbar", x.error];
+  if (busy.length) return ["blue", "refresh", `${names(busy)} noch nicht abziehen`, busy.map((d) => (d.phase ? PHASE[d.phase] || d.phase : x.mode === "direct" ? "Wird gesichert" : "Wird kopiert")).join(", ")];
+  if (orphan.length) return ["yellow", "warn", `${names(orphan)} ${many(orphan, "wurde", "wurden")} abgezogen, ohne ausgehängt zu sein`, "Nach dem nächsten Anstecken und Kopieren liest die Appliance zur Kontrolle alles zurück."];
+  if (bad.length) return ["red", "x", `${names(bad)} ${many(bad, "ist", "sind")} beschädigt`, "Daten darauf lassen sich nicht mehr richtig lesen."];
+  if (failed.length) return ["red", "x", `Letzte ${word} auf ${names(failed)} fehlgeschlagen`, failed[0].last_error || ""];
+  if (ready.length) return ["green", "check", `${names(ready)} ${many(ready, "kann", "können")} abgezogen werden`, x.plan_state === "swap" ? `${word} fertig. Heute dran ist „${x.plan_today}“.` : `${word} fertig und ausgehängt. ${next || "Danach die nächste Platte anstecken."}`];
+  if (x.plan_state === "swap") return [swapTone, "sync", `Bitte „${x.plan_today}“ anstecken`, inNow.some((d) => d.mounted) ? `Heute dran. Vorher ${names(inNow)} aushängen und abziehen.` : `Heute dran. Angesteckt ist noch ${names(inNow)}.`];
+  if (x.plan_state === "missing") return [swapTone, "disk", `Bitte „${x.plan_today}“ anstecken`, "Heute dran, aber noch nicht angesteckt."];
+  if (!inNow.length) return x.plan_next ? ["", "disk", "Heute ist keine Platte dran", `Als Nächstes: ${x.plan_next}`] : ["yellow", "warn", "Keine Platte angesteckt", "Bitte die nächste Platte anstecken."];
+  const wait = inNow.some((d) => d.mounted) ? "Noch eingehängt – vor dem Abziehen aushängen." : x.time ? `Wartet auf die ${word} um ${x.time}.` : "";
+  return [x.overdue ? "yellow" : "green", x.overdue ? "warn" : "check", `${names(inNow)} ${many(inNow, "ist", "sind")} angesteckt`, wait];
 }
 
-// rotationPanel: one set with its notes and the table of its disks.
+// rotationPanel: one set: the answer first, then its disks as cards, then what needs a decision; the rest is folded away.
 function rotationPanel(x) {
   const direct = x.mode === "direct", word = direct ? "Sicherung" : "Kopie";
-  const ready = x.disks.some((d) => d.state === "ready");
-  const notes = [
-    x.error ? callout("red", "Backup-Server nicht erreichbar", esc(x.error)) : "",
-    x.overdue ? callout("yellow", `${word} überfällig`, `Letzte erfolgreiche ${word}: ${esc(fmtTime(x.last_copy, true))}.`) : "",
-    direct && x.disks.length === 1 ? callout("yellow", "Nur eine Platte im Satz", "Jede Sicherung liegt nur auf dieser Platte. Geht sie kaputt oder verloren, sind alle Stände weg. Empfehlung: eine zweite Platte hinzufügen und im Wechsel außer Haus lagern.", `<button class="pk-btn pk-btn--small" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button>`) : "",
+  const [tone, ic, head, sub] = rotStatus(x);
+  const fact = (label, value, small) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd><dd>${esc(small)}</dd></div>`;
+  const status = `<div class="pb-ov-hero pb-rot-status">
+      <div class="pb-ov-hero__main"><span class="pk-tile__icon${tone ? " pk-tile__icon--" + tone : ""}">${icon(ic)}</span><div class="pk-break--any"><h3>${esc(head)}</h3>${sub ? `<p class="pk-muted">${esc(sub)}</p>` : ""}</div></div>
+      <dl>${fact(`Letzte ${word}`, x.last_copy ? fmtAgo(x.last_copy) : "noch keine", x.last_copy ? fmtTime(x.last_copy, true) : "")}${fact("Nächster Wechsel", x.next_swap || "—", x.time ? `${word} um ${x.time}` : x.run_on_mount ? `${word} beim Anstecken` : "")}</dl></div>`;
+  const urgent = [
+    x.overdue ? callout("yellow", `${word} überfällig`, `Letzte erfolgreiche ${word}: ${x.last_copy ? esc(fmtTime(x.last_copy, true)) : "noch keine"}.`) : "",
     x.disks.filter((d) => d.damaged && !d.phase).map((d) => damageCallout(x, d)).join(""),
-    !x.unmount_on_done && x.disks.length ? callout("yellow", "Platten bleiben nach der Kopie eingehängt",
-      `Wer eine eingehängte Platte abzieht, riskiert Datenverlust auf der Platte. Empfehlung: „Nach der Kopie aushängen“ einschalten – dann kann jede fertige Platte gefahrlos gezogen werden.${x.disks.some((d) => d.unplugged_at) ? ` Zuletzt wurde eine Platte am ${esc(fmtTime(Math.max(...x.disks.map((d) => d.unplugged_at || 0))))} eingehängt abgezogen.` : ""}`,
-      `<button class="pk-btn pk-btn--small" type="button" data-autounmount="${esc(x.id)}">Einschalten</button>`) : "",
-    planCallout(x),
-    foreignCallouts(x),
-    `<div data-space="${esc(x.id)}">${x.disks.length ? spaceBlock(x, spaceCache[x.id]?.e) : ""}</div>`,
-    (x.plan_today || x.plan_next) && !ready ? "" : callout(ready ? "green" : "", x.hint,
-      `Nächster Wechsel: ${esc(x.next_swap || "—")} · Letzte ${word}: ${esc(fmtAgo(x.last_copy))}${x.unmount_on_done ? ` · Platten werden nach der ${word} ausgehängt` : ""}`),
   ].join("");
-  const table = x.disks.length ? tableWrap(th("Platte") + th("Status") + th(`Letzte ${word}`, "pk-col-1280") + th("Belegung") + th("Zustand", "pk-col-1440") + `<th><span class="pk-sr">Aktionen</span></th>`,
-    x.disks.map((d) => rotDiskRow(x, d)).join(""), "pb-disks")
-    : `<div class="pk-pad">${empty("Noch keine Platte im Satz", "Platte anstecken und „Platte hinzufügen“ wählen. Für einen sinnvollen Wechsel mindestens zwei Platten.", `<button class="pk-btn" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button>`, "disk")}</div>`;
+  const notes = [
+    foreignCallouts(x),
+    direct && x.disks.length === 1 ? callout("yellow", "Nur eine Platte im Satz", "Geht sie kaputt oder verloren, sind alle Stände weg. Besser: eine zweite Platte im Wechsel außer Haus lagern.", `<button class="pk-btn pk-btn--small" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button>`) : "",
+    !x.unmount_on_done && x.disks.length ? callout("yellow", `Platten bleiben nach der ${word} eingehängt`,
+      `Wer eine eingehängte Platte abzieht, riskiert Datenverlust. Besser: nach jeder ${word} von selbst aushängen.${x.disks.some((d) => d.unplugged_at) ? ` Zuletzt am ${esc(fmtTime(Math.max(...x.disks.map((d) => d.unplugged_at || 0))))} eingehängt abgezogen.` : ""}`,
+      `<button class="pk-btn pk-btn--small" type="button" data-autounmount="${esc(x.id)}">Einschalten</button>`) : "",
+    `<div data-space="${esc(x.id)}">${x.disks.length ? spaceWarn(x, spaceCache[x.id]?.e) : ""}</div>`,
+  ].join("");
+  const body = x.disks.length ? `${status}${urgent}<div class="pb-rot-disks">${x.disks.map((d) => rotDiskCard(x, d)).join("")}</div>`
+    : `${x.error ? status : ""}${empty("Noch keine Platte im Satz", "Platte anstecken und „Platte hinzufügen“ wählen. Für einen sinnvollen Wechsel mindestens zwei Platten.", `<button class="pk-btn" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button>`, "disk")}`;
   return `<section class="pk-panel pk-panel--flush">
-    <div class="pk-panel__head"><div class="pb-st-grow"><h2 class="pk-panel__title pk-break--any">${esc(x.name)}${direct ? ` <span class="pk-tag">Direkt auf USB</span>` : ""}</h2><p class="pk-small pk-muted pk-break">${rotationMeta(x)}</p></div>
+    <div class="pk-panel__head"><h2 class="pk-panel__title pb-st-title pk-break--any">${esc(x.name)} <span class="pk-tag">${x.rhythm === "weekly" ? "wöchentlich" : "täglich"}</span>${direct ? ` <span class="pk-tag">Direkt auf USB</span>` : ""}</h2>
       <div class="pk-actions"><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-plan="${esc(x.id)}">${icon("calendar")} Wechselplan</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button><button class="pk-iconbtn" type="button" ${tip(stNamed("bearbeiten", x.name))} data-edit="${esc(x.id)}">${icon("pencil")}</button><button class="pk-iconbtn pk-iconbtn--red" type="button" ${tip(`Satz ${stNamed("entfernen", x.name)}`)} data-del="${esc(x.id)}">${icon("trash")}</button></div></div>
-    <div class="pk-pad pk-stack pb-notes">${notes}</div>
-    ${table}</section>`;
+    <div class="pk-pad pk-stack pb-notes">${body}${notes}${stMore("satz-" + x.id, "Einzelheiten", rotDetails(x))}</div></section>`;
 }
 
-// rotDiskRow: one disk of a set. The [data-live] box is filled by drawRunning (app.js) while a copy runs.
-function rotDiskRow(x, d) {
-  const direct = x.mode === "direct";
-  const [l0, t] = DISK_STATE[d.state] || DISK_STATE.absent;
-  const l = direct && d.state === "running" ? "Wird gesichert" : l0;
+// rotDiskCard: one disk of a set; its edge and its symbol are its state. The [data-live] box is
+// filled by drawRunning (app.js) while a copy runs.
+function rotDiskCard(x, d) {
+  const direct = x.mode === "direct", word = direct ? "Sicherung" : "Kopie";
+  const [l0, t0] = DISK_STATE[d.state] || DISK_STATE.absent;
   const busyNow = d.running || !!d.phase;
+  const [label, t] = d.orphan ? ["Abgezogen ohne Aushängen", "yellow"] : d.damaged && !d.phase ? ["Beschädigt", "red"]
+    : d.phase ? [PHASE[d.phase] || d.phase, "blue"] : [direct && d.state === "running" ? "Wird gesichert" : l0, d.state === "idle" ? "green" : t0];
   const problem = d.damaged || busyNow ? "" : d.last_fail > d.last_ok ? `${fmtTime(d.last_fail)} ${d.last_error || ""}` : d.partial ? `unvollständig, nicht gesichert: ${d.partial}` : d.error || "";
-  const state = d.orphan ? pill("Abgezogen ohne Aushängen", "yellow") : d.damaged && !d.phase ? pill("Beschädigt", "red") : pill(d.phase ? PHASE[d.phase] || d.phase : l, t, false, d.state === "running" || !!d.phase);
-  const last = d.last_ok ? `${esc(fmtAgo(d.last_ok))}<small>${esc(fmtTime(d.last_ok, true))}</small>` : `<span class="pk-muted">noch keine</span>`;
-  const h = smartText(d.health);
-  const live = `<div class="pb-live" data-live="${esc(d.label)}" hidden><div class="pb-live__top pk-small"><span data-live-text></span><b class="pk-mono" data-live-pct></b></div>${progressBar({ percent: -1 }, d.label, "data-live-bar")}</div>`;
-  return `<tr${d.present ? "" : ' class="pk-table__off"'}>
-    <td class="pk-break--any"><b>${esc(d.label)}</b>${d.today ? ` <span class="pk-tag">heute dran</span>` : ""}<small><span class="pk-mono">${esc(d.store)}</span>${d.plan ? ` · ${esc(d.plan)}` : ""}</small>${h ? `<small class="pk-alt-1440">${h}</small>` : ""}</td>
-    <td data-label="Status">${state}${d.verify_next && !d.phase && !d.damaged ? `<small>wird nach der nächsten Kopie zurückgelesen</small>` : ""}${d.stale ? `<small class="pb-yellow"${d.stale_hint ? ` data-pk-tip="${esc("Lange nicht angesteckt: " + d.stale_hint)}"` : ""}>lange nicht angesteckt${d.stale_hint ? ": " + esc(d.stale_hint) : ""}</small>` : ""}${problem ? `<small class="pb-red pk-break--any">${esc(problem)}</small>` : ""}<small class="pk-alt-1280">Letzte ${direct ? "Sicherung" : "Kopie"}: ${d.last_ok ? `${esc(fmtAgo(d.last_ok))}, ${esc(fmtTime(d.last_ok, true))}` : "noch keine"}</small></td>
-    <td data-label="${direct ? "Letzte Sicherung" : "Letzte Kopie"}" class="pk-col-1280 pk-nowrap">${last}</td>
-    <td data-label="Belegung" class="pb-usecell">${d.total ? usageBar(d.used, d.total) : NONE}${live}</td>
-    <td data-label="Zustand" class="pk-col-1440">${healthCell(d.health)}</td>
-    <td class="pk-table__act">${d.present && !d.running && !d.phase ? `<button class="pk-iconbtn" type="button" ${tip(direct ? `Jetzt auf „${d.label}“ sichern` : `Jetzt auf „${d.label}“ kopieren`)} data-diskrun="${esc(x.id)}|${esc(d.key)}">${icon("play")}</button>` : ""}${d.mounted && !d.running ? `<button class="pk-iconbtn" type="button" ${tip(`„${d.label}“ aushängen – danach kann die Platte abgezogen werden`)} data-eject="${esc(x.id)}|${esc(d.key)}">${icon("eject")}</button>` : ""}<button class="pk-iconbtn pk-iconbtn--red" type="button" ${tip(`„${d.label}“ aus dem Satz nehmen`)} data-rmdisk="${esc(x.id)}|${esc(d.key)}">${icon("x")}</button></td></tr>`;
+  const sick = d.health && ["warning", "error"].includes(d.health.status);
+  const lines = [
+    problem ? `<small class="pb-red">${esc(problem)}</small>` : "",
+    sick ? `<small>${smartText(d.health)}</small>` : "",
+    d.stale ? `<small class="pb-yellow">Lange nicht angesteckt${d.stale_hint ? ": " + esc(d.stale_hint) : ""}</small>` : "",
+    d.verify_next && !d.phase && !d.damaged ? `<small>Wird nach der nächsten Kopie zurückgelesen</small>` : "",
+  ].join("");
+  const acts = [
+    d.present && !busyNow ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" aria-label="${esc(direct ? `Jetzt auf „${d.label}“ sichern` : `Jetzt auf „${d.label}“ kopieren`)}" data-diskrun="${esc(x.id)}|${esc(d.key)}">${icon("play")} ${direct ? "Jetzt sichern" : "Jetzt kopieren"}</button>` : "",
+    d.mounted && !d.running ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" ${tip(`„${d.label}“ aushängen – danach kann die Platte abgezogen werden`)} data-eject="${esc(x.id)}|${esc(d.key)}">${icon("eject")} Aushängen</button>` : "",
+  ].join("");
+  return `<article class="pb-rot-disk${t ? " pb-rot-disk--" + t : ""}">
+      <div class="pb-rot-disk__top"><span class="pk-tile__icon${t ? " pk-tile__icon--" + t : ""}">${icon("disk")}</span>
+        <div class="pk-break--any"><h3>${esc(d.label)}</h3>${pill(label, t, false, busyNow)}${d.today ? ` <span class="pk-tag">heute dran</span>` : ""}</div>
+        <button class="pk-iconbtn pk-iconbtn--red" type="button" ${tip(`„${d.label}“ aus dem Satz nehmen`)} data-rmdisk="${esc(x.id)}|${esc(d.key)}">${icon("x")}</button></div>
+      <p>Letzte ${word}: <b>${d.last_ok ? `<span data-pk-tip="${esc(fmtTime(d.last_ok, true))}">${esc(fmtAgo(d.last_ok))}</span>` : "noch keine"}</b>${d.plan ? `<small>Dran: ${esc(d.plan)}</small>` : ""}${lines}</p>
+      ${d.total ? usageBar(d.used, d.total) : ""}
+      <div class="pb-live" data-live="${esc(d.label)}" hidden><div class="pb-live__top pk-small"><span data-live-text></span><b class="pk-mono" data-live-pct></b></div>${progressBar({ percent: -1 }, d.label, "data-live-bar")}</div>
+      ${acts ? `<div class="pk-actions">${acts}</div>` : ""}</article>`;
 }
 
 const spaceCache = {};
@@ -268,18 +308,22 @@ function spaceText(e) {
   return parts.join(" · ");
 }
 
-// spaceBlock: does one disk of the set hold what it is meant to hold?
-function spaceBlock(x, e) {
-  if (!e || !e.guests) return "";
-  const rough = e.rough?.length ? `<small class="pb-block">Noch ohne Sicherungsprotokoll, mit der Größe ihrer Platten gerechnet (eher zu hoch): ${esc(e.rough.join(", "))}</small>` : "";
+const spaceRough = (e) => (e.rough?.length ? `<span class="pb-block">Noch ohne Sicherungsprotokoll, mit der Größe ihrer Platten gerechnet (eher zu hoch): ${esc(e.rough.join(", "))}</span>` : "");
+
+// spaceWarn: the note when a disk of the set does not hold what it is meant to hold.
+function spaceWarn(x, e) {
+  if (!e || !e.guests || e.fits !== "no") return "";
   const edit = can("admin") ? `<button class="pk-btn pk-btn--small" type="button" data-spaceedit="${esc(x.id)}">${icon("pencil")} Aufbewahrung ändern</button>` : "";
-  if (e.fits === "no") {
-    const fix = [e.suggest ? `Aufbewahrung auf <b>${esc(e.suggest)}</b> verringern` : "", e.min_disk ? `Platten mit mindestens <b>${esc(fmtDisk(e.min_disk))}</b> verwenden` : ""].filter(Boolean).join(" oder ");
-    const head = e.keep_all ? `Nichts wird gelöscht – „${e.label}“ ist in etwa ${fmtDays(e.lasts_days)} voll` : "Platten zu klein für die Aufbewahrung";
-    return callout("yellow", head, `Auf jede Platte kommen voraussichtlich <b>${esc(fmtBytes(e.need))}</b> (mit 20 % Reserve), die kleinste („${esc(e.label)}“) hat ${esc(fmtBytes(e.smallest))}. ${fix ? "Abhilfe: " + fix + "." : ""}<small class="pb-block">${esc(spaceText(e))}</small>${rough}`, edit);
-  }
-  const verdict = e.fits === "yes" ? ` – kleinste Platte ${esc(fmtBytes(e.smallest))}, <b class="pb-green">passt</b>` : "";
-  return `<div class="pb-iconline">${icon("disk")}<div>Platzbedarf je Platte: ca. <b>${esc(fmtBytes(e.need))}</b>${verdict}<small class="pb-block">${esc(spaceText(e))}${e.keep_all && e.lasts_days ? ` · nichts wird gelöscht: voll in etwa ${esc(fmtDays(e.lasts_days))}` : ""}</small>${rough}</div></div>`;
+  const fix = [e.suggest ? `Aufbewahrung auf <b>${esc(e.suggest)}</b> verringern` : "", e.min_disk ? `Platten mit mindestens <b>${esc(fmtDisk(e.min_disk))}</b> verwenden` : ""].filter(Boolean).join(" oder ");
+  const head = e.keep_all ? `Nichts wird gelöscht – „${e.label}“ ist in etwa ${fmtDays(e.lasts_days)} voll` : "Platten zu klein für die Aufbewahrung";
+  return callout("yellow", head, `Gebraucht werden etwa <b>${esc(fmtBytes(e.need))}</b>, die kleinste Platte („${esc(e.label)}“) hat ${esc(fmtBytes(e.smallest))}.${fix ? " Abhilfe: " + fix + "." : ""}`, edit);
+}
+
+// spaceInfo: how much one disk of the set needs and how that is reckoned, for the details.
+function spaceInfo(e) {
+  if (!e || !e.guests) return NONE;
+  const verdict = e.fits === "yes" ? ` – kleinste Platte ${esc(fmtBytes(e.smallest))}, <b class="pb-green">passt</b>` : e.fits === "no" ? ` – kleinste Platte ${esc(fmtBytes(e.smallest))}, <b class="pb-red">zu klein</b>` : "";
+  return `ca. <b>${esc(fmtBytes(e.need))}</b> je Platte (mit 20 % Reserve)${verdict}<div class="pk-small pk-muted">${esc(spaceText(e))}${e.fits !== "no" && e.keep_all && e.lasts_days ? ` · nichts wird gelöscht: voll in etwa ${esc(fmtDays(e.lasts_days))}` : ""}${spaceRough(e)}</div>`;
 }
 
 function bindSpace(box, rots, draw) {
@@ -300,12 +344,10 @@ function foreignCallouts(x) {
   return (x.foreign || []).map((f) => {
     const what = `${esc(foreignName(f))} · ${esc(fmtBytes(f.size))} · /dev/${esc(f.name)}`;
     const adopt = can("admin") ? away.map((d) => `<button class="pk-btn pk-btn--delete pk-btn--small" type="button" data-adopt="${esc(x.id)}|${esc(d.key)}|${esc(f.name)}">${icon("refresh")} Als „${esc(d.label)}“ einrichten</button>`).join("") : "";
-    if (f.blank) return callout("", `Neue Platte angesteckt an ${x.server_name}`, `${what} – noch leer. Als weitere Platte in den Satz aufnehmen oder als Ersatz für eine fehlende.`,
+    if (f.blank) return callout("", "Neue, leere Platte angesteckt", what,
       `<button class="pk-btn pk-btn--small" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button>${adopt}`);
-    return callout("yellow", `Platte angesteckt, die zu keinem Datastore gehört`,
-      `${what}${f.uuid ? ` · Kennung <span class="pk-mono">${esc(f.uuid.slice(0, 8))}…</span>` : ""}. ${esc(x.server_name)} hängt sie deshalb nicht ein. ` +
-      (away.length ? `Ist es eine Platte dieses Satzes, passt ihr Datastore nicht mehr zu ihr (etwa nach Formatieren an einem anderen Rechner) – dann als die fehlende Platte neu einrichten. Alles auf ihr wird dabei gelöscht.` : `Alle Platten dieses Satzes sind da; gehört sie nicht dazu, einfach abziehen.`) +
-      ` Trägt sie Sicherungen von anderswo, unten bei den Archiv-Platten „Fremde Platte einlesen“ wählen.`, adopt);
+    return callout("yellow", "Unbekannte Platte angesteckt", `${what}. Sie gehört zu keinem Datastore und wird nicht benutzt. ` +
+      (adopt ? "Einrichten löscht alles auf ihr." : "Gehört sie nicht hierher, einfach abziehen.") + " Sind Sicherungen von anderswo darauf: unten „Fremde Platte einlesen“.", adopt);
   }).join("");
 }
 
@@ -327,17 +369,6 @@ function damageCallout(x, d) {
   return callout("red", `„${d.label}“ ist beschädigt – Empfehlung: neu aufsetzen`,
     `Dateien auf der Platte lassen sich nicht mehr richtig lesen, deshalb schlägt die Kopie fehl. Neu aufsetzen formatiert die Platte, kopiert alles neu von ${esc(src)} und liest es danach zur Kontrolle von der Platte zurück. Die Sicherungen auf dem Backup-Server bleiben unberührt.${plug}${detail}`,
     button("Neu aufsetzen"));
-}
-
-// planCallout says which disk is due today according to the swap plan.
-function planCallout(x) {
-  if (!x.plan_today && !x.plan_next) return "";
-  const last = ` · Letzte Kopie: ${esc(fmtAgo(x.last_copy))}`;
-  if (!x.plan_today) return callout("", "Heute ist laut Wechselplan keine Platte dran", `Als Nächstes: ${esc(x.plan_next)}${last}`);
-  const tone = x.plan_state === "ok" ? "green" : x.plan_late || x.check_plan ? "yellow" : "";
-  const what = x.plan_state === "ok" ? "steckt" : x.plan_state === "swap" ? `angesteckt ist „${x.disks.filter((d) => d.present).map((d) => d.label).join("“, „")}“ – bitte tauschen` : "noch nicht angesteckt";
-  return callout(tone, `Heute dran: „${x.plan_today}“ – ${what}`,
-    `${x.plan_next ? "Danach: " + esc(x.plan_next) : ""}${last}${x.check_plan ? " · Eine falsche Platte wird gemeldet." : ""}`);
 }
 
 const WEEK_OPTS = [["", "jede Woche"], ["1", "1. im Monat"], ["2", "2. im Monat"], ["3", "3. im Monat"], ["4", "4. im Monat"], ["5", "5. im Monat"], ["odd", "ungerade KW"], ["even", "gerade KW"], ["a", "abwechselnd A"], ["b", "abwechselnd B"]];
@@ -589,36 +620,42 @@ function archiveItem(a) {
   const unseen = a.last_seen ? Math.floor((Date.now() / 1000 - a.last_seen) / 86400) : 0;
   const names = (a.contents || []).map((x) => `${guestKind(x.type)} ${x.id}${x.name ? " " + x.name : ""}`);
   const readable = `<b class="pb-green">lesbar</b>`;
+  // What needs a decision stays in view, the rest is folded away.
+  const alerts = [
+    a.error ? `<p class="pb-red pk-break--any">${esc(a.error)}</p>` : "",
+    (a.problems || []).length && a.status !== "error" ? `<p class="pb-red pk-break--any">${esc(a.problems.join(" · "))}</p>` : "",
+    last && !last.ok ? `<p class="pb-red pk-break--any">Prüfung am ${esc(fmtTime(last.at, true))}: ${esc(last.error || "Fehler")}</p>` : "",
+    a.health && ["warning", "error"].includes(a.health.status) ? `<p class="pk-small">${smartText(a.health)}</p>` : "",
+    !busyNow && a.status === "ok" && !a.present && unseen >= 365 ? `<p class="pb-yellow">Seit ${unseen >= 730 ? Math.floor(unseen / 365) + " Jahren" : "über einem Jahr"} nicht angesteckt: Platte einmal anstecken und „Prüfen“ wählen.</p>` : "",
+  ].join("");
+  const short = [a.end ? fmtTime(a.end, true).split(" ")[0] : "", names.length ? `${names.length} Server` : "", a.location].filter(Boolean).join(" · ");
   const rows = [
+    ["Datastore", `<span class="pk-mono">${esc(a.store)}</span> an ${esc(a.server_name || a.server_id)}`],
     [a.imported ? "Eingelesen" : "Erstellt", a.end ? esc(fmtTime(a.end, true)) : busyNow ? "läuft seit " + esc(fmtTime(a.start)) : NONE],
     ["Inhalt", names.length ? `${names.length} Server${a.latest ? ", je die neueste Sicherung" : a.imported ? `, neueste vom ${esc(fmtTime(Math.max(...a.contents.map((x) => x.time)), true))}` : ""}<small class="pb-block pk-muted">${esc(names.join(", "))}</small>` : NONE],
     a.location ? ["Aufbewahrt", esc(a.location)] : null,
     a.copy_secs ? ["Dauer", `${a.end > a.start ? fmtSecs(a.end - a.start) + " – " : ""}Kopie ${fmtSecs(a.copy_secs)}${a.verify_secs ? `, Prüfung ${fmtSecs(a.verify_secs)}` : ""}${a.copied ? `<small class="pb-block pk-muted">${esc(a.copied)}</small>` : ""}`] : null,
     ["Geprüft", last ? `${esc(fmtTime(last.at, true))} ${last.ok ? readable : `<b class="pb-red">${esc(last.error || "Fehler")}</b>`}` : a.verify && a.status === "ok" ? `beim Erstellen ${readable}` : `<span class="pk-muted">noch nie</span>`],
     a.note ? ["Notiz", `<span class="pb-pre">${esc(a.note)}</span>`] : null,
-    a.error ? ["Fehler", `<span class="pb-red">${esc(a.error)}</span>`] : null,
-    (a.problems || []).length && a.status !== "error" ? ["Hinweise", `<span class="pb-red">${esc(a.problems.join(" · "))}</span>`] : null,
     healthLine(a.health),
-    !busyNow && a.status === "ok" && !a.present && unseen >= 365 ? ["Tipp", `<span class="pb-yellow">Seit ${unseen >= 730 ? Math.floor(unseen / 365) + " Jahren" : "über einem Jahr"} nicht angesteckt: Platte einmal anstecken und „Prüfen“ wählen – die Festplatte wird dabei auch auf Fehler untersucht.</span>`] : null,
   ];
-  return `<article class="pb-arch">
-    <div class="pk-stack">
-      <div class="pb-arch__head">${icon("archive")}<div class="pb-st-grow pk-break--any"><h3 class="pb-arch__name">${esc(a.name)}</h3><small class="pk-mono pk-muted">${esc(a.store)} · ${esc(a.server_name || a.server_id)}</small></div></div>
-      <div class="pk-actions">${pill(l, t, false, busyNow)}${!busyNow && !pull && a.present ? `<span class="pk-badge">${a.mounted ? "Eingehängt" : "Angesteckt"}</span>` : ""}${a.missing ? pill("Datastore fehlt", "red") : ""}${a.orphan ? pill("Abgezogen ohne Aushängen", "yellow") : ""}</div>
+  return `<article class="pb-arch pk-stack">
+      <div class="pb-arch__head">${icon("archive")}<div class="pb-st-grow pk-break--any"><h3 class="pb-arch__name">${esc(a.name)}</h3><small class="pk-muted">${esc(short)}</small></div>
+        <div class="pk-actions">${pill(l, t, false, busyNow)}${!busyNow && !pull && a.present ? `<span class="pk-badge">${a.mounted ? "Eingehängt" : "Angesteckt"}</span>` : ""}${a.missing ? pill("Datastore fehlt", "red") : ""}${a.orphan ? pill("Abgezogen ohne Aushängen", "yellow") : ""}</div></div>
+      ${alerts}
       ${a.total ? usageBar(a.used, a.total) : ""}
       <div class="pk-actions">
         <button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-acheck="${esc(a.id)}" ${a.present && !busyNow && !a.missing && a.status !== "error" ? "" : "disabled"} data-pk-tip="Einhängen, alle Sicherungen zurücklesen, aushängen">${icon("shield")} Prüfen</button>
         ${!busyNow && a.mounted ? `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-aeject="${esc(a.id)}">${icon("eject")} Aushängen</button>` : ""}
         <span class="pb-push"><a class="pk-iconbtn" href="/wiederherstellen" data-go ${tip(`Von „${a.name}“ wiederherstellen`)}>${icon("restore")}</a><button class="pk-iconbtn" type="button" ${tip(`Automatischen Restore-Test für „${a.name}“ planen`)} data-artest="${esc(a.id)}">${icon("calendar")}</button><button class="pk-iconbtn" type="button" ${tip(stNamed("bearbeiten", a.name))} data-aedit="${esc(a.id)}" ${busyNow ? "disabled" : ""}>${icon("pencil")}</button><button class="pk-iconbtn pk-iconbtn--red" type="button" ${tip(`„${a.name}“ aus der Liste entfernen`)} data-adel="${esc(a.id)}" ${busyNow ? "disabled" : ""}>${icon("trash")}</button></span></div>
-    </div>
-    ${kv(rows)}</article>`;
+      ${stMore("archiv-" + a.id, "Einzelheiten", kv(rows))}</article>`;
 }
 
 function archivePanel(list) {
   const buttons = (primary) => `<button class="pk-btn ${primary ? "" : "pk-btn--plain "}pk-btn--small" type="button" data-archive>${icon("plus")} Archiv-Sicherung erstellen</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-import>${icon("download")} Fremde Platte einlesen</button>`;
   return `<section class="pk-panel pk-panel--flush" id="archiv">
     <div class="pk-panel__head"><div class="pb-st-grow"><h2 class="pk-panel__title">Archiv-Platten${list.length ? ` <span class="pk-muted">${list.length}</span>` : ""}</h2>
-      <p class="pk-small pk-muted">Einmalige Sicherung auf eine eigene USB-Platte – zum Mitnehmen oder zum Aufbewahren über Jahre. Die Platte wird danach nicht mehr beschrieben.</p></div>
+      <p class="pk-small pk-muted">Einmalige Sicherung zum Mitnehmen oder Aufbewahren über Jahre.</p></div>
       <div class="pk-actions">${buttons(false)}</div></div>
     ${list.length ? list.map(archiveItem).join("") :
       `<div class="pk-pad">${empty("Noch keine Archiv-Platte", "Zum Beispiel ein Jahresabschluss für das Bankschließfach oder ein Stand vor einem großen Umbau. Die Appliance bereitet die Platte vor, kopiert die neueste Sicherung jedes Servers, prüft alles und hängt die Platte aus. Eine Platte von einem anderen Backup-Server lässt sich hier auch einlesen.", `<div class="pk-actions">${buttons(true)}</div>`, "archive")}</div>`}
