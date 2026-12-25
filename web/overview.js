@@ -209,10 +209,10 @@ function eventTable(list) {
     const text = [counts, ev.body].filter(Boolean).join(" · ");
     return `<tr data-ev="${int(ev.id)}"><td class="pk-nowrap"><button class="pk-link" type="button" ${tip(`Einzelheiten zu „${ev.title}“ zeigen`)}>${esc(fmtTime(ev.ts, true))}</button></td>
       <td data-label="Stufe">${eventPill(ev)}</td>
-      <td data-label="Quelle" class="pk-col-1280 pk-break--any pb-min-8">${esc(ev.source)}</td>
-      <td data-label="Ereignis" class="pk-break--any">${esc(ev.title)}<small class="pk-alt-1280">${esc(ev.source)}</small>${text ? `<small class="pk-alt-1440">${esc(text)}</small>` : ""}</td>
-      <td data-label="Einzelheiten" class="pk-col-1440 pk-break--any">${esc(text) || NONE}</td></tr>`;
-  }).join(""), "pb-events");
+      <td data-label="Quelle" class="pk-col-1280 pk-break--any pb-min-8"><span class="pk-clamp pb-full" data-pk-tip="${esc(ev.source)}">${esc(ev.source)}</span></td>
+      <td data-label="Ereignis" class="pk-break--any${text ? " pb-ev-text" : ""}"><span class="pk-clamp pb-full pb-ev-title" data-pk-tip="${esc(ev.title)}">${esc(ev.title)}</span><div class="${text ? "pk-alt-1440" : "pk-alt-1280"}"><small class="pk-clamp pk-clamp--1 pb-full" data-pk-tip="${esc([ev.source, text].filter(Boolean).join(" · "))}"><span class="pb-ev-src">${esc(ev.source)}${text ? " · " : ""}</span>${esc(text)}</small></div></td>
+      <td data-label="Einzelheiten" class="pk-col-1440 pk-break--any">${text ? `<span class="pk-clamp pb-full" data-pk-tip="${esc(text)}">${esc(text)}</span>` : NONE}</td></tr>`;
+  }).join(""), "pk-table--even pb-events");
 }
 
 // eventDialog shows one event with its details (guests, facts, log).

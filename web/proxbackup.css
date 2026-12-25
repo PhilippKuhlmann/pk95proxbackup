@@ -446,3 +446,11 @@ tr[data-ev] { cursor: pointer; }
 .pb-logo { padding: 8px 12px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: light-dark(var(--pk-panel), var(--pk-ink)); }
 .pb-logo img { display: block; max-width: 220px; max-height: 64px; }
 .pb-hide-empty:empty { display: none; }
+/* cut to one line in the table, whole on the card of a phone, which has no hint to point at */
+@media (max-width: 640px) { .pk-table .pb-full.pk-clamp { display: block; } }
+@media (min-width: 641px) { .pb-tasks td[data-label="Aufgabe"] { min-width: 150px; } }
+@media (min-width: 641px) { .pb-full.pk-clamp--1 { word-break: break-all; } } /* cut inside a word, not already before it */
+/* events: the title has both lines where no line stands below it; below 1280 px that line names the source too */
+@media (min-width: 641px) and (max-width: 1439px) { .pb-ev-text .pb-ev-title { -webkit-line-clamp: 1; word-break: break-all; } }
+@media (min-width: 641px) and (max-width: 1279px) { .pb-ev-title { -webkit-line-clamp: 1; word-break: break-all; } }
+@media (min-width: 1280px) { .pb-ev-src { display: none; } }
