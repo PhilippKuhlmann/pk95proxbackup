@@ -56,8 +56,8 @@ PAGES["/loeschschutz"] = async (el) => {
 
 // ---------- Einstellungen ----------
 const SET_TABS = [
-  ["sicherung", "Sicherung der Appliance", "archive"], ["aktualisierung", "Aktualisierung", "download"], ["zugriff", "Zugriff", "globe"], ["api", "API-Zugriff", "key"],
-  ["system", "System", "cog"], ["konten", "Konten", "users"], ["protokoll", "Protokoll", "list"], ["konto", "Mein Konto", "user"],
+  ["system", "System", "cog"], ["aktualisierung", "Aktualisierung", "download"], ["sicherung", "Sicherung der Appliance", "archive"], ["zugriff", "Zugriff", "globe"],
+  ["api", "API-Zugriff", "key"], ["protokoll", "Protokoll", "list"], ["konten", "Konten", "users"], ["konto", "Mein Konto", "user"],
 ];
 
 PAGES["/einstellungen"] = async (el) => {
@@ -394,7 +394,7 @@ async function monthlyPanel(p) {
 
 // ---------- Sicherung der Appliance ----------
 SET_PAGES.sicherung = async (box) => {
-  box.innerHTML = `<section class="pk-panel pk-narrow"><div class="pk-panel__head"><h2 class="pk-panel__title">Sicherung der Appliance</h2></div><div data-selfbackup>${loadingPanel()}</div></section>`;
+  box.innerHTML = `<section class="pk-panel"><div class="pk-panel__head"><h2 class="pk-panel__title">Sicherung der Appliance</h2></div><div data-selfbackup>${loadingPanel()}</div></section>`;
   await selfBackupPanel(qs("[data-selfbackup]", box));
 };
 
@@ -793,7 +793,7 @@ SET_PAGES.zugriff = async (box) => {
   const minutes = (m) => m < 60 ? `${m} Minuten` : m === 60 ? "1 Stunde" : `${m / 60} Stunden`;
   const hours = (h) => h % 24 ? `${h} Stunden` : h === 24 ? "1 Tag" : `${h / 24} Tage`;
   const ip = esc((sys.ips || [])[0] || "IP");
-  box.innerHTML = `<div class="pk-stack pk-narrow">
+  box.innerHTML = `<div class="pk-stack">
     ${panel("Adresse und Reverse Proxy", `<form class="pk-form" data-access novalidate>${formError()}
       ${set.seen_proxy && set.seen_proxy.url ? `<div class="pk-form__wide">${callout("", "Reverse Proxy erkannt", `<span class="pk-break--any">${esc(set.seen_proxy.url)}</span> über ${stIP(set.seen_proxy.proxy_ip)}`, `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-adopt>Übernehmen</button>`)}</div>` : ""}
       ${field({ name: "public_url", label: "Adresse der Oberfläche", value: set.access.public_url, placeholder: set.public_url, mono: true, wide: true, hint: "Für die Links in Mails und Push-Nachrichten. Leer = automatisch (jetzt: " + set.public_url + ")." })}
@@ -947,7 +947,7 @@ SET_PAGES.konto = async (box) => {
   const [sys, tf] = await Promise.all([GET("/api/system"), GET("/api/account/totp")]);
   if (tf.enabled && state.totpRequired) { state.totpRequired = false; return render(true); }
   const pk = state.totpRequired ? null : await GET("/api/account/passkeys");
-  box.innerHTML = `<div class="pk-stack pk-narrow">${state.totpRequired ? callout("yellow", "Zwei-Faktor-Anmeldung einrichten", "Für dein Konto ist die Anmeldung mit Code aus einer Authenticator-App vorgeschrieben. Bitte jetzt einrichten – danach stehen dir alle Seiten offen.") : ""}
+  box.innerHTML = `<div class="pk-stack">${state.totpRequired ? callout("yellow", "Zwei-Faktor-Anmeldung einrichten", "Für dein Konto ist die Anmeldung mit Code aus einer Authenticator-App vorgeschrieben. Bitte jetzt einrichten – danach stehen dir alle Seiten offen.") : ""}
     ${pk ? `<section class="pk-panel pk-panel--flush" data-passkeys></section>` : ""}<section class="pk-panel" data-totp></section>
     ${panel("Passwort ändern", `<form class="pk-form" data-pw novalidate>${formError()}
       ${field({ name: "current", label: "Aktuelles Passwort", type: "password", required: true, autocomplete: "current-password" })}
