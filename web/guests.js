@@ -127,7 +127,7 @@ PAGES["/sicherungen"] = async (el, token) => {
       ${tableWrap(sortTh("Gast") + sortTh("Sicherung") + th("Befund") + th("Geschützt", "pk-col-1280") + gsActs, list.map((a) => `<tr${a.ack_at ? ' class="pk-table__off"' : ""}>
         <td class="pk-break--any">${gsKind(a.type)} <b>${esc(a.guest_id)} ${esc(a.name || "")}</b><small>${esc(a.server_name)} / ${esc(a.store)}${a.ns ? " / " + esc(a.ns) : ""}</small></td>
         <td data-label="Sicherung" data-value="${int(a.time)}"><span class="pk-nowrap">${gsT(a.time)}</span><small>${fmtAgo(a.time)}</small></td>
-        <td data-label="Befund" class="pk-break--any">${pill(a.kind === "shrink" ? "viel kleiner" : "viele neue Daten", a.ack_at ? "" : "yellow")}<small>${esc(a.text)}</small><small class="pk-alt-1280">Geschützt: ${kept(a)}</small>${a.ack_at ? `<small class="pk-alt-1280">${ackedText(a)}</small>` : ""}</td>
+        <td data-label="Befund" class="pk-break--any">${pill(a.kind === "shrink" ? "Viel kleiner" : "Viele neue Daten", a.ack_at ? "" : "yellow")}<small>${esc(a.text)}</small><small class="pk-alt-1280">Geschützt: ${kept(a)}</small>${a.ack_at ? `<small class="pk-alt-1280">${ackedText(a)}</small>` : ""}</td>
         <td data-label="Geschützt" class="pk-col-1280 pk-break--any">${kept(a)}${a.ack_at ? `<small>${ackedText(a)}</small>` : ""}</td>
         <td class="pk-table__act"><a class="pk-iconbtn" href="${restoreHref(a)}" data-go ${gsTip("Stände ansehen", `Stände von ${a.guest_id} ${a.name || ""} ansehen`)}>${icon("restore")}</a>${!a.ack_at && can("operator") ? `<button class="pk-iconbtn" type="button" data-ack="${esc(a.id)}" ${gsTip("Als geprüft markieren", `Sicherung von ${a.guest_id} ${a.name || ""} als geprüft markieren`)}>${icon("check")}</button>` : ""}</td></tr>`).join(""), "", 'data-table="anomalies"')}
     </section>`;
@@ -629,13 +629,13 @@ async function restoreGuest(el, token, g, source) {
     } catch (e) { box.innerHTML = gsNote("red", "Stände nicht lesbar", esc(e.message)); return; }
     if (token !== pageToken) return;
     sel = snaps.some((sn) => sn["backup-time"] === keep) ? keep : snaps[0]?.["backup-time"] || null;
-    const oddPill = (a) => a ? `<span data-pk-tip="${esc(a.text + (a.ack_at ? " – als geprüft markiert" : ""))}">${pill("auffällig", a.ack_at ? "" : "yellow")}</span>` : "";
+    const oddPill = (a) => a ? `<span data-pk-tip="${esc(a.text + (a.ack_at ? " – als geprüft markiert" : ""))}">${pill("Auffällig", a.ack_at ? "" : "yellow")}</span>` : "";
     box.innerHTML = snaps.length ? `<ul class="pb-snaps" aria-label="Stände">${snaps.map((sn, i) => {
       const t = sn["backup-time"], when = gsT(t);
       return `<li><label class="pk-check"><input type="radio" name="snap" value="${t}" ${t === sel ? "checked" : ""}>
         <span><span class="pb-snap__title"><b class="pk-nowrap">${when}</b>${i === 0 ? '<span class="pk-tag">neueste</span>' : ""}
           ${oddPill(odd.get(t))}${sn.protected ? `<span class="pk-tag">${icon("lock")} geschützt</span>` : ""}
-          ${keyPill(sn.fingerprint)}${sn.verification ? (sn.verification.state === "ok" ? pill("geprüft", "green") : pill("defekt", "red")) : ""}</span>
+          ${keyPill(sn.fingerprint)}${sn.verification ? (sn.verification.state === "ok" ? pill("Geprüft", "green") : pill("Defekt", "red")) : ""}</span>
         <small class="pk-break--any">${fmtAgo(t)} · ${gsB(sn.size)}${sn.comment ? " · " + esc(sn.comment) : ""}</small></span></label>
         ${can("admin") ? `<button class="pk-iconbtn pk-iconbtn--red" type="button" data-delsnap="${t}" ${sn.protected ? `aria-disabled="true" ${gsTip("Geschützt – erst unter Datastores → Sicherungen den Schutz aufheben", `Stand vom ${when} ist geschützt`)}` : gsTip("Diesen Stand löschen", `Stand vom ${when} löschen`)}>${icon("trash")}</button>` : ""}</li>`;
     }).join("")}</ul>` : `<div class="pk-pad">${empty("Keine Stände", "Auf dieser Quelle liegt keine Sicherung mehr davon.", "", "archive")}</div>`;
@@ -1036,7 +1036,7 @@ function versionsDialog(file, dir, typ, ver, current) {
     // until names the newest backup that still holds the same version as row i.
     const until = (i) => { let j = i; while (j > 0 && all[j - 1][1][0] === "same") j--; return j < i ? res[j].t : 0; };
     const rows = all.map(([r, st], i) => [r, st, until(i)]).filter(([, st]) => !only || !["same", "gone"].includes(st[0]));
-    const word = (st, r) => st[0] === "wait" ? '<span class="pk-muted">wird gelesen …</span>' : st[0] === "pending" ? '<span class="pk-muted">vorhanden</span>' : st[0] === "error" ? `<span data-pk-tip="${esc(r.err)}">${pill("nicht lesbar", "red")}</span>`
+    const word = (st, r) => st[0] === "wait" ? '<span class="pk-muted">wird gelesen …</span>' : st[0] === "pending" ? '<span class="pk-muted">vorhanden</span>' : st[0] === "error" ? `<span data-pk-tip="${esc(r.err)}">${pill("Nicht lesbar", "red")}</span>`
       : st[0] === "gone" ? '<span class="pk-muted">nicht vorhanden</span>' : st[2] ? pill(st[1], st[2]) : `<span class="pk-tag">${st[1]}</span>`;
     qs("[data-rows] tbody", dlg).innerHTML = rows.map(([r, st, upto]) => `<tr>
         <td><b class="pk-nowrap">${gsT(r.t)}</b>${r.t === current ? ' <span class="pk-tag">geöffnet</span>' : ""}<small>${fmtAgo(r.t)}</small></td>

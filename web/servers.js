@@ -996,7 +996,7 @@ async function snapshotsDialog(srv, store) {
     // filtered down to one guest: offer to delete all of its backups
     const groups = [...new Set(list.map((s) => s["backup-type"] + "/" + s["backup-id"]))];
     const one = f && groups.length === 1 && can("admin") && groups[0].match(/^(vm|ct)\/(\d+)$/);
-    qs("[data-delgroup]", d).innerHTML = one ? `<button class="pk-btn pk-btn--red" type="button">${icon("trash")} Alle Sicherungen von ${esc(one[1].toUpperCase())} ${esc(one[2])} …</button>` : "";
+    qs("[data-delgroup]", d).innerHTML = one ? `<button class="pk-btn pk-btn--delete" type="button">${icon("trash")} Alle Sicherungen von ${esc(one[1].toUpperCase())} ${esc(one[2])} …</button>` : "";
     if (one) qs("[data-delgroup] button", d).onclick = () => deleteGuestDialog(one[1], one[2], (list[0] || {}).comment || "", async () => {
       snaps = (await GET(`/api/pbs/${srv.id}/datastores/${enc(store)}/snapshots`)).snapshots; draw();
     });

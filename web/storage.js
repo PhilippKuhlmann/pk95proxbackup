@@ -299,7 +299,7 @@ function foreignCallouts(x) {
   const away = x.disks.filter((d) => !d.present && !d.phase && !d.running);
   return (x.foreign || []).map((f) => {
     const what = `${esc(foreignName(f))} · ${esc(fmtBytes(f.size))} · /dev/${esc(f.name)}`;
-    const adopt = can("admin") ? away.map((d) => `<button class="pk-btn pk-btn--red pk-btn--small" type="button" data-adopt="${esc(x.id)}|${esc(d.key)}|${esc(f.name)}">${icon("refresh")} Als „${esc(d.label)}“ einrichten</button>`).join("") : "";
+    const adopt = can("admin") ? away.map((d) => `<button class="pk-btn pk-btn--delete pk-btn--small" type="button" data-adopt="${esc(x.id)}|${esc(d.key)}|${esc(f.name)}">${icon("refresh")} Als „${esc(d.label)}“ einrichten</button>`).join("") : "";
     if (f.blank) return callout("", `Neue Platte angesteckt an ${x.server_name}`, `${what} – noch leer. Als weitere Platte in den Satz aufnehmen oder als Ersatz für eine fehlende.`,
       `<button class="pk-btn pk-btn--small" type="button" data-adddisk="${esc(x.id)}">${icon("plus")} Platte hinzufügen</button>${adopt}`);
     return callout("yellow", `Platte angesteckt, die zu keinem Datastore gehört`,
@@ -317,7 +317,7 @@ function damageCallout(x, d) {
   const src = `${x.source_name} / ${x.source_store}`;
   const plug = d.present ? "" : " <b>Dazu die Platte anstecken.</b>";
   const detail = `<small class="pb-block pk-mono pk-break--any">${esc(d.damaged)}</small>`;
-  const button = (label) => `<button class="pk-btn pk-btn--red pk-btn--small" type="button" data-rebuild="${esc(x.id)}|${esc(d.key)}" ${d.present ? "" : "disabled"}>${icon("refresh")} ${label}</button>`;
+  const button = (label) => `<button class="pk-btn pk-btn--delete pk-btn--small" type="button" data-rebuild="${esc(x.id)}|${esc(d.key)}" ${d.present ? "" : "disabled"}>${icon("refresh")} ${label}</button>`;
   if (x.mode === "direct" && !d.repair_failed) return callout("red", `„${d.label}“ ist beschädigt – Empfehlung: neu aufsetzen`,
     `Dateien auf der Platte lassen sich nicht mehr richtig lesen, deshalb schlägt die Sicherung fehl. Neu aufsetzen formatiert die Platte, sichert sofort neu und liest danach zur Kontrolle alles zurück. <b>Die älteren Stände auf dieser Platte gehen dabei verloren.</b>${plug}${detail}`,
     button("Neu aufsetzen"));
@@ -980,7 +980,7 @@ async function zreplaceDialog(poolID, dev, onDone) {
     if (c && !c.empty) {
       steps.push(`<b>Neue Platte leeren</b>
         <p class="pk-small">Auf ${esc(c.label)} (${esc(c.serial)}) liegen noch ${esc(c.content)}. ZFS nimmt die Platte so nicht. Beim Leeren geht alles darauf verloren.</p>
-        ${info.can_wipe ? `<div class="pk-actions"><button class="pk-btn pk-btn--red pk-btn--small" type="button" data-wipe>${icon("trash")} Platte leeren</button><span class="pk-small pk-muted">oder in der Shell:</span></div>` : `<p class="pk-small">In der Shell:</p>`}
+        ${info.can_wipe ? `<div class="pk-actions"><button class="pk-btn pk-btn--delete pk-btn--small" type="button" data-wipe>${icon("trash")} Platte leeren</button><span class="pk-small pk-muted">oder in der Shell:</span></div>` : `<p class="pk-small">In der Shell:</p>`}
         ${codeBlock(c.wipe)}`);
     }
     steps.push(`<b>Tauschen</b>
