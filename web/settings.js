@@ -39,26 +39,9 @@ function stDownload(text, type, name) {
 }
 
 // ---------- tabs that are pages of their own (/einstellungen/konto …) ----------
-let stFocusTab = false;
-// stTabs draws the tabs of a page; each opens its own address.
-function stTabs(el, label, base, list, cur, extra) {
-  el.insertAdjacentHTML("beforeend", `<div class="pb-tabs">${tabBar(label, list.map(([k, l]) => [k, l]), cur, extra)}</div>`);
-  const bar = qs(".pk-tabs", el), on = qs('[aria-selected="true"]', bar);
-  if (on && stFocusTab) on.focus();
-  stFocusTab = false;
-  if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = on.offsetLeft - bar.clientWidth / 2 + on.offsetWidth / 2;
-  const pick = async () => {
-    const b = qs('[role="tab"][aria-selected="true"]', bar);
-    if (!b || b.dataset.tab === cur) return;
-    const to = base + (b.dataset.tab ? "/" + b.dataset.tab : "");
-    stFocusTab = bar.contains(document.activeElement);
-    await go(to);
-    if (location.pathname === to || !bar.isConnected) return;
-    stFocusTab = false; // unsaved input: the page stays, so does its tab
-    qsa('[role="tab"]', bar).forEach((t) => { const sel = t.dataset.tab === cur; t.setAttribute("aria-selected", String(sel)); t.tabIndex = sel ? 0 : -1; });
-  };
-  bar.addEventListener("click", () => setTimeout(pick));
-  bar.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") setTimeout(pick); });
+// stTabs draws the sections of a page; each opens its own address.
+function stTabs(el, label, base, list, cur, extra = () => "") {
+  el.insertAdjacentHTML("beforeend", `<nav class="pk-tabbar" aria-label="${esc(label)}">${list.map(([k, l, ic]) => `<a href="${base}${k ? "/" + k : ""}" data-go${k === cur ? ' aria-current="page"' : ""}>${icon(ic)}${esc(l)}${extra(k)}</a>`).join("")}</nav>`);
 }
 
 // ---------- Verschlüsselung, Löschschutz ----------
@@ -73,8 +56,8 @@ PAGES["/loeschschutz"] = async (el) => {
 
 // ---------- Einstellungen ----------
 const SET_TABS = [
-  ["sicherung", "Sicherung der Appliance"], ["aktualisierung", "Aktualisierung"], ["zugriff", "Zugriff"], ["api", "API-Zugriff"],
-  ["system", "System"], ["konten", "Konten"], ["protokoll", "Protokoll"], ["konto", "Mein Konto"],
+  ["sicherung", "Sicherung der Appliance", "archive"], ["aktualisierung", "Aktualisierung", "download"], ["zugriff", "Zugriff", "globe"], ["api", "API-Zugriff", "key"],
+  ["system", "System", "cog"], ["konten", "Konten", "users"], ["protokoll", "Protokoll", "list"], ["konto", "Mein Konto", "user"],
 ];
 
 PAGES["/einstellungen"] = async (el) => {
@@ -329,7 +312,7 @@ NOTIFY_PAGES.sicherungsjobs = async (box) => {
   await draw();
 };
 
-const NOTIFY_TABS = [["", "Kanäle"], ["auswahl", "Was wohin"], ["monatsbericht", "Monatsbericht"], ["sicherungsjobs", "Mails zu Sicherungsjobs"]];
+const NOTIFY_TABS = [["", "Kanäle", "bell"], ["auswahl", "Was wohin", "list"], ["monatsbericht", "Monatsbericht", "calendar"], ["sicherungsjobs", "Mails zu Sicherungsjobs", "envelope"]];
 
 PAGES["/benachrichtigungen"] = async (el) => {
   const tab = location.pathname.replace(/^\/benachrichtigungen\/?/, "").split("/")[0];
