@@ -1203,14 +1203,14 @@ PAGES["/aufgaben"] = async (el, token) => {
   };
   const subject = (t) => [t.guest, t.target].filter(Boolean).map(esc).join(" · ") || (t.type === "vzdump" ? "mehrere Gäste" : esc(t.id || ""));
   const clock = (a, b) => `${fmtTime(a, true)}${b && b - a >= 60 ? `<small>bis ${fmtTime(b, true).slice(0, 10) === fmtTime(a, true).slice(0, 10) ? hmOf(b) : fmtTime(b, true)}</small>` : ""}`;
-  const serverCell = (name, node) => `${esc(name)}${node ? `<small>${esc(node)}</small>` : ""}`;
+  const serverCell = (name, node) => `<span class="pk-clamp${node ? " pk-clamp--1" : ""} pb-full" data-pk-tip="${esc(name)}">${esc(name)}</span>${node ? `<small class="pk-clamp pk-clamp--1 pb-full">${esc(node)}</small>` : ""}`;
   const taskRow = (t, sub) => {
     const node = t.node && t.node !== t.server && t.node !== "localhost" ? t.node : "";
     return `<tr class="pb-rowlink${sub ? " pb-tk-part" : ""}" data-task="${esc(t.source)}|${esc(t.upid)}|${esc(taskLabel(t.type) + " " + (t.guest || t.target || t.id || ""))}"><td class="pk-nowrap">${clock(t.starttime, t.endtime)}</td>
-      <td data-label="Aufgabe" class="pk-break--any"><button class="pk-link" type="button">${sub ? subject(t) : esc(taskLabel(t.type))}</button>${sub ? "" : `<small>${subject(t)}</small>`}<small class="pk-alt-800">${esc(t.server)}</small></td>
+      <td data-label="Aufgabe" class="pk-break--any"><button class="pk-link" type="button">${sub ? subject(t) : esc(taskLabel(t.type))}</button>${sub ? "" : `<small class="pk-clamp pk-clamp--1 pb-full" data-pk-tip="${subject(t)}">${subject(t)}</small>`}<small class="pk-alt-800">${esc(t.server)}</small></td>
       <td data-label="Server" class="pk-col-800 pk-break--any">${serverCell(t.server, node)}</td>
       <td data-label="Dauer" class="pk-table__num">${t.endtime ? fmtDur(t.starttime, t.endtime) : "…"}</td>
-      <td data-label="Status">${taskPill(t)}${t.endtime && t.status !== "OK" ? `<small class="pk-break--any">${esc((t.note || t.status).replace(/^ohne Befund: /, ""))}</small>` : ""}</td></tr>`;
+      <td data-label="Status">${taskPill(t)}${t.endtime && t.status !== "OK" ? `<small class="pk-clamp pk-clamp--1 pb-full" data-pk-tip="${esc((t.note || t.status).replace(/^ohne Befund: /, ""))}">${esc((t.note || t.status).replace(/^ohne Befund: /, ""))}</small>` : ""}</td></tr>`;
   };
   const lineRow = (l) => {
     if (l.count === 1) return taskRow(l.tasks[0]);
@@ -1219,8 +1219,8 @@ PAGES["/aufgaben"] = async (el, token) => {
     const what = [guests ? `${guests} ${guests === 1 ? "Gast" : "Gäste"}` : "", target, nodes && `auf ${nodes}`].filter(Boolean).map(esc).join(" · ");
     const fine = l.count - l.errors - l.warns;
     return `<tr class="pb-rowlink" data-line="${esc(key)}"><td class="pk-nowrap">${clock(l.start, l.end)}</td>
-      <td data-label="Aufgabe" class="pk-break--any"><button class="pk-link pb-tk-open" type="button" aria-expanded="${on}">${esc(taskLabel(l.type))} <span class="pk-muted">${l.count} ×</span> ${icon("chevron-down")}</button><small>${what}</small><small class="pk-alt-800">${esc(l.server)}</small></td>
-      <td data-label="Server" class="pk-col-800 pk-break--any">${esc(l.server)}</td><td data-label="Dauer" class="pk-table__num">${fmtDur(l.start, l.end)}</td>
+      <td data-label="Aufgabe" class="pk-break--any"><button class="pk-link pb-tk-open" type="button" aria-expanded="${on}">${esc(taskLabel(l.type))} <span class="pk-muted">${l.count} ×</span> ${icon("chevron-down")}</button><small class="pk-clamp pk-clamp--1 pb-full" data-pk-tip="${what}">${what}</small><small class="pk-alt-800">${esc(l.server)}</small></td>
+      <td data-label="Server" class="pk-col-800 pk-break--any">${serverCell(l.server)}</td><td data-label="Dauer" class="pk-table__num">${fmtDur(l.start, l.end)}</td>
       <td data-label="Status">${l.errors ? pill(`${l.errors} Fehler`, "red") : l.warns ? pill(`${l.warns} ${l.warns === 1 ? "Warnung" : "Warnungen"}`, "yellow") : pill("Alle erfolgreich", "green")}${l.errors || l.warns ? `<small>${fine} von ${l.count} erfolgreich</small>` : ""}</td></tr>` + (on ? l.tasks.map((t) => taskRow(t, true)).join("") : "");
   };
   const draw = () => {
@@ -1239,7 +1239,7 @@ PAGES["/aufgaben"] = async (el, token) => {
     const rows = changes ? (r.entries || []).map((e) => `<tr><td class="pk-nowrap">${fmtTime(e.ts, true)}</td><td data-label="Was" class="pk-break--any">${esc(e.action)}${e.target ? `<small>${esc(e.target)}</small>` : ""}</td><td data-label="Konto" class="pk-break--any">${esc(e.user)}</td></tr>`).join("") : r.lines.map(lineRow).join("");
     list().innerHTML = (r.errors.length ? jbPad(callout("yellow", "Nicht alles erreichbar", esc(r.errors.join(" · ")))) : "") +
       (narrowed ? `<p class="pk-pad pk-muted pk-small">${[kindName || "Alle Aufgaben", f.state && TASK_STATES.find((s) => s[0] === f.state)[2].toLowerCase() === "fehler" ? "nur Fehler" : f.state ? "nur laufende" : "", f.q && `„${f.q}“`].filter(Boolean).map(esc).join(" · ")}: ${int(r.total)} ${period()} · <button class="pk-link" type="button" data-reset>Filter zurücksetzen</button>${changes ? ` · <a href="/einstellungen/protokoll" data-go>Ganzes Protokoll mit Anmeldungen</a>` : ""}</p>` : "") +
-      (rows ? tableWrap(changes ? th("Zeit") + th("Was") + th("Konto") : th("Start") + th("Aufgabe") + th("Server", "pk-col-800") + th("Dauer", "pk-table__num") + th("Status"), rows)
+      (rows ? tableWrap(changes ? th("Zeit") + th("Was") + th("Konto") : th("Start") + th("Aufgabe") + th("Server", "pk-col-800") + th("Dauer", "pk-table__num") + th("Status"), rows, "pk-table--even pb-tasks")
         : jbPad(empty(f.state === "error" ? "Keine Fehler" : f.state === "running" ? "Gerade läuft nichts" : changes ? "Keine Änderungen" : "Keine Aufgaben",
           `Nichts ${period()}${f.state === "error" ? " – alles ist ohne Fehler gelaufen" : ""}.`, narrowed ? `<button class="pk-btn pk-btn--plain" type="button" data-reset>Filter zurücksetzen</button>` : "", f.state === "error" ? "check" : "list"))) +
       (r.pages > 1 ? `<div class="pk-panel__foot"><span>Seite ${int(r.page)} von ${int(r.pages)}</span><div class="pk-pager"><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-go-page="${r.page - 1}" ${r.page <= 1 ? "disabled" : ""}>Neuere</button><button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-go-page="${r.page + 1}" ${r.page >= r.pages ? "disabled" : ""}>Ältere</button></div></div>` : "");
