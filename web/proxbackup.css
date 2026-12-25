@@ -67,13 +67,16 @@ tr[data-href] { cursor: pointer; }
 
 /* ---------- overview.js ---------- */
 /* words in red or yellow beside a state, next to a word that says it */
-/* key figures: three in a row (two on a phone), all nine in one row once there is room */
-.pb-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-@media (min-width: 641px) { .pb-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (min-width: 1700px) { .pb-tiles { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
-/* the rest of the overview: jobs on the left, USB disks and what comes next on the right */
+/* jobs and USB disks on the left, open points and what comes next on the right; in one column the open points follow the jobs */
 .pb-ov-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-items: start; }
-@media (min-width: 1200px) { .pb-ov-cols { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); } }
+@media (min-width: 1200px) { .pb-ov-cols { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); } }
+@media (max-width: 1199px) { .pb-ov-cols > .pk-stack { display: contents; } .pb-ov-cols > .pk-stack > :nth-child(2) { order: 1; } }
+.pb-ov-issues > li { flex-wrap: nowrap; }
+.pb-ov-dot { flex: none; margin-top: 6px; }
+.pb-ov-issues small.pk-clamp { display: -webkit-box; }
+.pb-ov-more { padding: 10px 16px; border-top: 1px solid var(--pk-line-soft); }
+.pb-ov-ok { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px; }
+.pb-ov-ok .pk-icon { flex: none; width: 20px; height: 20px; color: var(--pk-green-text); }
 /* the text of a list row takes the room, the badge and the strip stand beside it */
 .pb-ov-grow { flex: 1 1 0; min-width: min(100%, 200px); }
 .pb-ov-grow > small { display: block; }

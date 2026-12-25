@@ -83,13 +83,29 @@ function ovFirstSteps(servers, clusters) {
       <li><b>Wechselplatten</b> <a href="/wechselplatten" data-go>einrichten</a>, damit eine Kopie außer Haus liegt.</li></ol>`);
 }
 
-// ovTile: a key figure that leads to its page; the tone of its symbol is its state, the note says it in words.
-const ovTile = (tone, href, ic, value, label, sub) => `<a class="pk-tile" href="${esc(href)}" data-go><span class="pk-tile__icon${tone ? " pk-tile__icon--" + tone : ""}">${icon(ic)}</span><span><b>${value}</b><span>${esc(label)}</span><span>${sub ? esc(sub) : "&nbsp;"}</span></span></a>`;
+// ovStat is a status card, ovCard a card of what comes next: both lead to their page, the colour is
+// the state and the words say it.
+const ovStat = (tone, href, ic, n, word, sub) => `<a class="pk-stat${tone ? " pk-stat--" + tone : ""}" href="${esc(href)}" data-go>${icon(ic)}<b>${n}</b><span>${esc(word)}<small>${esc(sub)}</small></span></a>`;
+const ovCard = (tone, href, ic, label, value, sub) => `<a class="pk-outlook__card${tone ? " pk-outlook__card--" + tone : ""}" href="${esc(href)}" data-go data-pk-tip="${esc(sub)}">${icon(ic)}<span><small>${esc(label)}</small><b>${esc(value)}</b><small>${esc(sub)}</small></span></a>`;
+
+// issuePanel lists the hints of the server, problems first: what it is, below it the details. The
+// first six show, a button opens the rest.
+const OV_ISSUES = 6;
+function issuePanel(issues, all) {
+  if (!issues.length) return panel("Offene Punkte", `<p class="pb-ov-ok">${icon("check")}<span><b>Alles in Ordnung.</b> Server erreichbar, Sicherungen ohne Fehler, Kopien aktuell.</span></p>`, { flush: true });
+  const isErr = (x) => x.tone === "error", errs = issues.filter(isErr), list = [...errs, ...issues.filter((x) => !isErr(x))], rest = list.length - OV_ISSUES;
+  const row = (x) => {
+    const at = x.text.search(/: | – /), title = at > 0 ? x.text.slice(0, at) : x.text, more = at > 0 ? x.text.slice(at).replace(/^(: | – )/, "") : "";
+    return `<li><span class="pk-state pk-state--${isErr(x) ? "red" : "yellow"} pb-ov-dot"><span class="pk-sr">${isErr(x) ? "Problem" : "Hinweis"}</span></span><div class="pk-break--any"><a href="${esc(x.href)}" data-go>${esc(title)}</a>${more ? `<small class="pk-clamp" data-pk-tip="${esc(more)}">${esc(more)}</small>` : ""}</div></li>`;
+  };
+  const count = [errs.length ? plural(errs.length, "Problem", "Probleme") : "", list.length > errs.length ? plural(list.length - errs.length, "Hinweis", "Hinweise") : ""].filter(Boolean).join(", ");
+  return panel("Offene Punkte", `<ul class="pk-list pb-ov-issues">${(all ? list : list.slice(0, OV_ISSUES)).map(row).join("")}</ul>${rest > 0 ? `<div class="pb-ov-more"><button class="pk-link" type="button" data-ov-issues aria-expanded="${all}">${all ? "Weniger anzeigen" : `${rest} weitere anzeigen`}</button></div>` : ""}`, { flush: true, actions: `<span class="pk-muted pk-small">${count}</span>` });
+}
 
 PAGES["/"] = async (el, token) => {
   // The overview is rebuilt every 30 seconds; the USB disks are read directly every few seconds
   // (as on the Wechselplatten page), so plugging one in or out shows at once.
-  let last = null, live = null, shown = "";
+  let last = null, live = null, shown = "", allIssues = false;
   const rotSig = (rots) => JSON.stringify((rots || []).map((x) => [x.id, x.overdue, x.plan_state, x.plan_late,
     x.disks.map((d) => [d.key, d.present, d.mounted, d.state, d.phase, d.damaged, d.orphan])]));
   const draw = async (fresh, cached) => {
@@ -109,28 +125,21 @@ PAGES["/"] = async (el, token) => {
     qsa("[data-maint-open]", el).forEach((b) => b.onclick = maintDialog);
     qsa("[data-plans-open]", el).forEach((b) => b.onclick = maintPlansDialog);
     qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, () => draw(true));
+    const more = qs("[data-ov-issues]", el);
+    if (more) more.onclick = async () => { allIssues = !allIssues; await draw(false, true); qs("[data-ov-issues]", el)?.focus({ preventScroll: true }); };
   };
   const view = (r, jr, mt, nx) => {
     const ov = r.overview;
     const servers = ov.servers || [], clusters = ov.clusters || [], rots = ov.rotations || [], tasks = ov.tasks || [];
     const stores = servers.flatMap((s) => (s.datastores || []).map((d) => ({ ...d, server: s.name, serverId: s.id })));
-    const guests = clusters.reduce((a, c) => a + (c.guests || 0), 0);
-    const notBacked = clusters.reduce((a, c) => a + (c.not_backed_up || 0), 0);
-    const skipped = clusters.reduce((a, c) => a + (c.no_backup || 0), 0); // not backed up on purpose
     const day = Date.now() / 1000 - 86400;
+    const okDone = (t) => t.status === "OK" || (t.status || "").startsWith("WARNINGS");
     const failed = tasks.filter((t) => t.endtime && t.endtime > day && t.status && t.status !== "OK" && !t.status.startsWith("WARNINGS") && !t.harmless);
-    const backups24 = tasks.filter((t) => t.type === "vzdump" && t.endtime > day);
-    const disksIn = rots.flatMap((x) => x.disks).filter((d) => d.present).length;
+    const saved = tasks.filter((t) => t.type === "vzdump" && t.endtime > day && okDone(t)).length;
 
-    // 1. Problems, each with the way to its fix. The hints come from the server
-    // (internal/api/overview.go), so /api/status reports the same.
-    const issues = r.issues || [];
-    const issueNote = (list, t, one, many) => !list.length ? "" : callout(t, plural(list.length, one, many),
-      `<ul class="pk-bullets pk-break--any">${list.map((i) => `<li><a href="${esc(i.href)}" data-go>${esc(i.text)}</a></li>`).join("")}</ul>`,
-      `<a class="pk-btn pk-btn--plain pk-btn--small" href="${esc(list[0].href)}" data-go ${tip(`Ansehen: ${list[0].text}`)}>${icon("arrow-right")} Ansehen</a>`);
-    let notes = issues.length
-      ? issueNote(issues.filter((i) => i.tone === "error"), "red", "Problem", "Probleme") + issueNote(issues.filter((i) => i.tone !== "error"), "yellow", "Hinweis", "Hinweise")
-      : callout("green", "Alles in Ordnung", "Server erreichbar, Sicherungen ohne Fehler, Kopien aktuell. Du musst nichts tun.");
+    // 1. What is going on: maintenance, a new version, a disk to change. The open points come from
+    // the server (internal/api/overview.go), so /api/status reports the same.
+    let notes = "";
     if (mt?.active) {
       notes += callout("yellow", `Wartungsmodus bis ${untilText(mt.until)}`, `${mt.reason ? esc(mt.reason) + " – " : ""}${mt.pause_jobs ? `${(mt.paused || []).length} Jobs ausgesetzt, die Appliance startet nichts von sich aus` : "Jobs laufen weiter"}${mt.mute ? `; Benachrichtigungen aus${mt.muted ? ` (${mt.muted} zurückgehalten)` : ""}` : ""}. Am Ende kommt eine Zusammenfassung.`,
         `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-maint-open>${icon("wrench")} Ansehen</button>`);
@@ -146,37 +155,49 @@ PAGES["/"] = async (el, token) => {
     }
     const setup = !servers.length || !clusters.length ? ovFirstSteps(servers, clusters) : "";
 
-    // 2. Key figures, each a link to its page.
+    // 2. The state as coloured cards, each a link to its page.
     const rt = r.restore_test;
     const okTasks = tasks.filter((t) => (t.type === "vzdump" || t.type === "backup") && t.endtime && t.status === "OK");
     const lastBackup = okTasks.reduce((a, t) => Math.max(a, t.endtime), 0);
     const lastCopy = rots.reduce((a, x) => Math.max(a, x.last_copy || 0), 0);
     // Datastores: the fullest fixed one (USB disks that are not plugged in do not count), and the forecast.
     const fill = stores.filter((d) => d.total && d["mount-status"] !== "notmounted").reduce((a, d) => Math.max(a, d.used / d.total), 0);
-    const spaceWorst = (r.space || []).reduce((a, x) => (x.state === "critical" || a === "red" ? "red" : "yellow"), "");
-    const storeTone = fill >= 0.9 || spaceWorst === "red" ? "red" : fill >= 0.8 || spaceWorst ? "yellow" : stores.length ? "green" : "yellow";
+    // the datastore that is full first, if one will be within 30 days
+    const space = [...(r.space || [])].sort((a, b) => (b.state === "critical") - (a.state === "critical") || a.days_left - b.days_left)[0];
+    const storeTone = fill >= 0.9 || space?.state === "critical" ? "red" : fill >= 0.8 || space ? "yellow" : "";
+    const storeCount = plural(stores.length, "Datastore", "Datastores");
+    // disks: broken pools first, then disks with a problem
+    const pools = r.zpools || [], bad = r.disk_health?.issues || [], isErr = (x) => x.status === "error";
+    const worstDisk = [...pools.filter(isErr), ...bad.filter(isErr), ...pools, ...bad][0], nBad = pools.length + bad.length;
+    const diskSub = worstDisk ? [worstDisk.host, worstDisk.name || worstDisk.label].filter(Boolean).join(", ") : "keine Auffälligkeiten";
     // USB: each set should have one of its disks plugged in.
+    const inNow = rots.flatMap((x) => x.disks).filter((d) => d.present);
     const rotTone = !rots.length ? "" : rots.some((x) => x.disks.some((d) => d.state === "error" || d.damaged)) ? "red"
-      : rots.some((x) => !x.disks.some((d) => d.present) || x.disks.some((d) => d.partial)) ? "yellow" : "green";
-    const offline = servers.filter((s) => !s.online).length;
-    const tiles = `<div class="pk-grid pb-tiles">
-        ${ovTile(!servers.length ? "yellow" : offline ? "red" : "green", "/backup-server", "server", `${servers.length - offline} / ${servers.length}`, "Backup-Server online", !servers.length ? "noch keiner verbunden" : offline ? "nicht alle erreichbar" : "alle erreichbar")}
-        ${ovTile(storeTone, "/datastores", "database", stores.length, "Datastores", fill ? `höchstens ${Math.round(fill * 100)} % belegt` : stores.length ? "" : "noch keiner angelegt")}
-        ${ovTile(notBacked ? "yellow" : "green", notBacked ? "/sicherungen?ohnejob=1" : "/sicherungen", "archive", `${guests - notBacked - skipped} / ${guests - skipped}`, "VMs & CTs im Job", notBacked ? `${notBacked} ohne Job` : skipped ? `${skipped} ausgenommen` : "alle erfasst")}
-        ${ovTile(backups24.length ? "green" : "yellow", "/aufgaben?art=sicherungen&tage=1", "check", backups24.length, "Sicherungsläufe", "letzte 24 Std.")}
-        ${ovTile(failed.length ? "red" : "green", failed.length ? "/aufgaben?stand=fehler&tage=1" : "/aufgaben", "warn", failed.length, "Fehler", "letzte 24 Std.")}
-        ${ovTile(rotTone, "/wechselplatten", "disk", disksIn, "USB-Platten angesteckt", rots.length ? (rotTone === "red" ? "eine meldet einen Fehler" : rotTone === "yellow" ? "nicht in jedem Satz" : "in jedem Satz eine") : "kein Satz eingerichtet")}
-        ${ovTile("", "/aufgaben?art=sicherungen", "clock", lastBackup ? esc(fmtAgo(lastBackup)) : "—", "Letzte Sicherung", lastBackup ? fmtTime(lastBackup, true) : "noch keine")}
-        ${ovTile("", "/wechselplatten", "disk", rots.length ? esc(fmtAgo(lastCopy)) : "—", "Letzte USB-Kopie", rots.length ? (lastCopy ? fmtTime(lastCopy, true) : "noch keine") : "kein Satz eingerichtet")}
-        ${ovTile(rt ? (rt.ok < rt.total ? "red" : "green") : "", "/restoretests", "shield", rt ? esc(fmtAgo(rt.end)) : "—", "Letzter Restore-Test", rt ? `${rt.ok} von ${rt.total} in Ordnung` : "noch nicht eingerichtet")}
-      </div>`;
+      : rots.some((x) => !x.disks.some((d) => d.present) || x.disks.some((d) => d.partial)) ? "yellow" : "";
+    const usbSub = !rots.length ? "kein Satz eingerichtet" : rotTone === "red" ? "eine Platte meldet einen Fehler" : !inNow.length ? "keine Platte angesteckt" : inNow.length === 1 ? `${inNow[0].label} ist angesteckt` : `${inNow.length} Platten sind angesteckt`;
+    const offline = servers.filter((s) => !s.online).length, odd = (r.anomalies || []).length;
+    const oddName = odd === 1 ? r.anomalies[0].name || `Gast ${r.anomalies[0].guest_id}` : odd ? "ansehen" : "nichts";
+    const cards = `<div class="pk-stats">
+        <section><h2>${servers.length} Backup-Server</h2><div>
+          ${ovStat(servers.length > offline ? "green" : "", "/backup-server", "check", servers.length - offline, "Online", "erreichbar")}
+          ${ovStat(offline ? "red" : "", "/backup-server", "power", offline, "Offline", offline ? "nicht erreichbar" : "keiner")}</div></section>
+        <section><h2>Letzte 24 Stunden</h2><div>
+          ${ovStat(saved ? "green" : "yellow", "/aufgaben?art=sicherungen&tage=1", "check", saved, "Gesichert", lastBackup ? fmtAgo(lastBackup) : "noch nichts")}
+          ${ovStat(odd ? "yellow" : "", "/sicherungen?auffaellig=1", "warn", odd, "Auffällig", oddName)}
+          ${ovStat(failed.length ? "red" : "", failed.length ? "/aufgaben?stand=fehler&tage=1" : "/aufgaben", "x", failed.length, "Fehler", failed.length ? "ansehen" : "keine")}</div></section></div>
+      <nav class="pk-outlook" aria-label="Speicher, Festplatten, USB-Kopie und Restore-Test">
+        ${ovCard(storeTone, "/datastores", "database", "Speicher", space ? (space.days_left > 0 ? `voll in ${plural(space.days_left, "Tag", "Tagen")}` : "voll") : stores.length ? `${Math.round(fill * 100)} % belegt` : "noch keiner", space ? `${space.store}, ${storeCount}` : stores.length ? storeCount : "Datastore anlegen")}
+        ${ovCard(!nBad ? "" : [...pools, ...bad].some(isErr) ? "red" : "yellow", "/festplatten", "disk", "Festplatten", nBad ? `${nBad} auffällig` : "in Ordnung", diskSub)}
+        ${ovCard(rotTone, "/wechselplatten", "archive", "USB-Kopie", !rots.length ? "keine" : lastCopy ? fmtAgo(lastCopy) : "noch keine", usbSub)}
+        ${ovCard(rt && rt.ok < rt.total ? "red" : "", "/restoretests", "shield", "Restore-Test", rt ? fmtAgo(rt.end) : "noch keiner", rt ? `${rt.ok} von ${rt.total} in Ordnung` : "nicht eingerichtet")}
+      </nav>`;
 
-    // 3. The rest: the jobs with their last runs, the USB disks and what comes next.
+    // 3. The jobs with their last runs beside the open points, below them the USB disks and what comes next.
     return pageHead("Übersicht", `Stand ${esc(fmtTime(ov.built))} · aktualisiert sich von selbst`, `<button class="pk-btn pk-btn--plain" type="button" data-refresh>${icon("refresh")} Aktualisieren</button>`) +
-      notes + setup + tiles +
+      notes + setup + cards +
       `<div class="pb-ov-cols">
-        <div class="pk-stack">${jobRows(jr.jobs || [])}</div>
-        <div class="pk-stack">${ovRotPanel(rots)}${nx ? nextPanel(nx.next || []) : ""}</div>
+        <div class="pk-stack">${jobRows(jr.jobs || [])}${ovRotPanel(rots)}</div>
+        <div class="pk-stack">${issuePanel(r.issues || [], allIssues)}${nx ? nextPanel(nx.next || []) : ""}</div>
       </div>`;
   };
   el.innerHTML = pageHead("Übersicht") + loadingPanel();
