@@ -85,9 +85,11 @@ func (c *Core) ScheduleSpaceForTest(ctx context.Context, now time.Time) { c.sche
 var RecordMediaForTest = recordMedia
 
 // FollowRestartsForTest and CheckForTest expose the planned restarts and the reachability check.
-func (c *Core) FollowRestartsForTest(ov *Overview, now time.Time)     { c.followRestarts(ov, now) }
-func (c *Core) CheckForTest(ctx context.Context, prev, cur *Overview) { c.check(ctx, prev, cur) }
-func (c *Core) PlannedRestartsForTest() map[string]PlannedRestart     { return c.plannedRestarts() }
+func (c *Core) FollowRestartsForTest(ov *Overview, now time.Time) { c.followRestarts(ov, now) }
+func (c *Core) CheckForTest(ctx context.Context, prev, cur *Overview, now time.Time) {
+	c.check(ctx, prev, cur, now)
+}
+func (c *Core) PlannedRestartsForTest() map[string]PlannedRestart { return c.plannedRestarts() }
 
 // RecordJobRunsForTest exposes recordJobRuns; MatchBackupJobForTest matchBackupJob.
 func (c *Core) RecordJobRunsForTest(ctx context.Context, ov *Overview, now time.Time) {

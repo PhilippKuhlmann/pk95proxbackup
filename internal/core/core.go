@@ -138,6 +138,7 @@ type Core struct {
 	ovAt        time.Time
 	ovMu        sync.Mutex
 	refresh     chan struct{}
+	lastUse     map[string][]prox.DatastoreUsage // last known usage per Backup Server, monitor loop only
 	// contentScanned: the datastores were read since the start (see scheduleContentScan)
 	contentScanned atomic.Bool
 	health         healthRuntime

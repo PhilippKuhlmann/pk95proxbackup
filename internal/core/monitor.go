@@ -299,7 +299,7 @@ func (c *Core) Run(ctx context.Context) {
 		hold := c.InMaintenance() // no work of its own during a maintenance
 		ov := c.BuildOverview(ctx)
 		c.noteDirectBusy(&ov)
-		c.check(ctx, prev, &ov)
+		c.check(ctx, prev, &ov, time.Now())
 		c.followRestarts(&ov, time.Now())
 		c.recordJobRuns(ctx, &ov, time.Now())
 		c.RecordUsage(&ov)
@@ -359,7 +359,9 @@ func (c *Core) Run(ctx context.Context) {
 }
 
 // check compares two overviews and raises events for changes.
-func (c *Core) check(ctx context.Context, prev, cur *Overview) {
+func (c *Core) check(ctx context.Context, prev, cur *Overview, now time.Time) {
+	c.watchOutages(cur, c.plannedRestartIDs(), now)
+	lastUse := c.rememberUsage(cur)
 	if prev == nil {
 		c.checkFailedTasks(ctx, cur)
 		return
@@ -368,21 +370,18 @@ func (c *Core) check(ctx context.Context, prev, cur *Overview) {
 	for _, s := range prev.Servers {
 		was[s.ID] = s
 	}
-	planned := c.plannedRestartIDs()
 	for _, s := range cur.Servers {
 		p, ok := was[s.ID]
 		if !ok {
 			continue
 		}
-		if planned[s.ID] {
-			// restarted by the appliance: followRestarts reports it
-		} else if p.Online && !s.Online {
-			c.Event("critical", s.Name, "Backup-Server nicht erreichbar", s.Error)
-		} else if !p.Online && s.Online {
-			c.Event("info", s.Name, "Backup-Server wieder erreichbar", "")
+		// Back after an outage: compared with what was known before it, not with nothing.
+		before := p.Datastores
+		if !p.Online {
+			before = lastUse[s.ID]
 		}
 		pu := map[string]prox.DatastoreUsage{}
-		for _, d := range p.Datastores {
+		for _, d := range before {
 			pu[d.Store] = d
 		}
 		for _, d := range s.Datastores {
@@ -397,25 +396,23 @@ func (c *Core) check(ctx context.Context, prev, cur *Overview) {
 			}
 		}
 	}
-	wasPVE := map[string]ClusterState{}
-	for _, s := range prev.Clusters {
-		wasPVE[s.ID] = s
-	}
-	for _, s := range cur.Clusters {
-		if p, ok := wasPVE[s.ID]; ok {
-			if p.Online && !s.Online {
-				c.Event("critical", s.Name, "Proxmox VE nicht erreichbar", s.Error)
-			} else if !p.Online && s.Online {
-				c.Event("info", s.Name, "Proxmox VE wieder erreichbar", "")
-			}
-		}
+	away := map[string]bool{} // other servers that do not answer now
+	for _, s := range cur.Servers {
+		away[s.ID] = !s.Online && !s.Local
 	}
 	wasShare := map[string]ShareState{}
 	for _, s := range prev.Shares {
 		wasShare[s.ID] = s
 	}
 	for _, s := range cur.Shares {
-		if p, ok := wasShare[s.ID]; ok && p.Mounted && !s.Mounted {
+		if away[s.ServerID] && !s.Mounted {
+			continue // the server is away, not its share
+		}
+		p, ok := wasShare[s.ID]
+		if w := was[s.ServerID]; w.ID != "" && !w.Online && !w.Local {
+			p.Mounted = true // the server is back: only a share that is missing now counts
+		}
+		if ok && p.Mounted && !s.Mounted {
 			c.Event("critical", "Freigaben", "Freigabe "+s.Name+" ist nicht mehr eingehängt", s.Source+" "+s.State.Error)
 			if srv, err := c.Server(s.ServerID); err == nil {
 				if r, err := c.Runner(srv); err == nil {
@@ -428,6 +425,19 @@ func (c *Core) check(ctx context.Context, prev, cur *Overview) {
 		}
 	}
 	c.checkFailedTasks(ctx, cur)
+}
+
+// rememberUsage keeps the last known usage of each Backup Server and returns what was known
+// before this look.
+func (c *Core) rememberUsage(cur *Overview) map[string][]prox.DatastoreUsage {
+	old, next := c.lastUse, map[string][]prox.DatastoreUsage{}
+	for _, s := range cur.Servers {
+		if next[s.ID] = old[s.ID]; len(s.Datastores) > 0 {
+			next[s.ID] = s.Datastores
+		}
+	}
+	c.lastUse = next
+	return old
 }
 
 func pctOf(d prox.DatastoreUsage) int {

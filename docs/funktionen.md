@@ -287,6 +287,9 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   (`Authorization: Bearer pk95pb_…`), den ein Administrator anlegt – gültig 30 Tage bis unbegrenzt, nur einmal
   angezeigt, jederzeit widerrufbar. Ein Token liest nur diese Abfrage und kann nichts ändern; falsche Tokens zählen
   wie falsche Passwörter, Anlegen und Widerrufen stehen unter Ereignisse.
+- **Ausfall erst nach fünf Minuten:** Antwortet ein Backup-Server oder Proxmox VE nicht, zeigt die Übersicht das sofort,
+  eine Meldung geht aber erst nach fünf Minuten ohne Antwort hinaus. War er vorher zurück, zum Beispiel nach einem
+  Update seiner Dienste, steht das nur unter Ereignisse.
 - **Ruhe bei Updates und Neustarts:** Je Update kommt eine Meldung mit dem Ergebnis („Updates eingespielt und neu
   gestartet, nach etwa 2 Minuten wieder erreichbar“) statt einer je Schritt; die Schritte stehen unter Ereignisse.
   Startet die Appliance einen Backup-Server selbst neu, meldet sie ihn nicht als ausgefallen – erst wenn er nach
