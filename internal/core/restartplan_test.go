@@ -40,13 +40,14 @@ func TestPlannedRestart(t *testing.T) {
 		t.Fatalf("not planned: %v", c.PlannedRestartsForTest())
 	}
 	// Away: the reachability check stays quiet.
-	c.CheckForTest(ctx, state(true, 864000), state(false, 0))
+	c.CheckForTest(ctx, state(true, 864000), state(false, 0), start.Add(time.Minute))
+	c.CheckForTest(ctx, state(false, 0), state(false, 0), start.Add(10*time.Minute))
 	c.FollowRestartsForTest(state(false, 0), start.Add(time.Minute))
 	if titles := eventTitles(t, c); strings.Contains(titles, "nicht erreichbar") {
 		t.Fatalf("planned restart reported as outage:\n%s", titles)
 	}
 	// Back after two minutes.
-	c.CheckForTest(ctx, state(false, 0), state(true, 60))
+	c.CheckForTest(ctx, state(false, 0), state(true, 60), start.Add(2*time.Minute))
 	c.FollowRestartsForTest(state(true, 60), start.Add(2*time.Minute))
 	if b := eventBody(t, c, "Backup-Server neu gestartet"); !strings.Contains(b, "nach etwa 2 Minuten wieder erreichbar") || strings.Contains(eventTitles(t, c), "wieder erreichbar\n") {
 		t.Fatalf("back: %q\n%s", b, eventTitles(t, c))
@@ -81,8 +82,9 @@ func TestPlannedRestart(t *testing.T) {
 		t.Fatalf("not noticed:\n%s", eventTitles(t, c))
 	}
 
-	// Without a plan, an outage is reported as before.
-	c.CheckForTest(ctx, state(true, 864000), state(false, 0))
+	// Without a plan, an outage is reported once it lasts.
+	c.CheckForTest(ctx, state(true, 864000), state(false, 0), start)
+	c.CheckForTest(ctx, state(false, 0), state(false, 0), start.Add(5*time.Minute))
 	if !strings.Contains(eventTitles(t, c), "Backup-Server nicht erreichbar") {
 		t.Fatalf("outage not reported:\n%s", eventTitles(t, c))
 	}
