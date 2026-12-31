@@ -37,6 +37,7 @@ type Error struct {
 	Text   string
 	Status int    // of the answer, 0 = there was none
 	Code   string // what Microsoft calls it
+	early  bool   // the connection failed while signing in, so before any mail went out
 	err    error
 }
 
@@ -46,7 +47,7 @@ func (e *Error) Unwrap() error { return e.err }
 // NotSent reports that Microsoft surely did not take the mail and that it may work a moment later: there was no
 // connection, or it is too busy. A second try cannot deliver the mail twice.
 func (e *Error) NotSent() bool {
-	if e.Status == http.StatusTooManyRequests || e.Status == http.StatusServiceUnavailable {
+	if e.early || e.Status == http.StatusTooManyRequests || e.Status == http.StatusServiceUnavailable {
 		return true
 	}
 	op, ok := errors.AsType[*net.OpError](e.err)
@@ -139,7 +140,7 @@ func (c *Client) ask(ctx context.Context, tenant, what string, form url.Values, 
 	q.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r, err := c.HTTP.Do(q)
 	if err != nil {
-		return 0, &Error{Text: "Die Anmeldung bei Microsoft ist nicht erreichbar.", err: err}
+		return 0, &Error{Text: "Die Anmeldung bei Microsoft ist nicht erreichbar.", early: true, err: err}
 	}
 	defer r.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxJSON))

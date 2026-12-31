@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"pk95proxbackup/internal/fake"
@@ -135,6 +136,29 @@ func TestErrorsArePlain(t *testing.T) {
 	err = c.Send(t.Context(), app, mail)
 	if e, ok := errors.AsType[*graph.Error](err); !ok || !e.NotSent() {
 		t.Errorf("no connection: %v", err)
+	}
+}
+
+// Signing in comes before the mail: a connection that breaks off then, not only one that was never made, cannot have
+// delivered anything. One that breaks off while the mail is being sent may have.
+func TestBrokenConnection(t *testing.T) {
+	var cut atomic.Bool
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/login/") && !cut.Load() {
+			_, _ = w.Write([]byte(`{"access_token":"x","expires_in":3600}`))
+			return
+		}
+		panic(http.ErrAbortHandler)
+	}))
+	defer s.Close()
+	c := graph.New()
+	c.Login, c.API = s.URL+"/login", s.URL+"/v1.0"
+	for _, signingIn := range []bool{true, false} {
+		cut.Store(signingIn)
+		err := c.Send(t.Context(), app, graph.Mail{To: []string{"it@example.org"}})
+		if e, ok := errors.AsType[*graph.Error](err); !ok || e.NotSent() != signingIn {
+			t.Errorf("while signing in %v: %v", signingIn, err)
+		}
 	}
 }
 
