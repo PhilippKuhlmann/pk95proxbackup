@@ -361,6 +361,10 @@ tr[data-ev] { cursor: pointer; }
 }
 
 /* ---------- settings.js ---------- */
+/* a guide in numbered steps; the code to type in at Microsoft */
+.pb-steps { display: grid; gap: 8px; padding-left: 20px; list-style: decimal; }
+.pb-ms-code { margin: 6px 0 10px; }
+.pk .pb-ms-code .pk-mono { font-size: 24px; font-weight: 600; }
 /* a form of settings (780 px at most) with a column beside it for testing and looking, from 1280 px */
 .pb-set-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-items: start; }
 .pb-set-cols > * { min-width: 0; }

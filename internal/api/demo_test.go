@@ -165,7 +165,8 @@ func TestDemoLocksEveryWriteRoute(t *testing.T) {
 	exceptions := map[string]bool{"POST /api/login": true, "POST /api/logout": true, "POST /api/restoretests/schedule": true,
 		"POST /api/rotations/space": true, "POST /api/pbs/{id}/datastores/{store}/prune-preview": true}
 	// Reads that hand out secrets or files of a backup.
-	secret := map[string]bool{"GET /api/enckeys/{key}": true, "GET /api/enckeys/{key}/paper": true, "GET /api/selfbackup/download": true, "GET /api/restore/download": true}
+	secret := map[string]bool{"GET /api/enckeys/{key}": true, "GET /api/enckeys/{key}/paper": true, "GET /api/selfbackup/download": true, "GET /api/restore/download": true,
+		"GET /api/microsoft/wait": true} // names who signs in, and only belongs to a sign-in that is locked
 
 	before, writes := d.dump(t), fake.Writes.Load()
 	known, locked := map[string]bool{}, 0

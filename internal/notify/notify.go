@@ -1,4 +1,4 @@
-// Package notify sends notifications by e-mail (SMTP), Telegram and to a webhook (ntfy, Gotify, generic JSON).
+// Package notify sends notifications by e-mail (SMTP or Microsoft 365), Telegram and to a webhook (ntfy, Gotify, generic JSON).
 package notify
 
 import (
@@ -29,13 +29,18 @@ type Settings struct {
 	MinSeverity string `json:"min_severity"` // info, warning, critical
 
 	MailEnabled bool   `json:"mail_enabled"`
-	SMTPHost    string `json:"smtp_host"`
-	SMTPPort    int    `json:"smtp_port"`
-	SMTPSec     string `json:"smtp_security"` // starttls, tls, none
-	SMTPUser    string `json:"smtp_user"`
-	SMTPPass    string `json:"smtp_password,omitempty"`
-	MailFrom    string `json:"mail_from"`
-	MailTo      string `json:"mail_to"`
+	MailVia     string `json:"mail_via,omitempty"` // ViaSMTP ("" as well), ViaMicrosoft
+	// Microsoft is the way over Microsoft 365. It is not part of the stored settings: whoever
+	// loads them puts it in.
+	Microsoft MailService `json:"-"`
+
+	SMTPHost string `json:"smtp_host"`
+	SMTPPort int    `json:"smtp_port"`
+	SMTPSec  string `json:"smtp_security"` // starttls, tls, none
+	SMTPUser string `json:"smtp_user"`
+	SMTPPass string `json:"smtp_password,omitempty"`
+	MailFrom string `json:"mail_from"`
+	MailTo   string `json:"mail_to"`
 	// MailLinks shows the "Details ansehen" button in mails – only useful when the
 	// recipients can log in to the appliance (customers usually cannot).
 	MailLinks bool `json:"mail_links"`
@@ -169,6 +174,9 @@ func SendMail(s Settings, m Message, to []string) error {
 // sendMail delivers one mail. It gives up when ctx ends, at the latest after three minutes
 // (attachments can be a few MB).
 func sendMail(ctx context.Context, s Settings, m Message, to []string) error {
+	if s.MailVia == ViaMicrosoft {
+		return sendMicrosoft(ctx, s, m, to)
+	}
 	if s.SMTPHost == "" || len(to) == 0 || s.MailFrom == "" {
 		return errors.New("Server, Absender und Empfänger angeben")
 	}

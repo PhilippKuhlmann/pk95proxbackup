@@ -19,8 +19,8 @@ import (
 
 const inviteTTL = 7 * 24 * time.Hour
 
-// canInvite reports whether a mail server is set up (the notifications themselves may be off).
-func canInvite(n notify.Settings) bool { return n.SMTPHost != "" && n.MailFrom != "" }
+// canInvite reports whether mails can be sent (the notifications themselves may be off).
+func canInvite(n notify.Settings) bool { return n.MailReady() }
 
 // inviteEmail checks the address and the mail set-up; the answer is written to errs.
 func (s *Server) inviteEmail(email string, errs map[string]string) {
@@ -28,7 +28,7 @@ func (s *Server) inviteEmail(email string, errs map[string]string) {
 	case !mailRe.MatchString(email):
 		errs["email"] = "Bitte eine E-Mail-Adresse angeben."
 	case !canInvite(s.C.NotifySettings()):
-		errs["email"] = "Zum Einladen zuerst unter Benachrichtigungen den Mailserver eintragen."
+		errs["email"] = "Zum Einladen zuerst unter Benachrichtigungen den Mailversand einrichten."
 	case s.C.PublicURL() == "":
 		errs["email"] = "Zuerst unter Einstellungen → Zugriff die Adresse der Oberfläche eintragen – dorthin führt der Link."
 	}

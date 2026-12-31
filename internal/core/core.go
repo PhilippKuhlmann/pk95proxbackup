@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"pk95proxbackup/internal/graph"
 	"pk95proxbackup/internal/hostexec"
 	"pk95proxbackup/internal/notify"
 	"pk95proxbackup/internal/prox"
@@ -117,6 +118,8 @@ type Core struct {
 	NodeRunner func(cl PVECluster, node string) hostexec.Runner
 	// LinuxRunner replaces the SSH connection to a Linux server (demo, tests; nil = SSH).
 	LinuxRunner func(s LinuxServer) hostexec.Runner
+	// Graph talks to Microsoft 365 (demo, tests: to the simulated one).
+	Graph *graph.Client
 
 	mu      sync.Mutex
 	rotBusy map[string]bool
@@ -138,6 +141,7 @@ type Core struct {
 	ovAt        time.Time
 	ovMu        sync.Mutex
 	refresh     chan struct{}
+	microsoftMu sync.Mutex                       // read-modify-write of the access to Microsoft 365
 	lastUse     map[string][]prox.DatastoreUsage // last known usage per Backup Server, monitor loop only
 	// contentScanned: the datastores were read since the start (see scheduleContentScan)
 	contentScanned atomic.Bool
@@ -171,6 +175,7 @@ func New(st *store.Store, dataDir, version string, signer ssh.Signer) *Core {
 		rotBusy: map[string]bool{},
 		rotRT:   map[string]*diskRuntime{},
 		refresh: make(chan struct{}, 1),
+		Graph:   graph.New(),
 	}
 }
 
@@ -367,6 +372,7 @@ func (c *Core) Shares() ([]shares.Share, error) { return store.List[shares.Share
 func (c *Core) NotifySettings() notify.Settings {
 	s := notify.Defaults()
 	_ = c.St.GetSetting("notify", &s)
+	s.Microsoft = c.MicrosoftMail()
 	return s
 }
 

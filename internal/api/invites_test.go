@@ -202,7 +202,7 @@ func TestInviteAgain(t *testing.T) {
 func TestInviteNotPossible(t *testing.T) {
 	admin := login(t)
 	body := map[string]any{"username": "neu", "role": "viewer", "invite": true, "email": "neu@example.org"}
-	if code, out := admin.do("POST", "/api/users", body, true); code != 422 || !strings.Contains(fmt.Sprint(out["fields"]), "Mailserver") {
+	if code, out := admin.do("POST", "/api/users", body, true); code != 422 || !strings.Contains(fmt.Sprint(out["fields"]), "Mailversand") {
 		t.Fatalf("without mail server: %d %v", code, out)
 	}
 	setMail(t, admin, 1) // nobody listens there

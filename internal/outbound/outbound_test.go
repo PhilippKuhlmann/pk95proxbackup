@@ -57,7 +57,12 @@ func TestClosed(t *testing.T) {
 // TestOnlyWayOut: no other file of the program dials or starts a process on its own, so the
 // public demo cannot reach anything (tests and the incoming servers aside).
 func TestOnlyWayOut(t *testing.T) {
-	banned := regexp.MustCompile(`\b(net\.Dial\w*|net\.Resolver|net\.DefaultResolver|net\.Lookup\w+|tls\.Dial\w*|tls\.Dialer|ssh\.Dial|smtp\.(Dial|SendMail)|exec\.Command\w*|os\.StartProcess|http\.(Get|Post|PostForm|Head|DefaultClient|DefaultTransport)|http\.(Client|Transport)\{)`)
+	banned := regexp.MustCompile(`\b(net\.Dial\w*|net\.Resolver|net\.DefaultResolver|net\.Lookup\w+|tls\.Dial\w*|tls\.Dialer|ssh\.Dial|smtp\.(Dial|SendMail)|exec\.Command\w*|os\.StartProcess|http\.(Get|Post|PostForm|Head|DefaultClient|DefaultTransport)\b|http\.(Client|Transport)\{)`)
+	for code, want := range map[string]bool{"http.Head(u)": true, "http.Get(u)": true, "http.DefaultTransport.(*http.Transport)": true, "http.Header{}": false} {
+		if banned.MatchString(code) != want {
+			t.Fatalf("%s: banned %v", code, !want)
+		}
+	}
 	allowed := map[string][]string{
 		// finds the own address by the routing table; a UDP socket that sends nothing
 		"internal/core/local.go": {`net.Dial("udp", "192.0.2.1:9")`},
