@@ -269,6 +269,20 @@ Was die Appliance kann, nach Bereichen. Installation und Einrichtung stehen in d
   Datastore fast voll, Freigabe weg, Wechselplatte fertig oder überfällig. Telegram: Bot bei @BotFather anlegen,
   ihm schreiben (oder in die Gruppe aufnehmen), „Chat-ID ermitteln“ liest die Chat-ID aus; Screenshots und Berichte
   der Restore-Tests kommen als Bilder und Datei mit.
+- **Mails über Microsoft 365** (Benachrichtigungen → Microsoft 365, danach unter Kanäle „Versand über“ wählen): statt
+  über einen Mailserver gehen alle Mails der Appliance über Microsoft Graph hinaus, also Benachrichtigungen, Berichte
+  und Einladungen. Zwei Wege: **App-Zugang der Firma** (auch gemeinsame Postfächer; ein globaler Administrator meldet
+  sich einmal mit einem Code an, dann legt die Appliance die App „PK95 ProxBackup“ mit der Berechtigung `Mail.Send` und
+  einem Schlüssel für zwei Jahre selbst an, seine Anmeldung wird nicht gespeichert; oder von Hand mit Verzeichnis-ID,
+  Anwendungs-ID und Clientschlüssel) und **Mit einem Konto anmelden** (ein einzelnes Postfach, auch ein privates bei
+  Outlook.com). Lesen darf die Appliance kein Postfach.
+  - Mit `Mail.Send` aus Entra ID darf die App im Namen **aller** Postfächer der Firma senden. „Nur für eines“ gibt ihr
+    das Recht stattdessen in Exchange Online, die Appliance zeigt die fertigen PowerShell-Befehle.
+  - 30 Tage bevor ein selbst angelegter Schlüssel abläuft, steht das auf der Übersicht. Noch einmal einrichten gibt
+    derselben App einen neuen. Bei einem von Hand angelegten kennt die Appliance das Datum nicht.
+  - Microsoft nimmt rund 4 MB je Mail an. Sind die Anhänge größer, bleiben die größten weg, und die Mail sagt das.
+  - Die Mails liegen nicht unter „Gesendet“. Die Appliance muss `login.microsoftonline.com` und `graph.microsoft.com`
+    erreichen (Port 443), von außen braucht es nichts.
 - **Was wohin** (Benachrichtigungen → Was wohin): je Kanal (E-Mail, Telegram, Push) und Art – Sicherungen, Kopierjobs,
   USB- und Archiv-Platten, Prüfungen, Auffällige Sicherungen, Speicherplatz, Festplatten, Erreichbarkeit, Updates,
   Konten, Änderungen an der Einrichtung, Monatsbericht – **Alles**, **Nur Probleme** (Warnungen und Fehler, z. B.

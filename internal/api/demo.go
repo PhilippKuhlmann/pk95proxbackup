@@ -23,7 +23,8 @@ var errDemo = errors.New("In der Demo nicht möglich.")
 // demoOpen are the routes that work in the public demo. Everything else is locked, also a
 // route added later: it only opens by a line here, after a look at what it does. Left out on
 // purpose are the reads that hand out secrets or files of a backup: GET /api/enckeys/{key},
-// GET /api/enckeys/{key}/paper, GET /api/selfbackup/download and GET /api/restore/download.
+// GET /api/enckeys/{key}/paper, GET /api/selfbackup/download and GET /api/restore/download; also
+// GET /api/microsoft/wait, which only follows a sign-in that is locked here.
 var demoOpen = map[string]bool{
 	// sign in and out
 	"GET /api/session": true, "POST /api/login": true, "POST /api/logout": true,

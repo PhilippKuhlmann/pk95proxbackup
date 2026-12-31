@@ -272,7 +272,7 @@ Installationsbefehl aus [Aktualisieren](#aktualisieren) setzen.
 6. **In Proxmox VE eintragen:** beim Datastore „In Proxmox VE eintragen“ – die Appliance legt dafür einen eigenen
    Token an, der nur diesen Datastore benutzen darf. Danach unter **Sicherungsjobs** einen Job anlegen.
 7. **Außer Haus:** Wechselplatten-Satz (USB), Kopierjob auf einen zweiten Backup-Server oder Cloud-Speicher.
-8. **Benachrichtigungen** (E-Mail, Telegram, Push) einrichten und unter Einstellungen → Sicherung das
+8. **Benachrichtigungen** (E-Mail über einen Mailserver oder Microsoft 365, Telegram, Push) einrichten und unter Einstellungen → Sicherung das
    Wiederherstellungs-Passwort für die Sicherung der Appliance setzen.
 9. **Notfallhandbuch** ausdrucken und „Als ausgedruckt vermerken“.
 
@@ -340,7 +340,7 @@ Die Übersicht zeigt bis dahin die offenen Schritte und danach alles, was Aufmer
   einzelne Dateien und Ordner aus Sicherungen herunterladen, aber keine ganzen VMs zurückspielen und nichts starten
   oder ändern; *Nur lesen* sieht alles, ändert nichts und liest weder Dateien aus Sicherungen noch Schlüssel.
   Neue Benutzer lassen sich **per E-Mail einladen**: Sie bekommen einen Link (gilt 7 Tage, nur einmal) und vergeben ihr
-  Passwort selbst. Dafür muss unter Benachrichtigungen ein Mailserver eingetragen sein; der Link führt zur „Adresse der
+  Passwort selbst. Dafür muss unter Benachrichtigungen der Mailversand eingerichtet sein (Mailserver oder Microsoft 365); der Link führt zur „Adresse der
   Oberfläche“ (Einstellungen → Zugriff). Ohne Mail legt der Administrator ein erstes Passwort fest.
   Je Konto lässt sich die Zwei-Faktor-Anmeldung vorschreiben – bis sie eingerichtet ist, sieht das Konto nur „Mein
   Konto“. Das letzte Administrator-Konto lässt sich weder löschen noch herabstufen. Bestehende Konten sind nach dem

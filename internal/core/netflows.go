@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"pk95proxbackup/internal/graph"
 	"pk95proxbackup/internal/notify"
 	"pk95proxbackup/internal/outbound"
 	"pk95proxbackup/internal/prox"
@@ -554,7 +555,9 @@ func (c *Core) flowsOut(me NetFlow) []NetFlow {
 		out = append(out, f)
 	}
 	ns := c.NotifySettings()
-	if ns.MailEnabled && ns.SMTPHost != "" {
+	if ns.MailEnabled && ns.MailVia == notify.ViaMicrosoft {
+		add("Microsoft 365", "443", "Benachrichtigungen und Berichte per E-Mail", graph.LoginHost, graph.APIHost)
+	} else if ns.MailEnabled && ns.SMTPHost != "" {
 		add("Mailserver", strconv.Itoa(orPort(ns.SMTPPort, 587)), "Benachrichtigungen und Berichte per E-Mail", ns.SMTPHost)
 	}
 	// Only host and port: the path of a webhook can be a secret.

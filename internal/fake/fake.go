@@ -225,6 +225,7 @@ func startTLS(h http.Handler) (*httptest.Server, string) {
 
 // Servers are the simulated servers of the last Setup (for tests).
 type Servers struct {
+	Microsoft      *Microsoft
 	Local, Offsite *PBS
 	PVE            *PVE
 	GitHub         *GitHub
@@ -498,7 +499,10 @@ func setup(c *core.Core, w world) (func(), error) {
 		return p.UploadBlob(st, ns, srv.AuthID, "host", "pk95proxbackup", t, "pk95proxbackup.conf.blob", b)
 	}
 
-	Current = Servers{Local: local, Offsite: offsite, PVE: pve, GitHub: gh}
+	ms := NewMicrosoft()
+	ms.After = 6 * time.Second // the demo signs in by itself
+	c.Graph = ms.Client()
+	Current = Servers{Local: local, Offsite: offsite, PVE: pve, GitHub: gh, Microsoft: ms}
 	tg := Telegram()
 	notify.TelegramAPI = tg.URL
 	ls, lfp := startTLS(local)
@@ -689,6 +693,7 @@ func setup(c *core.Core, w world) (func(), error) {
 		ps.Close()
 		ps2.Close()
 		tg.Close()
+		ms.Close()
 		gh.Close()
 	}, nil
 }

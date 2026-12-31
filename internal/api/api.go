@@ -52,6 +52,9 @@ type Server struct {
 
 	rotMu sync.Mutex // read-modify-write of the rotation sets
 
+	msMu    sync.Mutex
+	msLogin *microsoftLogin // the sign-in at Microsoft that is going on
+
 	challenges *passkey.Challenger
 }
 
@@ -166,6 +169,12 @@ func (s *Server) routes() {
 	a("PUT /api/settings/channels", s.putChannels)
 	a("POST /api/settings/telegram/chats", s.telegramChats)
 	a("GET /api/settings/preview", s.previewMail)
+	a("PUT /api/microsoft", s.putMicrosoft)
+	a("POST /api/microsoft/check", s.checkMicrosoft)
+	a("POST /api/microsoft/signin", s.signInMicrosoft)
+	a("DELETE /api/microsoft/signin", s.signOutMicrosoft)
+	a("POST /api/microsoft/setup", s.setUpMicrosoft)
+	a("GET /api/microsoft/wait", s.waitMicrosoft)
 	a("PUT /api/settings/access", s.putAccess)
 	a("PUT /api/settings/sessions", s.putSessions)
 	a("POST /api/account/password", s.changePassword)

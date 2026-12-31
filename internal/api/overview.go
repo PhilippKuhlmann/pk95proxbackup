@@ -32,6 +32,14 @@ type ovData struct {
 	SelfBackup     selfBackupBrief      `json:"selfbackup"`
 	// Issues are the hints of the dashboard (the web UI shows them as they are).
 	Issues []ovIssue `json:"issues"`
+
+	microsoft microsoftBrief
+}
+
+// microsoftBrief is when the secret for sending with Microsoft 365 ends.
+type microsoftBrief struct {
+	end        time.Time
+	over, soon bool
 }
 
 type restoreTestBrief struct {
@@ -171,6 +179,7 @@ func (s *Server) overviewData(ctx context.Context, fresh, admin bool) ovData {
 	d.Update = updateBrief{Available: up.Available, Latest: up.Latest, Current: up.Current}
 	d.ServerHealth = s.C.ServerHealths()
 	sb := s.C.SelfBackup()
+	d.microsoft.end, d.microsoft.over, d.microsoft.soon = s.C.MicrosoftExpiry(time.Now())
 	d.SelfBackup = selfBackupBrief{Enabled: sb.Enabled, HasKey: sb.HasKey, LastOK: sb.LastOK, LastError: sb.LastError}
 	d.Issues = d.issues(admin, time.Now())
 	return d
@@ -357,6 +366,11 @@ func (d *ovData) issues(admin bool, now time.Time) []ovIssue {
 		add("warning", "/einstellungen/sicherung", "Die Konfiguration der Appliance wird nicht gesichert")
 	} else if sb.Enabled && sb.LastError != "" {
 		add("warning", "/einstellungen/sicherung", "Konfiguration der Appliance nicht gesichert: %s", sb.LastError)
+	}
+	if ms := d.microsoft; ms.over {
+		add("error", "/benachrichtigungen/microsoft", "Der Schlüssel für Microsoft 365 ist am %s abgelaufen, es gehen keine Mails mehr hinaus – neu einrichten", ms.end.Format("02.01.2006"))
+	} else if ms.soon {
+		add("warning", "/benachrichtigungen/microsoft", "Der Schlüssel für Microsoft 365 läuft am %s ab – vorher neu einrichten", ms.end.Format("02.01.2006"))
 	}
 	return out
 }

@@ -241,7 +241,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"notify": ns, "categories": notify.Categories, "has_smtp_password": hasPass, "has_hook_token": hasToken, "has_telegram_token": hasTG,
 		"access": s.C.Access(), "sessions": s.C.Sessions(), "session_choices": map[string]any{"idle_minutes": core.SessionIdleChoices, "max_hours": core.SessionMaxChoices}, "seen_proxy": s.C.SeenProxy(), "public_url": s.C.PublicURL(), "client_ip": clientIP, "remote_ip": proxyIP,
-		"notify_failures": s.C.NotifyFailures()})
+		"notify_failures": s.C.NotifyFailures(), "microsoft": s.C.Microsoft().View()})
 }
 
 func (s *Server) putAccess(w http.ResponseWriter, r *http.Request) {
@@ -383,10 +383,15 @@ func (s *Server) readNotify(w http.ResponseWriter, r *http.Request) (notify.Sett
 	// A stored password or token goes only to the server it was entered for: with another
 	// server it has to be typed again.
 	n.SMTPHost = strings.TrimSpace(n.SMTPHost)
+	n.Microsoft = cur.Microsoft
+	if n.MailVia != notify.ViaMicrosoft {
+		n.MailVia = notify.ViaSMTP
+	}
+	overSMTP := n.MailVia == notify.ViaSMTP
 	if n.SMTPPass == "" && cur.SMTPPass != "" {
 		if strings.EqualFold(n.SMTPHost, cur.SMTPHost) {
 			n.SMTPPass = cur.SMTPPass
-		} else if n.MailEnabled && n.SMTPUser != "" {
+		} else if n.MailEnabled && overSMTP && n.SMTPUser != "" {
 			errs["smtp_password"] = secretAgain
 		}
 	}
@@ -424,11 +429,16 @@ func (s *Server) readNotify(w http.ResponseWriter, r *http.Request) (notify.Sett
 		n.SMTPPort = 587
 	}
 	if n.MailEnabled {
-		if n.SMTPHost == "" || !hostRe.MatchString(n.SMTPHost) {
+		if overSMTP && (n.SMTPHost == "" || !hostRe.MatchString(n.SMTPHost)) {
 			errs["smtp_host"] = "SMTP-Server angeben."
 		}
 		n.MailFrom = strings.TrimSpace(n.MailFrom)
-		if !mailRe.MatchString(n.MailFrom) {
+		ms := s.C.Microsoft()
+		switch {
+		case !overSMTP && !ms.Connected():
+			errs["mail_via"] = "Zuerst unter Benachrichtigungen → Microsoft 365 die Verbindung einrichten."
+		case !overSMTP && ms.Person(): // the account is the sender
+		case !mailRe.MatchString(n.MailFrom):
 			errs["mail_from"] = "Absenderadresse angeben, z. B. backup@firma.de."
 		}
 	}

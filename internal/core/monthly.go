@@ -614,7 +614,7 @@ func (c *Core) sendMonthly(ctx context.Context, month string, retry bool) error 
 // marked as test. Nothing else changes: the customer gets nothing.
 func (c *Core) SendMonthlyTest(ctx context.Context, month, to string) (string, error) {
 	ns := c.NotifySettings()
-	if !ns.MailEnabled || ns.SMTPHost == "" {
+	if !ns.MailEnabled || !ns.MailReady() {
 		return "", errors.New("E-Mail ist nicht eingerichtet (Benachrichtigungen → E-Mail).")
 	}
 	if to = strings.TrimSpace(to); to == "" {

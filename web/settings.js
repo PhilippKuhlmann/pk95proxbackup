@@ -88,7 +88,7 @@ const notifyFailures = (list) => (list || []).map((f) => callout("red", `${f.lab
 
 NOTIFY_PAGES[""] = async (box) => {
   const set = await GET("/api/settings");
-  const n = set.notify;
+  const n = set.notify, ms = set.microsoft;
   const kept = (has) => (has ? { placeholder: "unverändert", hint: "Gespeichert. Leer lassen, um es zu behalten." } : {});
   box.innerHTML = `<div class="pb-set-cols">
     <div class="pk-stack">
@@ -96,12 +96,14 @@ NOTIFY_PAGES[""] = async (box) => {
       <form class="pk-stack" data-notify novalidate>${formError()}
         ${panel("E-Mail", `<div class="pk-form">
           ${field({ name: "mail_enabled", label: "Per E-Mail benachrichtigen", type: "checkbox", value: n.mail_enabled, wide: true })}
+          ${field({ name: "mail_via", label: "Versand über", type: "select", value: n.mail_via || "smtp", options: [["smtp", "Mailserver (SMTP)"], ["graph", "Microsoft 365"]], wide: true })}
+          ${field({ type: "html", name: "ms_note", wide: true, html: msNote(ms) })}
           ${field({ name: "smtp_host", label: "SMTP-Server", value: n.smtp_host, mono: true, placeholder: "smtp.example.org" })}
           ${field({ name: "smtp_port", label: "Port", type: "number", min: 1, max: 65535, value: n.smtp_port })}
           ${field({ name: "smtp_security", label: "Verschlüsselung", type: "select", value: n.smtp_security, options: [["starttls", "STARTTLS (587)"], ["tls", "TLS (465)"], ["none", "keine"]], hint: "„keine“ nur für interne Mailserver ohne Verschlüsselung: Benutzer und Passwort gehen dann lesbar durchs Netz." })}
           ${field({ name: "smtp_user", label: "Benutzer", value: n.smtp_user })}
           ${field({ name: "smtp_password", label: "Passwort", type: "password", autocomplete: "new-password", ...kept(set.has_smtp_password) })}
-          ${field({ name: "mail_from", label: "Absender", value: n.mail_from, placeholder: "backup@example.org" })}
+          ${field({ name: "mail_from", label: "Absender", value: n.mail_from, placeholder: "backup@example.org", hint: "Bei Microsoft 365: ein Postfach, das es dort gibt, auch ein gemeinsames." })}
           ${field({ type: "html", name: "mail_to_hint", wide: true, html: `<p class="pk-help">Die Empfänger – und was jeder bekommt – trägst du unter <a href="/benachrichtigungen/auswahl" data-go>Was wohin</a> ein.</p>` })}
           ${field({ name: "mail_links", label: "Knopf „Details ansehen“ in Mails", type: "checkbox", value: n.mail_links, wide: true, hint: "Nur einschalten, wenn die Empfänger sich an der Appliance anmelden können. Kunden ohne Zugang bekommen alles in der Mail: Details, Screenshots und den Bericht als Anhang." })}
         </div>`)}
@@ -132,6 +134,15 @@ NOTIFY_PAGES[""] = async (box) => {
     ["/api/settings/preview?status=restoretest", '<span class="pk-state pk-state--green">Restore-Test</span>']])}</div>`)}
     </div></div>`;
   const nf = qs("[data-notify]", box);
+  const via = qs('[name="mail_via"]', nf);
+  const showVia = () => {
+    const graph = via.value === "graph", show = (name, on) => { qs(`[data-field="${name}"]`, nf).hidden = !on; };
+    ["smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_password"].forEach((k) => show(k, !graph));
+    show("ms_note", graph);
+    show("mail_from", !graph || ms.sign_in !== "person");
+  };
+  via.onchange = showVia;
+  showVia();
   const nv = () => { const v = formValues(nf); delete v.tg_pick; v.smtp_port = Number(v.smtp_port) || 587; return { notify: v }; };
   formSubmit(nf, async () => { await PUT("/api/settings", nv()); toast("Gespeichert."); });
   const tgBtn = qs('[data-fbtn="telegram_chat"]', box), tgBox = qs("[data-tg-chats]", box);
@@ -221,7 +232,7 @@ NOTIFY_PAGES.auswahl = async (box) => {
   const draw = () => {
     recips = recipList();
     redraw(box, `${addrs.length && !n.mail_enabled ? callout("yellow", "E-Mail ist ausgeschaltet", `Die Empfänger bekommen erst etwas, wenn E-Mail unter <a href="/benachrichtigungen" data-go>Kanäle</a> eingerichtet und eingeschaltet ist.`) : ""}
-      ${panel("Was wohin", `<div class="pk-pad pk-stack"><p class="pk-muted">Wer welche Meldungen bekommt – je Bereich <b>Alles</b>, <b>Ab Warnung</b> (Warnungen und Fehler), <b>Nur Fehler</b> oder <b>Aus</b>. Wie verschickt wird (Mailserver, Telegram-Bot, Push), steht unter <a href="/benachrichtigungen" data-go>Kanäle</a>. Testnachrichten gehen immer an alle.</p>
+      ${panel("Was wohin", `<div class="pk-pad pk-stack"><p class="pk-muted">Wer welche Meldungen bekommt – je Bereich <b>Alles</b>, <b>Ab Warnung</b> (Warnungen und Fehler), <b>Nur Fehler</b> oder <b>Aus</b>. Wie verschickt wird (Mailserver oder Microsoft 365, Telegram-Bot, Push), steht unter <a href="/benachrichtigungen" data-go>Kanäle</a>. Testnachrichten gehen immer an alle.</p>
           <div class="pk-narrow">${field({ name: "std", label: "Standard für neue Empfänger", type: "select", value: std, options: STD, hint: "Gilt für jeden Empfänger, bei dem unter „Bearbeiten“ noch nichts eingestellt wurde." })}</div>
           ${addrs.length || !recips.length ? "" : `<p class="pk-muted">Noch kein E-Mail-Empfänger – oben „E-Mail-Empfänger hinzufügen“.</p>`}</div>
         ${recips.length ? tableWrap(sortTh("Empfänger") + th("Bekommt") + (hasReport ? th("Monatsbericht", "pk-col-800") : "") + stActs, recips.map(row).join(""), "", 'data-table="recips"')
@@ -295,6 +306,130 @@ NOTIFY_PAGES.auswahl = async (box) => {
   draw();
 };
 
+// ---------- Microsoft 365 ----------
+// msNote says on the page of the channels how mails go out over Microsoft 365.
+const msNote = (ms) => {
+  const link = `<a href="/benachrichtigungen/microsoft" data-go>Microsoft 365</a>`;
+  if (!ms.connected) return callout("yellow", "Noch nicht verbunden", `Richte zuerst unter ${link} den Zugang ein.`);
+  return `<p class="pk-help">${ms.sign_in === "person" ? `Verschickt wird mit dem Konto <b class="pk-break--any">${esc(ms.account)}</b>.` : "Verschickt wird über den App-Zugang der Firma."} Ändern kannst du das unter ${link}.</p>`;
+};
+
+// msWithCode shows the code to type in at Microsoft and waits until that has happened. It
+// returns the last answer, or nothing when the page was left.
+async function msWithCode(place, path, body) {
+  const v = await POST(path, body);
+  place.innerHTML = `<div class="pk-note" role="status"><div><b>Gib diesen Code bei Microsoft ein</b><p class="pb-ms-code">${copyValue(v.code)}</p>
+    <div class="pk-actions"><a class="pk-btn pk-btn--small" href="${esc(v.url)}" target="_blank" rel="noopener">${icon("external")} Microsoft öffnen</a></div>
+    <span class="pk-help">Er gilt ${int(v.minutes)} Minuten. Lass diese Seite so lange offen, sie merkt von selbst, wenn du fertig bist.</span></div></div>`;
+  let making = false;
+  while (place.isConnected) {
+    await new Promise((done) => setTimeout(done, 2000));
+    if (!place.isConnected) return null;
+    const r = await GET("/api/microsoft/wait");
+    if (r.state === "done") return r;
+    if (r.state === "error") throw new Error(r.error);
+    if (r.state === "making" && !making) {
+      making = true;
+      place.innerHTML = `<div class="pk-note" role="status"><div><b>Der Zugang wird eingerichtet</b>Das dauert bis zu einer Minute.</div></div>`;
+    }
+  }
+  return null;
+}
+
+// msExchange is what an administrator of Exchange runs so that the app may send for one mailbox only.
+const msExchange = (ms, from) => `Connect-ExchangeOnline
+New-ServicePrincipal -AppId ${ms.app} -ObjectId ${ms.object} -DisplayName "PK95 ProxBackup"
+New-ManagementScope -Name "PK95 ProxBackup" -RecipientRestrictionFilter "PrimarySmtpAddress -eq '${(from || "backup@example.org").replaceAll("'", "''")}'"
+New-ManagementRoleAssignment -App ${ms.object} -Role "Application Mail.Send" -CustomResourceScope "PK95 ProxBackup"`;
+
+NOTIFY_PAGES.microsoft = async (box) => {
+  const set = await GET("/api/settings");
+  const ms = set.microsoft, n = set.notify;
+  const steps = (list) => `<ol class="pb-steps">${list.map((x) => `<li>${x}</li>`).join("")}</ol>`;
+  const entra = `Öffne <a href="https://entra.microsoft.com" target="_blank" rel="noopener">entra.microsoft.com</a> und leg unter <b>App-Registrierungen</b> eine neue an, zum Beispiel „PK95 ProxBackup“.`;
+  const inUse = n.mail_enabled && n.mail_via === "graph";
+  const day = (iso) => iso.split("-").reverse().join(".");
+  const reload = () => NOTIFY_PAGES.microsoft(box);
+
+  const status = !ms.connected ? "" : inUse
+    ? callout("green", "Mails gehen über Microsoft 365 hinaus", ms.sign_in === "person" ? `Mit dem Konto <b class="pk-break--any">${esc(ms.account)}</b>.` : `Absender ist <b class="pk-break--any">${esc(n.mail_from)}</b>.`)
+    : callout("blue", "Verbunden, aber noch nicht in Gebrauch", `Wähle unter <a href="/benachrichtigungen" data-go>Kanäle</a> bei „Versand über“ Microsoft 365 und schick eine Testnachricht.`);
+
+  const idFields = (person) => `${field({ name: "tenant", label: "Mandant (Verzeichnis-ID)", value: ms.tenant, mono: true, hint: person ? "Für ein privates Konto: consumers" : "" })}
+    ${field({ name: "app", label: "Anwendungs-ID (Client)", value: ms.app, mono: true })}`;
+
+  const appWay = () => `${panel(ms.object ? "Von der Appliance eingerichtet" : "Automatisch einrichten", `<form class="pk-stack" data-setup novalidate>${formError()}
+      ${ms.object ? callout("green", "Die App „PK95 ProxBackup“ ist bei Microsoft angelegt", `${ms.expires ? `Ihr Schlüssel gilt bis zum ${esc(day(ms.expires))}. 30 Tage vorher erinnert dich die Übersicht, dann richtest du sie hier noch einmal ein. ` : ""}Bis Microsoft sie überall kennt, können ein paar Minuten vergehen.`)
+    : `<p class="pk-muted">Melde dich einmal als <b>globaler Administrator</b> der Firma an. Die Appliance legt dann bei Microsoft die App, ihre Berechtigung zum Senden und den geheimen Schlüssel selbst an. Deine Anmeldung wird danach vergessen.</p>`}
+      ${ms.object && ms.limited ? `<div class="pk-stack"><p><b>Jetzt noch in Exchange freigeben</b></p><p class="pk-help">Die App darf bisher für kein Postfach senden. Führ das in der PowerShell als Exchange-Administrator aus und prüf vorher die Adresse in der dritten Zeile. Bis es wirkt, können Stunden vergehen.</p>${codeBlock(msExchange(ms, n.mail_from))}</div>` : ""}
+      ${field({ name: "limited", label: "Für welche Postfächer darf die App senden?", type: "radio", value: ms.limited ? "1" : "", options: [
+    ["", "Für alle der Firma", "Läuft sofort. Technisch darf die App damit im Namen jedes Postfachs senden. Die Appliance nimmt nur den Absender, den du einträgst."],
+    ["1", "Nur für eines, das ich danach in Exchange freigebe", "Sicherer. Das kann die Appliance nicht allein: Du bekommst danach vier fertige Befehle für die PowerShell."]] })}
+      <p class="pk-help">Bei der Anmeldung zeigt Microsoft den Namen „Microsoft Graph Command Line Tools“. Das ist Microsofts eigenes Werkzeug für Administratoren, darüber wird die App angelegt.</p>
+      <div data-code></div>
+      <div class="pk-actions pk-actions--end"><button class="pk-btn${ms.object ? " pk-btn--plain" : ""}" type="submit">${icon("user")} ${ms.object ? "Noch einmal anmelden" : "Als Administrator anmelden"}</button></div></form>`)}
+    ${stMore("ms-hand", "Von Hand einrichten", `<form class="pk-form" data-hand novalidate>${formError()}
+      <div class="pk-form__wide">${steps([entra, "Kopier von der Übersicht die <b>Verzeichnis-ID</b> und die <b>Anwendungs-ID</b> hierher.",
+    "Füg unter <b>API-Berechtigungen</b> bei Microsoft Graph die <b>Anwendungsberechtigung</b> <span class=\"pk-mono\">Mail.Send</span> hinzu und klick auf <b>Administratorzustimmung erteilen</b>.",
+    "Leg unter <b>Zertifikate & Geheimnisse</b> einen geheimen Clientschlüssel an und trag seinen <b>Wert</b> hier ein. Er läuft ab, merk dir das Datum."])}</div>
+      ${idFields(false)}
+      ${field({ name: "secret", label: "Geheimer Clientschlüssel (Wert)", type: "password", autocomplete: "new-password", wide: true, ...(ms.has_secret ? { placeholder: "unverändert", hint: "Gespeichert. Leer lassen, um ihn zu behalten." } : {}) })}
+      ${saveRow("Speichern", `<button class="pk-btn pk-btn--plain" type="button" data-check>Verbindung testen</button>`)}</form>`)}`;
+
+  const personWay = () => panel("Mit einem Konto anmelden", `<form class="pk-form" data-person novalidate>${formError()}
+      ${ms.sign_in === "person" && ms.account ? `<div class="pk-form__wide">${callout("green", "Angemeldet", `<b class="pk-break--any">${esc(ms.account)}</b><br>Die Appliance darf im Namen dieses Kontos Mails senden, lesen darf sie keine. Ganz entziehen kannst du das auch in deinem Microsoft-Konto.`)}</div>` : ""}
+      <div class="pk-form__wide">${steps([`${entra} Für ein privates Konto wähl bei den Kontotypen auch persönliche Microsoft-Konten.`,
+    "Kopier von der Übersicht die <b>Anwendungs-ID</b> hierher. Als Mandant trag für ein Firmenkonto die <b>Verzeichnis-ID</b> ein, für ein privates <span class=\"pk-mono\">consumers</span>.",
+    "Schalte unter <b>Authentifizierung</b> die Option <b>Öffentliche Clientflows zulassen</b> ein. Ein geheimer Schlüssel ist nicht nötig."])}</div>
+      ${idFields(true)}
+      <div class="pk-form__wide" data-code></div>
+      ${saveRow(ms.sign_in === "person" && ms.account ? "Neu anmelden" : "Bei Microsoft anmelden", ms.sign_in === "person" && ms.account ? `<button class="pk-btn pk-btn--plain" type="button" data-leave>Abmelden</button>` : "")}</form>`);
+
+  box.innerHTML = `<div class="pk-stack">${status}
+    ${panel("Microsoft 365", `<div class="pk-stack"><p class="pk-muted">Microsoft lässt Programme kaum noch mit Benutzername und Passwort senden. Die Appliance verschickt ihre Mails deshalb auf Wunsch über Microsoft Graph.</p>
+      ${field({ name: "sign_in", label: "Zugang", type: "radio", value: ms.sign_in, options: [
+    ["app", "App-Zugang der Firma", "Für Firmen, auch mit gemeinsamen Postfächern wie backup@firma.de. Ein Administrator muss einmal zustimmen."],
+    ["person", "Mit einem Konto anmelden", "Für ein einzelnes Postfach, auch ein privates bei Outlook.com. Du meldest dich einmal bei Microsoft an."]] })}</div>`)}
+    <div class="pk-stack" data-way></div></div>`;
+  const way = qs("[data-way]", box), signIn = () => qs('[name="sign_in"]:checked', box).value;
+
+  // coded runs a sign-in with a code from the submit of a form.
+  const coded = (form, before, path, body, said) => formSubmit(form, async (v) => {
+    const place = qs("[data-code]", form);
+    try {
+      await before(v);
+      const r = await msWithCode(place, path, body(v));
+      if (!r) return;
+      toast(said(r));
+      await reload();
+    } catch (err) { place.innerHTML = ""; throw err; }
+  });
+  const draw = () => {
+    way.innerHTML = signIn() === "person" ? personWay() : appWay();
+    const make = qs("[data-setup]", way), hand = qs("[data-hand]", way), person = qs("[data-person]", way);
+    if (make) coded(make, async () => {}, "/api/microsoft/setup", (v) => ({ limited: v.limited === "1" }), () => "Eingerichtet.");
+    if (hand) {
+      const values = () => ({ ...formValues(hand), sign_in: "app" });
+      formSubmit(hand, async () => { await PUT("/api/microsoft", values()); toast("Gespeichert."); await reload(); });
+      const check = qs("[data-check]", hand);
+      check.onclick = () => busy(check, async () => {
+        showErrors(hand, null);
+        try { await POST("/api/microsoft/check", values()); toast("Die Anmeldung klappt. Ob die App senden darf, zeigt eine Testnachricht unter Kanäle."); } catch (err) { showErrors(hand, err); }
+      });
+    }
+    if (person) {
+      coded(person, (v) => PUT("/api/microsoft", { tenant: v.tenant, app: v.app, sign_in: "person" }), "/api/microsoft/signin", () => undefined, (r) => `Angemeldet als ${r.account}.`);
+      const leave = qs("[data-leave]", person);
+      if (leave) leave.onclick = async () => {
+        if (!(await confirmDialog({ title: "Von Microsoft abmelden?", text: inUse ? "Benachrichtigungen per E-Mail gehen dann nicht mehr hinaus, bis du dich neu anmeldest oder einen Mailserver einträgst." : "Die Appliance vergisst die Anmeldung.", button: "Abmelden" }))) return;
+        run(leave, async () => { await DEL("/api/microsoft/signin"); await reload(); }, "Abgemeldet.");
+      };
+    }
+  };
+  qsa('[name="sign_in"]', box).forEach((x) => { x.onchange = draw; });
+  draw();
+};
+
 NOTIFY_PAGES.monatsbericht = async (box) => { await monthlyPanel(box); };
 
 NOTIFY_PAGES.sicherungsjobs = async (box) => {
@@ -312,7 +447,7 @@ NOTIFY_PAGES.sicherungsjobs = async (box) => {
   await draw();
 };
 
-const NOTIFY_TABS = [["", "Kanäle", "bell"], ["auswahl", "Was wohin", "list"], ["monatsbericht", "Monatsbericht", "calendar"], ["sicherungsjobs", "Mails zu Sicherungsjobs", "envelope"]];
+const NOTIFY_TABS = [["", "Kanäle", "bell"], ["auswahl", "Was wohin", "list"], ["microsoft", "Microsoft 365", "cloud"], ["monatsbericht", "Monatsbericht", "calendar"], ["sicherungsjobs", "Mails zu Sicherungsjobs", "envelope"]];
 
 PAGES["/benachrichtigungen"] = async (el) => {
   const tab = location.pathname.replace(/^\/benachrichtigungen\/?/, "").split("/")[0];
@@ -1350,7 +1485,7 @@ SET_PAGES.konten = async (box) => {
   // the address field of an invitation says where the link leads, or what is missing
   const inviteMail = (value) => ({ name: "email", label: "E-Mail", type: "email", value, required: true, autocomplete: "off", hintHTML: true,
     hint: r.can_invite ? `Der Link gilt 7 Tage und führt zu <span class="pk-break--any">${esc(r.address)}</span> (<a href="/einstellungen/zugriff" data-go>ändern</a>).`
-      : `Zum Einladen zuerst unter <a href="/benachrichtigungen" data-go>Benachrichtigungen</a> den Mailserver eintragen.` });
+      : `Zum Einladen zuerst unter <a href="/benachrichtigungen" data-go>Benachrichtigungen</a> den Mailversand einrichten.` });
   qs("[data-uadd]", box).onclick = () => formDialog({
     title: "Benutzer anlegen", button: "Anlegen",
     fields: [{ name: "access", label: "Passwort", type: "radio", value: r.can_invite ? "invite" : "password", options: [
